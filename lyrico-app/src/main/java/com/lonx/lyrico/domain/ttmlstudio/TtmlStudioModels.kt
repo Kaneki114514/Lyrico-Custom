@@ -47,6 +47,7 @@ data class TtmlReadingCandidate(
     val reason: String? = null,
     /** Original timed leaf that receives the concatenated per-kanji Ruby reading. */
     val sourceLeafId: String? = null,
+    val displaySplit: String? = null,
 )
 
 data class TtmlPreviewRuby(

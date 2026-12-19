@@ -15,21 +15,27 @@ internal object JapaneseRubyPerKanjiResolver {
         useOfflineLexicon: Boolean = false,
     ): RubyResolution {
         val automaticByPosition = mutableMapOf<Int, String>()
+        val boundaries = mutableMapOf<Int, String>()
+        val entries = onlineEntries.filter { it.surface.isNotEmpty() }.groupBy { it.surface.first() }
         var cursor = 0
         while (cursor < lineText.length) {
-            val entry = onlineEntries
-                .filter { it.surface.isNotEmpty() && lineText.startsWith(it.surface, cursor) }
-                .maxByOrNull { it.surface.length }
-            if (entry == null) {
-                cursor++
-                continue
-            }
-            alignEntry(entry)?.forEachIndexed { offset, reading ->
-                if (reading != null && JapaneseScript.isHan(entry.surface[offset])) {
-                    automaticByPosition[cursor + offset] = reading
+            val matches = entries[lineText[cursor]].orEmpty()
+                .filter { lineText.startsWith(it.surface, cursor) }
+                .sortedByDescending { it.surface.length }
+            var advance = 1
+            for (entry in matches) {
+                val exact = alignEntry(entry)
+                val parts = exact ?: partitionForDisplay(entry.surface, entry.reading) ?: continue
+                parts.forEachIndexed { offset, reading ->
+                    if (reading != null && JapaneseScript.isHan(entry.surface[offset])) {
+                        automaticByPosition[cursor + offset] = reading
+                        if (exact == null) boundaries[cursor + offset] = "${entry.surface}（${entry.reading}）"
+                    }
                 }
+                advance = entry.surface.length
+                break
             }
-            cursor += entry.surface.length
+            cursor += advance
         }
 
         val candidates = mutableListOf<TtmlReadingCandidate>()
@@ -42,6 +48,7 @@ internal object JapaneseRubyPerKanjiResolver {
             val existingSegments = if (leaf.alreadyAnnotated && leaf.existingReading != null &&
                 leaf.text.all(JapaneseScript::isHan)) {
                 KanjiFallbackReading.segmentWord(leaf.text, leaf.existingReading)
+                    ?: partitionForDisplay(leaf.text, leaf.existingReading)
             } else null
 
             leaf.text.forEachIndexed { charIndex, ch ->
@@ -71,6 +78,7 @@ internal object JapaneseRubyPerKanjiResolver {
                                 else -> null
                             },
                             sourceLeafId = leafId,
+                            displaySplit = if (override == null) boundaries[leaf.offset + charIndex] else null,
                         )
                         if (reading == null) complete = false else outputReading.append(reading)
                     }
@@ -108,9 +116,9 @@ internal object JapaneseRubyPerKanjiResolver {
                 val runSurface = surface.substring(start, index)
                 val runReading: String
                 if (index < surface.length && JapaneseScript.isKana(surface[index])) {
-                    val anchor = JapaneseScript.hiragana(surface[index])
-                    val found = (readingOffset until reading.length).firstOrNull {
-                        JapaneseScript.hiragana(reading[it]) == anchor
+                    val anchor = surface.substring(index).takeWhile(JapaneseScript::isKana)
+                    val found = (readingOffset + 1..reading.length - anchor.length).firstOrNull { pos ->
+                        anchor.indices.all { JapaneseScript.hiragana(reading[pos + it]) == JapaneseScript.hiragana(anchor[it]) }
                     } ?: return null
                     runReading = reading.substring(readingOffset, found)
                     readingOffset = found
@@ -125,15 +133,24 @@ internal object JapaneseRubyPerKanjiResolver {
                 pieces.forEachIndexed { offset, piece -> result[start + offset] = piece }
             } else if (JapaneseScript.isKana(surface[index])) {
                 val anchor = JapaneseScript.hiragana(surface[index])
-                val found = (readingOffset until reading.length).firstOrNull {
-                    JapaneseScript.hiragana(reading[it]) == anchor
-                } ?: return null
-                readingOffset = found + 1
+                if (readingOffset >= reading.length || JapaneseScript.hiragana(reading[readingOffset]) != anchor) return null
+                readingOffset++
                 index++
             } else {
                 return null
             }
         }
         return result.takeIf { readingOffset == reading.length }
+    }
+
+    // A jukujikun has no authoritative per-character split. Only distribute the supplied
+    // kana for timed display. Never synthesize, drop or repeat a sound.
+    private fun partitionForDisplay(surface: String, reading: String): List<String>? {
+        if (surface.length < 2 || !surface.all(JapaneseScript::isHan) ||
+            !JapaneseScript.isReading(reading)) return null
+        val cuts = reading.indices.filter { it == 0 || reading[it] !in "ゃゅょぁぃぅぇぉゎャュョァィゥェォヮー" }
+        if (cuts.size < surface.length) return null
+        val edges = (0 until surface.length).map { cuts[it * cuts.size / surface.length] } + reading.length
+        return edges.zipWithNext { start, end -> reading.substring(start, end) }
     }
 }

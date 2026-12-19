@@ -79,4 +79,21 @@ class JapaneseRubyPerKanjiResolverTest {
         assertTrue(result.readings.all { !it.resolved && it.reading == null })
         assertTrue(result.readingById.isEmpty())
     }
+
+    @Test
+    fun keepsWholeReadingAndDoesNotSeparateSmallKana() {
+        val result = JapaneseRubyPerKanjiResolver.resolve("L1", "今日", listOf(
+            RubyLeaf("L1:0", "今日", 0, false, null)), emptyMap(),
+            listOf(JapaneseReadingEntry("今日", "きょう")))
+        assertEquals("きょう", result.readingById["L1:0"])
+        assertEquals(listOf("きょ", "う"), result.readings.map { it.reading })
+    }
+
+    @Test
+    fun failedMatchAllowsShorterOnlineEntry() {
+        val result = JapaneseRubyPerKanjiResolver.resolve("L1", "昨日", listOf(
+            RubyLeaf("L1:0", "昨", 0, false, null), RubyLeaf("L1:1", "日", 1, false, null)),
+            emptyMap(), listOf(JapaneseReadingEntry("昨日", "ひ"), JapaneseReadingEntry("日", "ひ")))
+        assertEquals(listOf(null, "ひ"), result.readings.map { it.reading })
+    }
 }

@@ -381,4 +381,17 @@ class TtmlStudioEngineTest {
         assertFalse(result.outputTtml.contains("ruby=\"base\">曲"))
         assertFalse(result.outputTtml.contains("ruby=\"base\">アルジャーノン"))
     }
+
+    @Test
+    fun yesterdayKeepsOnlineReadingAndTimingAcrossTwoSpans() {
+        val raw = """<tt xmlns="http://www.w3.org/ns/ttml"><head/><body><div><p begin="00:00:01.000" end="00:00:02.000"><span begin="00:00:01.000" end="00:00:01.400">昨</span><span begin="00:00:01.400" end="00:00:02.000">日</span></p></div></body></tt>"""
+        val entries = UtaTenFurigana.entriesFromHtml("""<div class="hiragana"><span><span>昨日</span><span>きのう</span></span></div>""")
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(raw, onlineReadings = entries))
+        assertTrue(result.report.blockers.toString(), result.report.canExport)
+        assertEquals(0, result.unresolvedCount)
+        assertEquals(2, result.rubyCount)
+        assertEquals("きのう", result.previewLines.single().rubies.joinToString("") { it.reading })
+        assertTrue(result.readings.all { it.displaySplit != null })
+        assertTrue(result.outputTtml.contains("00:00:01.400"))
+    }
 }

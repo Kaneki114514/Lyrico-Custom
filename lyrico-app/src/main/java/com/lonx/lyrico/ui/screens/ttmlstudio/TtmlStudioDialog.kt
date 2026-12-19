@@ -4,6 +4,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,7 +91,7 @@ private fun studioLook(): StudioLook {
     val background = if (salt) SaltTheme.colors.background else MiuixTheme.colorScheme.background
     val surface = if (salt) SaltTheme.colors.subBackground else MiuixTheme.colorScheme.secondaryContainer
     val text = if (salt) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
-    val muted = if (salt) SaltTheme.colors.subText else MiuixTheme.colorScheme.onSurfaceVariantActions
+    val muted = text.copy(alpha = 0.76f)
     val accent = if (salt) SaltTheme.colors.highlight else MiuixTheme.colorScheme.primary
     val onAccent = if (salt) SaltTheme.colors.onHighlight else MiuixTheme.colorScheme.onPrimary
     val dark = isDarkTheme
@@ -144,6 +146,7 @@ internal fun TtmlStudioDialog(
     var pendingExportTtml by remember { mutableStateOf<String?>(null) }
     var onlineLookup by remember { mutableStateOf<UtaTenLookup?>(null) }
     var manualUtaTenUrl by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf(0) }
     var networkAttempt by remember { mutableStateOf(0) }
 
     val sourceKey = listOf(rawLyrics, title.orEmpty(), artist.orEmpty(), coverBytes?.contentHashCode() ?: 0).hashCode()
@@ -167,6 +170,15 @@ internal fun TtmlStudioDialog(
             val browserLookup = lookupUtaTenWithWebView(context, title, artist)
             lookup = browserLookup ?: lookup.copy(error = (lookup.error ?: "联网获取失败") + "；WebView 回退也未取得")
         }
+        val retry = networkAttempt > 0 && result != null
+        if (retry && !lookup.successful && onlineLookup?.successful == true) {
+            message = "刷新失败，已保留之前的读音和编辑内容"
+            busy = false
+            return@LaunchedEffect
+        }
+        val retained = if (retry) readingDrafts.filter { (id, value) ->
+            value.isNotBlank() && value != automaticReadings[id]
+        } else emptyMap()
         onlineLookup = lookup
         val converted = withContext(Dispatchers.Default) {
             TtmlStudioEngine.convert(
@@ -183,10 +195,21 @@ internal fun TtmlStudioDialog(
         }
         result = converted
         coverPalette = converted.palette
-        foregroundDraft = converted.palette.foregroundHex
-        glowDraft = converted.palette.glowHex
-        readingDrafts = converted.readings.associate { it.id to it.reading.orEmpty() }
-        automaticReadings = readingDrafts.toMap()
+        if (!retry) {
+            foregroundDraft = converted.palette.foregroundHex
+            glowDraft = converted.palette.glowHex
+        }
+        automaticReadings = converted.readings.associate { it.id to it.reading.orEmpty() }
+        readingDrafts = automaticReadings + retained
+        if (retry && (retained.isNotEmpty() || foregroundDraft != converted.palette.foregroundHex ||
+                glowDraft != converted.palette.glowHex)) {
+            result = withContext(Dispatchers.Default) {
+                TtmlStudioEngine.convert(TtmlStudioRequest(rawLyrics, title, artist, cover,
+                    readingOverrides = retained, onlineReadings = lookup.entries,
+                    manualForegroundHex = normalizeHex(foregroundDraft),
+                    manualGlowHex = normalizeHex(glowDraft)))
+            }
+        }
         busy = false
     }
 
@@ -294,7 +317,6 @@ internal fun TtmlStudioDialog(
                 busy = false
                 recompute(false)
             } else {
-                onlineLookup = lookup
                 message = "手动网页解析失败：${lookup.error ?: "未找到假名"}"
                 busy = false
             }
@@ -340,14 +362,14 @@ internal fun TtmlStudioDialog(
 
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         MaterialTheme(colorScheme = materialScheme) {
-                Column(modifier = Modifier.fillMaxSize().background(look.background).statusBarsPadding().navigationBarsPadding()) {
+                Column(modifier = Modifier.fillMaxSize().background(look.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("编辑 TTML", color = look.text, fontWeight = FontWeight.Bold, fontSize = 23.sp)
-                            Text("让歌词带上注音与配色", color = look.muted, fontSize = 13.sp)
+                            Text(listOfNotNull(title, artist).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { "歌词注音与配色" }, maxLines = 1, color = look.muted, fontSize = 13.sp)
                         }
                         PillButton(
                             text = "关闭",
@@ -361,6 +383,19 @@ internal fun TtmlStudioDialog(
                     } else {
                         HorizontalDivider(color = look.divider)
                     }
+                    if (current != null) {
+                        Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("读音", "预览", "配色", "检查").forEachIndexed { index, label ->
+                                PillButton(label, {
+                                    if (index == 1 || index == 3) recompute(false)
+                                    tab = index
+                                }, Modifier.weight(1f), selected = tab == index, enabled = !busy,
+                                    style = PillButtonDefaults.style(PillButtonSize.Large))
+                            }
+                        }
+                        message?.let { InfoBanner(it, Blocking) }
+                        exportMessage?.let { InfoBanner(it, Positive) }
+                    }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         if (current == null) {
                             Column(
@@ -373,27 +408,22 @@ internal fun TtmlStudioDialog(
                                 Text(message ?: "正在解析歌词、时间轴与封面…", color = MutedInk)
                             }
                         } else {
+                            val lists = listOf(rememberLazyListState(), rememberLazyListState(),
+                                rememberLazyListState(), rememberLazyListState())
                             LazyColumn(
+                                state = lists[tab],
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
+                                if (tab == 0) {
                                 item("summary") {
                                     StudioSummary(
-                                        current, message, onlineLookup, busy,
+                                        current, null, onlineLookup, busy,
                                         manualUrl = manualUtaTenUrl,
                                         onManualUrlChange = { manualUtaTenUrl = it },
                                         onParseManualUrl = ::parseManualUtaTenUrl,
                                     ) { networkAttempt++ }
-                                }
-                                item("color-editor") {
-                                    ColorEditor(current, foregroundDraft, glowDraft, onForeground = { foregroundDraft = it }, onGlow = { glowDraft = it })
-                                }
-                                item("preview-title") {
-                                    SectionTitle("预览 · 静态深色底，不是椒盐音乐截图")
-                                }
-                                items(current.previewLines, key = { "preview-${it.lineKey}" }) { line ->
-                                    PreviewLine(line, current.palette)
                                 }
                                 item("reading-title") {
                                     Column {
@@ -402,7 +432,7 @@ internal fun TtmlStudioDialog(
                                             Column(Modifier.weight(1f)) {
                                                 SectionTitle("读音校对")
                                                 Text(
-                                                    "${current.readings.size} 个汉字 · ${current.guessedCount} 处自动兜底 · ${current.readings.count { !it.resolved }} 处待确认",
+                                                    "默认只显示待补字，改完可直接应用",
                                                     color = MutedInk,
                                                     fontSize = 12.sp,
                                                 )
@@ -415,29 +445,55 @@ internal fun TtmlStudioDialog(
                                                 )
                                             }
                                         }
-                                        Text("只采用 UtaTen 联网读音；未提供的汉字保持待确认，不再使用本地离线假名。可手动填写，或在上方粘贴 UtaTen 歌词页解析。改完可直接点“应用到歌词草稿”或导出。", color = MutedInk, fontSize = 12.sp)
+                                        val split = current.readings.mapNotNull { it.displaySplit }.distinct()
+                                        if (split.isNotEmpty()) Text("整词读音已保留，逐字位置为估算 · " + split.joinToString("、"),
+                                            color = Caution, fontSize = 13.sp)
                                     }
                                 }
                                 val editable = if (showAllReadings) current.readings else current.readings.filter { !it.resolved }
                                 if (editable.isEmpty()) {
                                     item("reading-empty") {
                                         Text(
-                                            if (current.guessedCount > 0) {
-                                                "已从 UtaTen 填入全部读音；仍可点“展开全部”逐项校对。"
-                                            } else {
-                                                "全部读音已由 UtaTen 填充；仍可能不贴合实际演唱，点“展开全部”可逐项校对。"
+                                            when {
+                                                current.timePrecision == TtmlTimePrecision.LINE_LEVEL -> "只有逐行时间，无法绑定逐字注音"
+                                                current.readings.isEmpty() -> "没有可注音的逐字汉字"
+                                                else -> "没有待补字，可直接预览或应用"
                                             },
-                                            color = if (current.guessedCount > 0) Caution else Positive,
+                                            color = MutedInk,
                                             fontSize = 13.sp,
                                         )
                                     }
                                 } else {
                                     items(editable, key = { "reading-${it.id}" }) { item ->
+                                        Column {
+                                        current.previewLines.firstOrNull { it.lineKey == item.lineKey }?.let { line ->
+                                            Text(line.original, color = look.text, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+                                        }
                                         ReadingEditorRow(item, readingDrafts[item.id].orEmpty()) { value ->
                                             readingDrafts = readingDrafts + (item.id to value)
                                         }
+                                        }
                                     }
                                 }
+                                }
+                                if (tab == 1) {
+                                item("preview-title") {
+                                    SectionTitle("歌词预览 · 静态背景")
+                                }
+                                items(current.previewLines, key = { "preview-${it.lineKey}" }) { line ->
+                                    PreviewLine(line, current.palette)
+                                }
+                                }
+                                if (tab == 2) {
+                                item("color-editor") {
+                                    ColorEditor(current, foregroundDraft, glowDraft, onForeground = { foregroundDraft = it }, onGlow = { glowDraft = it })
+                                }
+                                    item("reset") {
+                                        PillButton("按封面重算", { recompute(true) }, enabled = !busy,
+                                            style = PillButtonDefaults.style(PillButtonSize.Large))
+                                    }
+                                }
+                                if (tab == 3) {
                                 item("report-title") {
                                     Column {
                                         HorizontalDivider(color = look.divider, modifier = Modifier.padding(vertical = 8.dp))
@@ -450,14 +506,13 @@ internal fun TtmlStudioDialog(
                                     }
                                 }
                                 items(current.report.checks, key = { "check-${it.code}" }) { CheckRow(it) }
-                                exportMessage?.let { text -> item("export-result") { InfoBanner(text, Positive) } }
+                                }
                             }
                         }
                     }
                     if (current != null) {
                         Column(modifier = Modifier.fillMaxWidth().background(look.surface.copy(alpha = 0.72f)).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                PillButton("按封面重算", { recompute(true) }, Modifier.weight(1f), enabled = !busy, style = PillButtonDefaults.style(PillButtonSize.Large))
+                            if (tab == 0 || tab == 2) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 PillButton("重新生成并检查", { recompute(false) }, Modifier.weight(1f), enabled = !busy, style = PillButtonDefaults.style(PillButtonSize.Large))
                             }
                             Spacer(Modifier.height(6.dp))
@@ -533,23 +588,25 @@ private fun StudioSummary(
             fontSize = 14.sp,
         )
         Spacer(Modifier.height(5.dp))
-        Text(result.sourceFormatNote, color = MutedInk, fontSize = 12.sp)
-        Spacer(Modifier.height(5.dp))
-        Text(
-            "Ruby ${result.rubyCount} 处 · 显式着色节点 ${result.explicitColorNodeCount} 个 · 自动兜底 ${result.guessedCount} 处 · 未确认 ${result.unresolvedCount} 处",
-            color = MutedInk,
-            fontSize = 12.sp,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            when {
-                lookup?.successful == true -> "联网假名：UtaTen 获取 ${lookup.entries.size} 条读音（仍可能不贴合实际演唱）"
-                lookup?.error != null -> "未取得联网注音：${lookup.error}。已停止自动注音，不再使用本地离线兜底；未确认汉字可在下方手动填写或粘贴网页解析。"
-                else -> "正在获取联网注音…"
-            },
-            color = if (lookup?.successful == true) Positive else Caution,
-            fontSize = 12.sp,
-        )
+        val written = result.previewLines.sumOf { line ->
+            line.rubies.sumOf { ruby -> ruby.base.count { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } }
+        }
+        val pending = result.unresolvedCount
+        if (result.readings.isNotEmpty()) {
+            Text("已识别 ${result.readings.size - pending} / ${result.readings.size} 字   ·   待补 $pending 字",
+                color = if (pending == 0) Positive else Caution, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("预览中已注音 $written 字（含原有注音）", color = look.text, fontSize = 13.sp)
+        }
+        Text(when {
+            lookup?.successful == true -> "UtaTen · ${lookup.entries.size} 个去重词条，重复歌词共用"
+            lookup?.error != null -> "未获取到在线读音，可重试或指定歌词页"
+            else -> "正在获取联网注音…"
+        }, color = look.text, fontSize = 13.sp)
+        var details by remember { mutableStateOf(false) }
+        PillButton(if (details) "收起来源" else "来源与重试", { details = !details },
+            style = PillButtonDefaults.style(PillButtonSize.Large))
+        if (details) {
+        lookup?.error?.let { Text(it, color = Caution, fontSize = 12.sp) }
         if (lookup?.successful == true && !lookup.sourceUrl.isNullOrBlank()) {
             Spacer(Modifier.height(3.dp))
             Text("使用网页：${lookup.sourceUrl}", color = MutedInk, fontSize = 11.sp)
@@ -577,6 +634,7 @@ private fun StudioSummary(
             enabled = !busy && manualUrl.isNotBlank(),
             style = PillButtonDefaults.style(PillButtonSize.Large),
         )
+        }
         if (message != null) {
             Spacer(Modifier.height(8.dp))
             InfoBanner(message, Blocking)
@@ -646,7 +704,7 @@ private fun ColorEditor(
             fontSize = 12.sp,
         )
         Spacer(Modifier.height(4.dp))
-        Text("修改颜色或读音后，点底部“重新生成并检查”；“按封面重算”恢复封面算法的颜色。", color = MutedInk, fontSize = 12.sp)
+        Text("切换到预览或直接应用时，配色会自动更新。", color = MutedInk, fontSize = 12.sp)
     }
 }
 
@@ -658,12 +716,12 @@ private fun ReadingEditorRow(item: TtmlReadingCandidate, value: String, onChange
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("${item.id}  ${item.base}", color = studioLook().text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text("${item.lineKey}  ${item.base}", color = studioLook().text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 Text(
                     when {
                         !item.resolved -> item.reason ?: "待人工确认"
                         item.manual -> "人工指定"
-                        item.bestEffortGuess -> "自动兜底 · 建议校对"
+                        item.displaySplit != null -> "整词读音 · ${item.displaySplit}"
                         else -> "自动解析 · 可修改"
                     },
                     color = statusColor,
@@ -686,7 +744,7 @@ private fun ReadingEditorRow(item: TtmlReadingCandidate, value: String, onChange
 private fun PreviewLine(line: com.lonx.lyrico.domain.ttmlstudio.TtmlPreviewLine, palette: LyricColorPalette) {
     val foreground = parseColorOr(palette.foregroundHex, Color.White)
     val glow = parseColorOr(palette.glowHex, Color(0xFFB7D8D0))
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().background(parseColorOr(palette.previewBackgroundHex, Color(0xFF242128)), RoundedCornerShape(12.dp)).padding(14.dp)) {
         Text("${line.lineKey}  ${line.original}", color = foreground, fontSize = 18.sp, fontWeight = FontWeight.Medium)
         if (line.rubies.isNotEmpty()) {
             Text(

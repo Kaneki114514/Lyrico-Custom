@@ -356,9 +356,10 @@ internal object TtmlDomEditor {
         if (normalized.isEmpty()) return true
         val t = title?.trim().orEmpty()
         val a = artist?.trim().orEmpty()
-        if (normalized == t || normalized == a) return true
+        if (paragraphIndex == 0 && (normalized == t || normalized == a)) return true
         // Opening title/artist credit line, e.g. "アルジャーノン - ヨルシカ (Yorushika)".
-        if (paragraphIndex <= 2 && t.isNotEmpty() && normalized.contains(t, ignoreCase = true)) {
+        if (paragraphIndex <= 2 && t.isNotEmpty() && normalized.startsWith(t, ignoreCase = true) &&
+            normalized.drop(t.length).trimStart().firstOrNull() in listOf('-', '–', '—', '|')) {
             return true
         }
         if (paragraphIndex == 0 && a.isNotEmpty() && normalized.contains(a, ignoreCase = true) &&

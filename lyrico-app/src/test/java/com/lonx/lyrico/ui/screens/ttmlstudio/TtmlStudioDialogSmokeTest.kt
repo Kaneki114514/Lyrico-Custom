@@ -49,6 +49,7 @@ class TtmlStudioDialogSmokeTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("转换概览").assertExists()
+        compose.onNodeWithText("配色").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("无封面：白色占位（待确认）"))
         compose.onNodeWithText("无封面：白色占位（待确认）").assertExists()
         compose.onNodeWithText("时间精度").assertDoesNotExist()
@@ -78,11 +79,11 @@ class TtmlStudioDialogSmokeTest {
         compose.waitUntil(timeoutMillis = 30_000) {
             compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText("配色").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("前景色 #RRGGBB"))
         compose.onAllNodes(hasSetTextAction() and hasText("#FFFFFF"))[0].performTextReplacement("bad")
         compose.onNodeWithText("重新生成并检查").performClick()
         compose.waitForIdle()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("颜色必须填写为 #RRGGBB", substring = true))
         compose.onNodeWithText("颜色必须填写为 #RRGGBB", substring = true).assertExists()
         // Invalid input kept the previous automatic result and did not emit an Apply document.
         assertTrue(applied == null)
@@ -130,8 +131,8 @@ class TtmlStudioDialogSmokeTest {
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
         compose.onNodeWithText("展开全部").performClick()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0:k0  眩"))
-        compose.onNodeWithText("L1:0:k0  眩").assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1  眩"))
+        compose.onNodeWithText("L1  眩").assertExists()
         compose.onNodeWithText("UtaTen 未提供此汉字的可分配读音，请单独填写").assertExists()
 
         // After scrolling, the reading editor is the last editable field visible in the lazy list.
@@ -181,7 +182,7 @@ class TtmlStudioDialogSmokeTest {
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
         compose.onNodeWithText("展开全部").performClick()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0:k0  眩"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1  眩"))
         compose.onNodeWithText("UtaTen 未提供此汉字的可分配读音，请单独填写").assertExists()
         val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
         assertTrue(editableFields.isNotEmpty())
