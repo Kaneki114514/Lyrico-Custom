@@ -169,6 +169,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.work.testing)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     implementation(libs.salt.ui)
     implementation(libs.miuix.blur)
     implementation(libs.miuix.glass)
@@ -221,4 +222,5 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
