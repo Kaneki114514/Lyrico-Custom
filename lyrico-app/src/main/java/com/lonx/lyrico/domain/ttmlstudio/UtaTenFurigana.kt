@@ -76,7 +76,7 @@ object UtaTenFurigana {
         }
         for (url in firstPages(t, a)) if (consider(url, url)) return requireNotNull(best)
         for ((queryTitle, queryArtist) in searchQueries(t, a)) {
-          for (search in searchUrls(queryTitle, queryArtist).take(1)) {
+          for (search in searchUrls(queryTitle, queryArtist).take(2)) {
             if (expired()) break
             val html = runCatching { fetchHtml(reader, search) }.getOrNull() ?: continue
             for (url in lyricUrlsFromSearchHtml(html, queryTitle, queryArtist).take(5)) {
@@ -84,6 +84,18 @@ object UtaTenFurigana {
             }
           }
           if (expired()) break
+        }
+        if (best == null && lines.isNotEmpty() && !expired()) {
+            val fragment = lines.map { it.trim() }.firstOrNull { it.length in 6..60 && JapaneseScript.containsHan(it) }
+            if (fragment != null) {
+                val search = HttpUrl.Builder().scheme("https").host("utaten.com")
+                    .addPathSegment("searchresults.html").addQueryParameter("artist", a)
+                    .addQueryParameter("lyric", fragment).build().toString()
+                val html = runCatching { fetchHtml(reader, search) }.getOrNull()
+                if (html != null) for (url in lyricUrlsFromSearchHtml(html, "", a).take(5)) {
+                    if (consider(url, search)) break
+                }
+            }
         }
         if (best == null) for (url in candidateUrls(t, a)) {
             if (consider(url, url)) break
