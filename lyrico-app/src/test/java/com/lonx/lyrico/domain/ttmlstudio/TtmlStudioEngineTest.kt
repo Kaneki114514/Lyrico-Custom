@@ -193,4 +193,35 @@ class TtmlStudioEngineTest {
         assertEquals("ろ", result.readings.single { it.base == "路" }.reading)
         assertEquals(0, result.unresolvedCount)
     }
+
+    @Test
+    fun plainLrcWithPairedTranslationPreservesTextTimeAndForLinks() {
+        val paired = "[00:01.00]貴方はどうして\n" +
+            "[00:01.00]你为什么\n" +
+            "[00:03.00]僕に心をくれたんでしょう\n" +
+            "[00:03.00]要给我一颗心"
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(paired, cover = cover()))
+        assertTrue("unexpected blockers: ${result.report.blockers}", result.report.canExport)
+        assertEquals(com.lonx.lyrico.data.lyrics.LyricsFormat.PLAIN_LRC, result.sourceFormat)
+        assertEquals(TtmlTimePrecision.LINE_LEVEL, result.timePrecision)
+        assertEquals(2, result.previewLines.size)
+        assertEquals("你为什么", result.previewLines[0].translation)
+        assertEquals("要给我一颗心", result.previewLines[1].translation)
+        assertEquals("貴方はどうして", result.previewLines[0].original)
+        assertEquals("僕に心をくれたんでしょう", result.previewLines[1].original)
+        assertTrue(result.report.checks.any { it.code == "SOURCE_PRESERVED" && it.status == TtmlQaStatus.PASS })
+        assertTrue(result.report.checks.any { it.code == "COLOR_EXPLICIT_COVERAGE" && it.status == TtmlQaStatus.PASS })
+        val checked = com.lonx.lyrico.domain.lyrics.document.TtmlXml.parse(result.outputTtml)
+        val translationNodes = TtmlStudioValidator.run {
+            checked.allElements().filter {
+                it.localName == "text" && (it.parentNode as? org.w3c.dom.Element)?.localName == "translation"
+            }
+        }
+        assertEquals(listOf("你为什么", "要给我一颗心"), translationNodes.map { it.textContent })
+        assertEquals(listOf("L1", "L2"), translationNodes.map { it.getAttribute("for") })
+        assertTrue(translationNodes.all { TtmlStudioValidator.run { it.ttsColor() == result.palette.foregroundHex } })
+        // Line-only input never gains fake per-word timings or auto Ruby.
+        assertFalse(result.outputTtml.contains("<span begin=\""))
+        assertFalse(result.outputTtml.contains("tts:ruby=\"container\""))
+    }
 }
