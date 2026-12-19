@@ -46,8 +46,8 @@ internal object TtmlDomEditor {
         palette: LyricColorPalette,
         readingOverrides: Map<String, String>,
         onlineReadings: List<JapaneseReadingEntry> = emptyList(),
-        bestEffortReadings: Boolean = true,
-        offlineReadingsEnabled: Boolean = true,
+        bestEffortReadings: Boolean = false,
+        offlineReadingsEnabled: Boolean = false,
     ): DomEditOutcome {
         ensureNamespace(document.documentElement)
         ensureFuriganaStyle(document, palette)
