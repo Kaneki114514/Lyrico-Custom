@@ -61,7 +61,6 @@ import com.lonx.lyrico.domain.ttmlstudio.normalizeHex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
 private val studioColors = darkColorScheme(
     primary = Color(0xFFD3C4FF),
@@ -192,10 +191,7 @@ internal fun TtmlStudioDialog(
                 exportMessage = null
                 val written = withContext(Dispatchers.IO) {
                     runCatching {
-                        val stream = context.contentResolver.openOutputStream(uri, "wt")
-                            ?: throw IOException("无法打开导出位置")
-                        stream.bufferedWriter(Charsets.UTF_8).use { it.write(output) }
-                        output.toByteArray(Charsets.UTF_8).size
+                        writeTtmlToUri(context, uri, output)
                     }
                 }
                 exportMessage = written.fold(
