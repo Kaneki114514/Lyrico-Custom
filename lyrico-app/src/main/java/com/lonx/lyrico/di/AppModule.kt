@@ -147,7 +147,12 @@ val appModule = module {
         }
     }
     // OkHttpClient
-    single<NetworkSettings> { runBlocking { get<SettingsRepository>().networkSettings.first() } }
+    single<NetworkSettings> {
+        val repository = get<SettingsRepository>()
+        runBlocking(Dispatchers.IO) {
+            kotlinx.coroutines.withTimeout(8_000L) { repository.networkSettings.first() }
+        }
+    }
     single {
         val cacheDir = CacheDirectories.directory(androidContext().cacheDir, CacheCategory.NETWORK)
         val cache = Cache(cacheDir, 15 * 1024 * 1024) // 15 MiB

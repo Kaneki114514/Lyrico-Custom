@@ -55,3 +55,47 @@ jobs:
           path: lyrico-app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Verify cold start on Android 15
+        timeout-minutes: 13
+        shell: bash
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          mkdir -p startup
+          sudo setfacl -m u:"$(id -un)":rw /dev/kvm || sudo chown "$(id -un)" /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager "$image" "emulator" "platform-tools"
+          echo no | avdmanager create avd -f -n studio -k "$image" -d pixel_6
+          emulator -avd studio -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 > startup/emulator.txt 2>&1 &
+          trap 'adb logcat -d -v threadtime -s AndroidRuntime:E ActivityManager:E LyricoStartup:V > startup/log.txt || true; adb emu kill || true' EXIT
+          timeout 180 adb wait-for-device
+          for attempt in $(seq 1 90); do
+            if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+            sleep 2
+          done
+          adb shell input keyevent 82
+          adb shell getprop ro.product.cpu.abilist
+          adb install -g lyrico-app/build/outputs/apk/debug/*arm64-v8a.apk
+          for pass in 1 2; do
+            adb shell am force-stop com.lonx.lyrico.studio
+            adb logcat -c
+            adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n com.lonx.lyrico.studio/com.lonx.lyrico.MainActivity
+            sleep 10
+            adb exec-out screencap -p > startup/home-$pass.png
+            adb shell uiautomator dump /sdcard/window.xml
+            adb pull /sdcard/window.xml startup/home-$pass.xml
+            adb logcat -d -s LyricoStartup:I | tee startup/trace-$pass.txt
+            grep -q "Home composed" startup/trace-$pass.txt
+            grep -q 'package="com.lonx.lyrico.studio"' startup/home-$pass.xml
+            adb shell pidof com.lonx.lyrico.studio
+          done
+
+      - name: Upload cold start evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-startup
+          path: startup/
+          if-no-files-found: ignore
+          retention-days: 3

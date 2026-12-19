@@ -17,7 +17,6 @@ import com.lonx.lyrico.data.artwork.coil.AudioCoverKeyer
 import com.lonx.lyrico.data.artwork.coil.PosterFileFetcherFactory
 import com.lonx.lyrico.data.cache.CacheCategory
 import com.lonx.lyrico.data.cache.CacheDirectories
-import com.lonx.lyrico.data.cache.CacheManager
 import com.lonx.lyrico.data.log.AppLog
 import com.lonx.lyrico.data.log.AppLogRepository
 import com.lonx.lyrico.data.log.AppLogType
@@ -53,16 +52,6 @@ class App : SaltApplication(), SingletonImageLoader.Factory {
         val koin = org.koin.core.context.GlobalContext.get()
         AppLog.initialize(koin.get(), koin.get())
 
-        koin.get<CoroutineScope>().launch(Dispatchers.IO) {
-            try {
-                koin.get<CacheManager>().getCategorizedCacheSize()
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Log.w(TAG, "Failed to prepare cache usage", error)
-            }
-        }
-
         CoroutineScope(Dispatchers.Main.immediate).launch {
             val settingsRepository = org.koin.core.context.GlobalContext.get().get<SettingsRepository>()
             settingsRepository.themeMode.distinctUntilChanged().collect { mode ->
@@ -90,7 +79,13 @@ class App : SaltApplication(), SingletonImageLoader.Factory {
 
         CoroutineScope(Dispatchers.IO).launch {
             val logRepository = org.koin.core.context.GlobalContext.get().get<AppLogRepository>()
-            logRepository.trim()
+            try {
+                logRepository.trim()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "Deferred log cleanup failed", failure)
+            }
             try {
                 koin.get<BatchTaskScheduler>().restoreTaskStates()
             } catch (error: kotlinx.coroutines.CancellationException) {
@@ -105,7 +100,9 @@ class App : SaltApplication(), SingletonImageLoader.Factory {
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
+                Log.e(TAG, "Uncaught exception on ${thread.name}", throwable)
                 runBlocking(Dispatchers.IO) {
+                    kotlinx.coroutines.withTimeoutOrNull(1500L) {
                     val logRepository = org.koin.core.context.GlobalContext.get().get<AppLogRepository>()
                     logRepository.logException(
                         type = AppLogType.CRASH,
@@ -113,6 +110,7 @@ class App : SaltApplication(), SingletonImageLoader.Factory {
                         message = "Uncaught exception on ${thread.name}",
                         throwable = throwable
                     )
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to persist crash log", e)

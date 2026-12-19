@@ -27,7 +27,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import com.lonx.lyrico.App.Companion.ACTION_EDIT_TAG
 import com.lonx.lyrico.data.log.AppLog
 import com.lonx.lyrico.data.log.AppLogLevel
@@ -43,6 +42,22 @@ import com.lonx.lyrico.ui.theme.LyricoTheme
 import com.lonx.lyrico.ui.theme.color
 import com.lonx.lyrico.ui.update.UpdatePromptCoordinator
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.catch
+import com.lonx.lyrico.data.settings.UiEngine
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Text
+import androidx.compose.material3.Button
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.koin.compose.koinInject
@@ -132,23 +147,79 @@ open class MainActivity : AppCompatActivity(), ExternalAudioEditHost {
         } else {
             handleIntent(intent)
         }
-        if (externalUri == null) {
-            songListViewModel.checkForUpdate()
-        }
-        requestStartupPermissionsIfNeeded()
-        lifecycleScope.launch {
-            libraryIndexRepository.ensureIndexesCurrent()
-        }
-
         setContent {
+            // Draw a first frame even if the initial preferences read has not completed.
+            // Initializing the shared HTTP client also resolves the persisted proxy settings.
+            // Do it on IO before any screen requests a network-backed view model.
+            var ready by remember { mutableStateOf(false) }
+            var error by remember { mutableStateOf<String?>(null) }
+            var attempt by remember { mutableStateOf(0) }
+            LaunchedEffect(attempt) {
+                error = null
+                try {
+                    withContext(Dispatchers.IO) {
+                        val graph = org.koin.core.context.GlobalContext.get()
+                        graph.get<okhttp3.OkHttpClient>()
+                        graph.get<UpdatePromptCoordinator>()
+                    }
+                    ready = true
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    android.util.Log.e("LyricoStartup", "Preparing services", failure)
+                    val cause = generateSequence<Throwable>(failure) { it.cause }.take(8).last()
+                    error = "初始化失败 · " + cause.javaClass.simpleName
+                }
+            }
+            if (!ready) {
+                Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF182326))
+                    .padding(28.dp), verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Lyrico Studio", color = androidx.compose.ui.graphics.Color.White, fontSize = 26.sp)
+                    Text(error ?: "正在读取应用设置…", color = androidx.compose.ui.graphics.Color(0xFF96E0D8),
+                        modifier = Modifier.padding(vertical = 16.dp))
+                    if (error != null) Button(onClick = { attempt++ }) { Text("重试") }
+                }
+                return@setContent
+            }
+            LaunchedEffect(Unit) {
+                // Do not open system permission windows before the home UI is attached.
+                androidx.compose.runtime.withFrameNanos { }
+                androidx.compose.runtime.withFrameNanos { }
+                android.util.Log.i("LyricoStartup", "Home composed")
+                if (pendingExternalUri == null) requestStartupPermissionsIfNeeded()
+                if (externalUri == null) songListViewModel.checkForUpdate()
+                launch(Dispatchers.IO) {
+                    try {
+                        org.koin.core.context.GlobalContext.get()
+                            .get<com.lonx.lyrico.data.cache.CacheManager>().getCategorizedCacheSize()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        android.util.Log.w("LyricoStartup", "Cache scan unavailable", error)
+                    }
+                }
+                withContext(Dispatchers.IO) {
+                    try {
+                        libraryIndexRepository.ensureIndexesCurrent()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        android.util.Log.e("LyricoStartup", "Library indexing failed", failure)
+                    }
+                }
+            }
             val configuration = LocalConfiguration.current
             LaunchedEffect(configuration) {
                 com.lonx.lyrico.plugin.i18n.PluginLocales.update(configuration)
             }
-            val uiEngine by settingsRepository.uiEngine.collectAsStateWithLifecycle(
-                initialValue = null
-            )
-            val resolvedUiEngine = uiEngine ?: return@setContent
+            val engineFlow = remember {
+                settingsRepository.uiEngine.catch { cause ->
+                    android.util.Log.w("LyricoStartup", "Using default appearance", cause)
+                    emit(UiEngine.MIUIX)
+                }
+            }
+            val resolvedUiEngine by engineFlow.collectAsStateWithLifecycle(initialValue = UiEngine.MIUIX)
             val themeMode by settingsRepository.themeMode.collectAsStateWithLifecycle(
                 initialValue = ThemeMode.AUTO
             )

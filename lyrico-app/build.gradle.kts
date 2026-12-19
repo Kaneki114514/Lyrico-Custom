@@ -110,6 +110,7 @@ android {
             )
         }
         debug {
+            applicationIdSuffix = ".studio"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
