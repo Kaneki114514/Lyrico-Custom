@@ -75,18 +75,27 @@ object UtaTenFurigana {
             return (candidate.matchedPercent ?: 100) >= 90
         }
         for (url in firstPages(t, a)) if (consider(url, url)) return requireNotNull(best)
-        for (search in searchUrls(t, a)) {
+        for ((queryTitle, queryArtist) in searchQueries(t, a)) {
+          for (search in searchUrls(queryTitle, queryArtist).take(1)) {
             if (expired()) break
             val html = runCatching { fetchHtml(reader, search) }.getOrNull() ?: continue
-            for (url in lyricUrlsFromSearchHtml(html, t, a).take(5)) {
+            for (url in lyricUrlsFromSearchHtml(html, queryTitle, queryArtist).take(5)) {
                 if (consider(url, search)) return requireNotNull(best)
             }
-            if (best != null) break
+          }
+          if (expired()) break
         }
         if (best == null) for (url in candidateUrls(t, a)) {
             if (consider(url, url)) break
         }
         return best ?: UtaTenLookup(error = failure)
+    }
+
+    internal fun searchQueries(title: String, artist: String): List<Pair<String, String>> {
+        val version = Regex("""\s*[（(][^()（）]*(?:mix|remaster|version|ver\.?|size|live|acoustic|edit)[^()（）]*[）)]\s*$""", RegexOption.IGNORE_CASE)
+        val normalized = title.replace(version, "").trim().ifEmpty { title }
+        return listOf(title to artist, normalized to artist, normalized to "", "" to artist)
+            .filter { (t, a) -> t.isNotBlank() || a.isNotBlank() }.distinct()
     }
 
     /** UtaTen's current search form is served by /searchresults.html. Keep legacy
