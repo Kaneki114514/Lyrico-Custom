@@ -210,7 +210,8 @@ internal fun TtmlStudioDialog(
                 TtmlStudioEngine.convert(TtmlStudioRequest(rawLyrics, title, artist, cover,
                     readingOverrides = retained, onlineReadings = lookup.entries,
                     manualForegroundHex = if (changedColors) normalizeHex(foregroundDraft) else null,
-                    manualGlowHex = if (changedColors) normalizeHex(glowDraft) else null)))
+                    manualGlowHex = if (changedColors) normalizeHex(glowDraft) else null,
+                ))
             }
         }
         busy = false
