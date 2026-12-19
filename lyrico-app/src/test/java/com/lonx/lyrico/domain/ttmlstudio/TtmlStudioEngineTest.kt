@@ -166,4 +166,31 @@ class TtmlStudioEngineTest {
         assertFalse(bad.report.canExport)
         assertEquals("", bad.outputTtml)
     }
+
+    @Test
+    fun enhancedLrcUsesRealWordSpansAndWordInsideOneLexiconEntryIsSplitReliably() {
+        val enhanced = "[00:01.00]<00:01.00>貴方<00:01.40>は<00:01.60>僕<00:01.90>に<00:02.10>心<00:02.70>を"
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(enhanced, cover = cover()))
+        assertTrue("unexpected blockers: ${result.report.blockers}", result.report.canExport)
+        assertEquals(TtmlTimePrecision.WORD_LEVEL, result.timePrecision)
+        assertTrue(result.readings.any { it.base == "貴方" && it.reading == "あなた" })
+        assertTrue(result.readings.any { it.base == "心" && it.reading == "こころ" })
+        assertEquals(3, result.rubyCount)
+        assertTrue(result.report.checks.any { it.code == "TIMELINE_WORD_LEVEL" && it.status == TtmlQaStatus.PASS })
+        assertTrue(result.report.checks.any { it.code == "SOURCE_PRESERVED" && it.status == TtmlQaStatus.PASS })
+        assertTrue(result.outputTtml.contains("tts:ruby=\"container\""))
+        assertTrue(result.previewLines.single().original == "貴方は僕に心を")
+    }
+
+    @Test
+    fun enhancedLrcWordSplitAcrossTwoTimedSpansUsesExplicitPerCharacterReading() {
+        val enhanced = "[00:01.00]<00:01.00>迷<00:01.40>路<00:01.90>だ<00:02.30>け"
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(enhanced, cover = cover()))
+        assertTrue(result.report.canExport)
+        assertEquals(TtmlTimePrecision.WORD_LEVEL, result.timePrecision)
+        assertEquals(2, result.rubyCount)
+        assertEquals("めい", result.readings.single { it.base == "迷" }.reading)
+        assertEquals("ろ", result.readings.single { it.base == "路" }.reading)
+        assertEquals(0, result.unresolvedCount)
+    }
 }
