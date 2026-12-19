@@ -49,6 +49,7 @@ class TtmlStudioDialogSmokeTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("转换概览").assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("无封面：白色占位（待确认）"))
         compose.onNodeWithText("无封面：白色占位（待确认）").assertExists()
         compose.onNodeWithText("时间精度").assertDoesNotExist()
         compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
@@ -77,15 +78,16 @@ class TtmlStudioDialogSmokeTest {
         compose.waitUntil(timeoutMillis = 30_000) {
             compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("前景色 #RRGGBB"))
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("bad")
         compose.onNodeWithText("重新生成并检查").performClick()
-        compose.waitUntil(timeoutMillis = 10_000) {
-            compose.onAllNodes(hasText("颜色必须填写为 #RRGGBB", substring = true))
-                .fetchSemanticsNodes().isNotEmpty()
-        }
+        compose.waitForIdle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("颜色必须填写为 #RRGGBB", substring = true))
+        compose.onNodeWithText("颜色必须填写为 #RRGGBB", substring = true).assertExists()
         // Invalid input kept the previous automatic result and did not emit an Apply document.
         assertTrue(applied == null)
 
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("前景色 #RRGGBB"))
         compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("#AABBCC")
         compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("#DDEEFF")
         compose.onNodeWithText("重新生成并检查").performClick()
@@ -102,7 +104,7 @@ class TtmlStudioDialogSmokeTest {
     }
 
     @Test
-    fun unresolvedReadingCanBeEnteredInUiRegeneratedAndAppliedAsFlatRuby() {
+    fun automaticFallbackReadingCanBeEditedInUiRegeneratedAndAppliedAsFlatRuby() {
         val ttml = """
             <?xml version="1.0" encoding="utf-8"?>
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
@@ -126,9 +128,11 @@ class TtmlStudioDialogSmokeTest {
         compose.waitUntil(timeoutMillis = 30_000) {
             compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
+        compose.onNodeWithText("展开全部").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0  眩"))
         compose.onNodeWithText("L1:0  眩").assertExists()
-        compose.onNodeWithText("离线词典未覆盖，需人工确认读音").assertExists()
+        compose.onNodeWithText("自动兜底 · 建议校对").assertExists()
 
         // After scrolling, the reading editor is the last editable field visible in the lazy list.
         val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
@@ -136,7 +140,7 @@ class TtmlStudioDialogSmokeTest {
         compose.onAllNodes(hasSetTextAction())[editableFields.lastIndex].performTextReplacement("まぶ")
         compose.onNodeWithText("重新生成并检查").performClick()
         compose.waitUntil(timeoutMillis = 30_000) {
-            compose.onAllNodes(hasText("全部读音已解析", substring = true))
+            compose.onAllNodes(hasText("人工指定"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()

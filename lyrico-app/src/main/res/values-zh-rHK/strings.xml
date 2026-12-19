@@ -1014,5 +1014,7 @@
     <string name="storage_cache_clear_selected">清除所選</string>
     <string name="storage_cache_clear_confirmation">確定清除所選快取嗎？</string>
     <string name="storage_cache_clearing">正在清除快取…</string>
-    <string name="ttml_studio_entry">一鍵轉換為我的 TTML 樣式（TTML Studio）</string>
+    <string name="ttml_studio_entry">美化 TTML</string>
+    <string name="action_batch_apply_ttml_lyrics">全部套用我的 TTML 歌詞</string>
+    <string name="batch_apply_ttml_confirmation">已讀取一份 TTML 檔案。接下來會把這份歌詞寫入所選的 %1$d 首歌並修改音訊檔案，其他標籤保持不變。繼續嗎？</string>
 </resources>

@@ -19,17 +19,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,24 +54,62 @@ import com.lonx.lyrico.domain.ttmlstudio.TtmlStudioEngine
 import com.lonx.lyrico.domain.ttmlstudio.TtmlStudioRequest
 import com.lonx.lyrico.domain.ttmlstudio.TtmlStudioResult
 import com.lonx.lyrico.domain.ttmlstudio.TtmlTimePrecision
+import com.lonx.lyrico.domain.ttmlstudio.UtaTenFurigana
+import com.lonx.lyrico.domain.ttmlstudio.UtaTenLookup
 import com.lonx.lyrico.domain.ttmlstudio.normalizeHex
+import com.lonx.lyrico.ui.components.button.PillButton
+import com.lonx.lyrico.ui.components.button.PillButtonDefaults
+import com.lonx.lyrico.ui.components.button.PillButtonSize
+import com.lonx.lyrico.ui.theme.LocalUiEngine
+import com.lonx.lyrico.ui.theme.isDarkTheme
+import com.moriafly.salt.ui.SaltTheme
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val studioColors = darkColorScheme(
-    primary = Color(0xFFD3C4FF),
-    onPrimary = Color(0xFF24124F),
-    background = Color(0xFF111015),
-    surface = Color(0xFF1B1921),
-    onSurface = Color(0xFFF2EDF4),
+private data class StudioLook(
+    val background: Color,
+    val surface: Color,
+    val text: Color,
+    val muted: Color,
+    val accent: Color,
+    val onAccent: Color,
+    val divider: Color,
+    val positive: Color,
+    val caution: Color,
+    val blocking: Color,
 )
 
-private val Positive = Color(0xFF8EDDB5)
-private val Caution = Color(0xFFFFD28A)
-private val Blocking = Color(0xFFFF9AA6)
-private val MutedInk = Color(0xFFBEB6C7)
-private val StudioCard = Color(0xFF211E29)
+@Composable
+private fun studioLook(): StudioLook {
+    val salt = LocalUiEngine.current == com.lonx.lyrico.data.settings.UiEngine.SALT
+    val background = if (salt) SaltTheme.colors.background else MiuixTheme.colorScheme.background
+    val surface = if (salt) SaltTheme.colors.subBackground else MiuixTheme.colorScheme.secondaryContainer
+    val text = if (salt) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
+    val muted = if (salt) SaltTheme.colors.subText else MiuixTheme.colorScheme.onSurfaceVariantActions
+    val accent = if (salt) SaltTheme.colors.highlight else MiuixTheme.colorScheme.primary
+    val onAccent = if (salt) SaltTheme.colors.onHighlight else MiuixTheme.colorScheme.onPrimary
+    val dark = isDarkTheme
+    return StudioLook(
+        background = background,
+        surface = surface,
+        text = text,
+        muted = muted,
+        accent = accent,
+        onAccent = onAccent,
+        divider = muted.copy(alpha = 0.22f),
+        positive = if (dark) Color(0xFF8EDDB5) else Color(0xFF147A55),
+        caution = if (dark) Color(0xFFFFD28A) else Color(0xFF9A5B00),
+        blocking = if (dark) Color(0xFFFF9AA6) else Color(0xFFB42335),
+    )
+}
+
+private val Positive: Color @Composable get() = studioLook().positive
+private val Caution: Color @Composable get() = studioLook().caution
+private val Blocking: Color @Composable get() = studioLook().blocking
+private val MutedInk: Color @Composable get() = studioLook().muted
+private val StudioCard: Color @Composable get() = studioLook().surface
 
 /**
  * Full-screen, local-only TTML Studio workspace launched from the existing lyrics menu.
@@ -104,14 +139,18 @@ internal fun TtmlStudioDialog(
     var automaticReadings by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var showAllReadings by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
+    var onlineLookup by remember { mutableStateOf<UtaTenLookup?>(null) }
+    var networkAttempt by remember { mutableStateOf(0) }
 
     val sourceKey = listOf(rawLyrics, title.orEmpty(), artist.orEmpty(), coverBytes?.contentHashCode() ?: 0).hashCode()
-    LaunchedEffect(sourceKey) {
+    LaunchedEffect(sourceKey, networkAttempt) {
         busy = true
         message = null
         val cover = withContext(Dispatchers.Default) { decodeCoverForTtmlStudio(coverBytes) }
         decodedCover = cover
         coverReady = true
+        val lookup = withContext(Dispatchers.IO) { UtaTenFurigana.lookup(title.orEmpty(), artist.orEmpty()) }
+        onlineLookup = lookup
         val converted = withContext(Dispatchers.Default) {
             TtmlStudioEngine.convert(
                 TtmlStudioRequest(
@@ -119,6 +158,7 @@ internal fun TtmlStudioDialog(
                     title = title,
                     artist = artist,
                     cover = cover,
+                    onlineReadings = lookup.entries,
                 )
             )
         }
@@ -170,6 +210,7 @@ internal fun TtmlStudioDialog(
                         readingOverrides = overrides,
                         manualForegroundHex = foreground,
                         manualGlowHex = glow,
+                        onlineReadings = onlineLookup?.entries.orEmpty(),
                     )
                 )
             }
@@ -182,6 +223,20 @@ internal fun TtmlStudioDialog(
     }
 
     val current = result
+    val look = studioLook()
+    val materialScheme = if (isDarkTheme) {
+        darkColorScheme(
+            primary = look.accent, onPrimary = look.onAccent,
+            background = look.background, surface = look.surface, onSurface = look.text,
+            onSurfaceVariant = look.muted,
+        )
+    } else {
+        lightColorScheme(
+            primary = look.accent, onPrimary = look.onAccent,
+            background = look.background, surface = look.surface, onSurface = look.text,
+            onSurfaceVariant = look.muted,
+        )
+    }
     val exportName = "${safeFileName(title.orEmpty().ifBlank { "lyrics" })}_TTML_Studio.ttml"
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/ttml+xml")) { uri ->
         val output = result?.outputTtml
@@ -204,23 +259,27 @@ internal fun TtmlStudioDialog(
     }
 
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        MaterialTheme(colorScheme = studioColors) {
-            Surface(modifier = Modifier.fillMaxSize(), color = studioColors.background) {
-                Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        MaterialTheme(colorScheme = materialScheme) {
+                Column(modifier = Modifier.fillMaxSize().background(look.background).statusBarsPadding().navigationBarsPadding()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("TTML Studio", fontWeight = FontWeight.Bold, fontSize = 23.sp)
-                            Text("一键转换为我的 TTML 样式 · 本地离线处理", color = MutedInk, fontSize = 12.sp)
+                            Text("美化 TTML", color = look.text, fontWeight = FontWeight.Bold, fontSize = 23.sp)
+                            Text("让歌词带上注音与配色", color = look.muted, fontSize = 13.sp)
                         }
-                        TextButton(onClick = onDismiss, enabled = !busy) { Text("关闭") }
+                        PillButton(
+                            text = "关闭",
+                            onClick = onDismiss,
+                            enabled = !busy,
+                            style = PillButtonDefaults.style(PillButtonSize.Large),
+                        )
                     }
                     if (busy) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     } else {
-                        HorizontalDivider(color = Color(0xFF35303F))
+                        HorizontalDivider(color = look.divider)
                     }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         if (current == null) {
@@ -239,7 +298,9 @@ internal fun TtmlStudioDialog(
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                item("summary") { StudioSummary(current, message) }
+                                item("summary") {
+                                    StudioSummary(current, message, onlineLookup, busy) { networkAttempt++ }
+                                }
                                 item("color-editor") {
                                     ColorEditor(current, foregroundDraft, glowDraft, onForeground = { foregroundDraft = it }, onGlow = { glowDraft = it })
                                 }
@@ -251,23 +312,25 @@ internal fun TtmlStudioDialog(
                                 }
                                 item("reading-title") {
                                     Column {
-                                        HorizontalDivider(color = Color(0xFF35303F), modifier = Modifier.padding(vertical = 8.dp))
+                                        HorizontalDivider(color = look.divider, modifier = Modifier.padding(vertical = 8.dp))
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Column(Modifier.weight(1f)) {
                                                 SectionTitle("读音校对")
                                                 Text(
-                                                    "${current.readings.size} 个含汉字片段 · ${current.readings.count { !it.resolved }} 处待确认",
+                                                    "${current.readings.size} 个含汉字片段 · ${current.guessedCount} 处自动兜底 · ${current.readings.count { !it.resolved }} 处待确认",
                                                     color = MutedInk,
                                                     fontSize = 12.sp,
                                                 )
                                             }
                                             if (current.readings.isNotEmpty()) {
-                                                TextButton(onClick = { showAllReadings = !showAllReadings }) {
-                                                    Text(if (showAllReadings) "只看待确认" else "展开全部")
-                                                }
+                                                PillButton(
+                                                    text = if (showAllReadings) "只看待确认" else "展开全部",
+                                                    onClick = { showAllReadings = !showAllReadings },
+                                                    style = PillButtonDefaults.style(PillButtonSize.Large),
+                                                )
                                             }
                                         }
-                                        Text("离线词条不确定时不猜测；可在下方输入平假名/片假名，再点“重新生成并检查”。未改的词保持自动结果。", color = MutedInk, fontSize = 12.sp)
+                                        Text("优先使用联网注音和本地词条；没命中的汉字会自动填单字读音，可能有误。点“展开全部”逐项改成你听到的读音，再点“重新生成并检查”。", color = MutedInk, fontSize = 12.sp)
                                     }
                                 }
                                 val editable = if (showAllReadings) current.readings else current.readings.filter { !it.resolved }
@@ -282,7 +345,7 @@ internal fun TtmlStudioDialog(
                                 }
                                 item("report-title") {
                                     Column {
-                                        HorizontalDivider(color = Color(0xFF35303F), modifier = Modifier.padding(vertical = 8.dp))
+                                        HorizontalDivider(color = look.divider, modifier = Modifier.padding(vertical = 8.dp))
                                         SectionTitle("质量检查报告")
                                         Text(
                                             "${current.report.passes.size} 通过 · ${current.report.reviews.size} 人工校对/警告 · ${current.report.blockers.size} 阻止导出",
@@ -297,23 +360,22 @@ internal fun TtmlStudioDialog(
                         }
                     }
                     if (current != null) {
-                        Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF17151D)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Column(modifier = Modifier.fillMaxWidth().background(look.surface.copy(alpha = 0.72f)).padding(horizontal = 12.dp, vertical = 8.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedButton(onClick = { recompute(true) }, enabled = !busy, modifier = Modifier.weight(1f)) {
-                                    Text("按封面重算", fontSize = 12.sp)
-                                }
-                                OutlinedButton(onClick = { recompute(false) }, enabled = !busy, modifier = Modifier.weight(1f)) {
-                                    Text("重新生成并检查", fontSize = 12.sp)
-                                }
+                                PillButton("按封面重算", { recompute(true) }, Modifier.weight(1f), enabled = !busy, style = PillButtonDefaults.style(PillButtonSize.Large))
+                                PillButton("重新生成并检查", { recompute(false) }, Modifier.weight(1f), enabled = !busy, style = PillButtonDefaults.style(PillButtonSize.Large))
                             }
                             Spacer(Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedButton(
+                                PillButton(
+                                    text = "导出 .ttml",
                                     onClick = { exportLauncher.launch(exportName) },
                                     enabled = !busy && current.report.canExport,
                                     modifier = Modifier.weight(1f),
-                                ) { Text("导出 .ttml", fontSize = 12.sp) }
-                                Button(
+                                    style = PillButtonDefaults.style(PillButtonSize.Large),
+                                )
+                                PillButton(
+                                    text = "应用到歌词草稿",
                                     onClick = {
                                         if (current.report.canExport) {
                                             onApply(current.outputTtml)
@@ -322,18 +384,26 @@ internal fun TtmlStudioDialog(
                                     },
                                     enabled = !busy && current.report.canExport,
                                     modifier = Modifier.weight(1f),
-                                ) { Text("应用到歌词草稿", fontSize = 12.sp) }
+                                    selected = true,
+                                    style = PillButtonDefaults.style(PillButtonSize.Large),
+                                )
                             }
                         }
                     }
                 }
-            }
         }
     }
 }
 
 @Composable
-private fun StudioSummary(result: TtmlStudioResult, message: String?) {
+private fun StudioSummary(
+    result: TtmlStudioResult,
+    message: String?,
+    lookup: UtaTenLookup?,
+    busy: Boolean,
+    onRetryOnline: () -> Unit,
+) {
+    val look = studioLook()
     StudioCard {
         SectionTitle("转换概览")
         Text(
@@ -348,16 +418,33 @@ private fun StudioSummary(result: TtmlStudioResult, message: String?) {
                     }
                 )
             },
-            color = Color(0xFFE8E0F2),
+            color = look.text,
             fontSize = 14.sp,
         )
         Spacer(Modifier.height(5.dp))
         Text(result.sourceFormatNote, color = MutedInk, fontSize = 12.sp)
         Spacer(Modifier.height(5.dp))
         Text(
-            "Ruby ${result.rubyCount} 处 · 显式着色节点 ${result.explicitColorNodeCount} 个 · 未确认读音 ${result.unresolvedCount} 处",
+            "Ruby ${result.rubyCount} 处 · 显式着色节点 ${result.explicitColorNodeCount} 个 · 自动兜底 ${result.guessedCount} 处 · 未确认 ${result.unresolvedCount} 处",
             color = MutedInk,
             fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            when {
+                lookup?.successful == true -> "联网假名：UtaTen 获取 ${lookup.entries.size} 条读音（仍可能不贴合实际演唱）"
+                lookup?.error != null -> "未取得联网注音：${lookup.error}。已用本地词条/单字兜底填满；可点下方重试。"
+                else -> "正在获取联网注音…"
+            },
+            color = if (lookup?.successful == true) Positive else Caution,
+            fontSize = 12.sp,
+        )
+        Spacer(Modifier.height(6.dp))
+        PillButton(
+            text = "重新联网获取假名",
+            onClick = onRetryOnline,
+            enabled = !busy,
+            style = PillButtonDefaults.style(PillButtonSize.Large),
         )
         if (message != null) {
             Spacer(Modifier.height(8.dp))
@@ -440,12 +527,13 @@ private fun ReadingEditorRow(item: TtmlReadingCandidate, value: String, onChange
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("${item.id}  ${item.base}", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text("${item.id}  ${item.base}", color = studioLook().text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 Text(
                     when {
                         !item.resolved -> item.reason ?: "待人工确认"
                         item.manual -> "人工指定"
-                        else -> "离线词条解析 · 可修改"
+                        item.bestEffortGuess -> "自动兜底 · 建议校对"
+                        else -> "自动解析 · 可修改"
                     },
                     color = statusColor,
                     fontSize = 11.sp,
@@ -508,7 +596,7 @@ private fun StudioCard(content: @Composable () -> Unit) {
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(text, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFFF4ECFF), modifier = Modifier.padding(bottom = 6.dp))
+    Text(text, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = studioLook().text, modifier = Modifier.padding(bottom = 6.dp))
 }
 
 @Composable
@@ -525,7 +613,7 @@ private fun InfoBanner(text: String, color: Color) {
 private fun Swatch(hex: String, size: Int) {
     Box(
         modifier = Modifier.size(size.dp).background(parseColorOr(hex, Color.Gray), RoundedCornerShape(9.dp))
-            .border(1.dp, Color(0xFF6E6678), RoundedCornerShape(9.dp))
+            .border(1.dp, studioLook().muted.copy(alpha = 0.5f), RoundedCornerShape(9.dp))
     )
 }
 

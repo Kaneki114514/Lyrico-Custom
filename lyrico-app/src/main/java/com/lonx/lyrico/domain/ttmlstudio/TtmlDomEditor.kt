@@ -45,6 +45,8 @@ internal object TtmlDomEditor {
         artist: String?,
         palette: LyricColorPalette,
         readingOverrides: Map<String, String>,
+        onlineReadings: List<JapaneseReadingEntry> = emptyList(),
+        bestEffortReadings: Boolean = true,
     ): DomEditOutcome {
         ensureNamespace(document.documentElement)
         ensureFuriganaStyle(document, palette)
@@ -88,7 +90,14 @@ internal object TtmlDomEditor {
                 return@forEachIndexed
             }
 
-            val resolution = JapaneseRubyResolver.resolve(lineKey, collected.surface, leaves, readingOverrides)
+            val resolution = JapaneseRubyResolver.resolve(
+                lineKey,
+                collected.surface,
+                leaves,
+                readingOverrides,
+                onlineReadings,
+                bestEffortReadings,
+            )
             japaneseLineCount++
             readings += resolution.readings
             timedLeafCount += leaves.size

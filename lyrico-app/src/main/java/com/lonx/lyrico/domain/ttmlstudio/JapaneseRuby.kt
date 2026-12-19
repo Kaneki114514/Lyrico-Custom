@@ -208,18 +208,24 @@ object JapaneseReadingLexicon {
         JapaneseReadingEntry("呼ぶ", "よぶ"),
     ).sortedByDescending { it.surface.length }
 
-    fun findLongestAt(surface: String, index: Int): JapaneseReadingEntry? {
-        for (entry in entries) {
-            if (!surface.startsWith(entry.surface, index)) continue
+    fun findLongestAt(
+        surface: String,
+        index: Int,
+        onlineEntries: List<JapaneseReadingEntry> = emptyList(),
+    ): JapaneseReadingEntry? {
+        fun matches(entry: JapaneseReadingEntry): Boolean {
+            if (!surface.startsWith(entry.surface, index)) return false
             // Do not cut a longer kanji compound into a shorter lexicon word.
             if (JapaneseScript.isHan(entry.surface.first()) && index > 0 &&
-                JapaneseScript.isHan(surface[index - 1])) continue
+                JapaneseScript.isHan(surface[index - 1])) return false
             if (JapaneseScript.isHan(entry.surface.last()) &&
                 index + entry.surface.length < surface.length &&
-                JapaneseScript.isHan(surface[index + entry.surface.length])) continue
-            return entry
+                JapaneseScript.isHan(surface[index + entry.surface.length])) return false
+            return true
         }
-        return null
+        val online = onlineEntries.filter(::matches).maxByOrNull { it.surface.length }
+        val offline = entries.firstOrNull(::matches)
+        return if (online != null && (offline == null || online.surface.length >= offline.surface.length)) online else offline
     }
 }
 
@@ -242,6 +248,8 @@ internal object JapaneseRubyResolver {
         lineText: String,
         leaves: List<RubyLeaf>,
         overrides: Map<String, String>,
+        onlineEntries: List<JapaneseReadingEntry> = emptyList(),
+        bestEffortFallback: Boolean = true,
     ): RubyResolution {
         val candidates = mutableListOf<TtmlReadingCandidate>()
         val resolved = linkedMapOf<String, String>()
@@ -252,7 +260,7 @@ internal object JapaneseRubyResolver {
 
         var index = 0
         while (index < chars.size) {
-            val entry = JapaneseReadingLexicon.findLongestAt(lineText, index)
+            val entry = JapaneseReadingLexicon.findLongestAt(lineText, index, onlineEntries)
             if (entry == null) {
                 index++
                 continue
@@ -295,21 +303,29 @@ internal object JapaneseRubyResolver {
             } else {
                 buildReading(lineText, leaf.offset, leaf.offset + leaf.text.length, segmentAt, runAt)
             }
+            var guessed = false
             val reading = when {
                 override == null -> automatic
                 manualReading != null -> manualReading
                 else -> null
             }
-            if (reading != null) {
-                resolved[id] = reading
+            val effectiveReading = if (reading == null && override == null && bestEffortFallback) {
+                guessed = true
+                bestEffortReading(leaf.text)
+            } else {
+                reading
+            }
+            if (effectiveReading != null) {
+                resolved[id] = effectiveReading
                 candidates += TtmlReadingCandidate(
                     id = id,
                     lineKey = lineKey,
                     leafIndex = leafOrdinal - 1,
                     base = leaf.text,
-                    reading = reading,
+                    reading = effectiveReading,
                     resolved = true,
                     manual = manualReading != null,
+                    bestEffortGuess = guessed,
                 )
             } else {
                 candidates += TtmlReadingCandidate(
@@ -324,6 +340,19 @@ internal object JapaneseRubyResolver {
             }
         }
         return RubyResolution(candidates, resolved)
+    }
+
+    /** User-requested safety net: every remaining kanji gets an editable kana reading. */
+    private fun bestEffortReading(text: String): String {
+        val out = StringBuilder()
+        for (ch in text) {
+            when {
+                JapaneseScript.isHan(ch) -> out.append(KanjiFallbackReading.readingFor(ch))
+                JapaneseScript.isKana(ch) -> out.append(JapaneseScript.hiragana(ch))
+                else -> Unit
+            }
+        }
+        return out.toString().takeIf(JapaneseScript::isReading) ?: "か"
     }
 
     private data class Run(val start: Int, val endInclusive: Int, val reading: String)

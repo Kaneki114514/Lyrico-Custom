@@ -85,6 +85,8 @@ object TtmlStudioEngine {
             artist = request.artist,
             palette = palette,
             readingOverrides = request.readingOverrides,
+            onlineReadings = request.onlineReadings,
+            bestEffortReadings = request.bestEffortReadings,
         )
         val output = TtmlXml.write(editedDocument)
         // Parse the exact bytes that the caller will export; never certify a detached DOM.
@@ -136,6 +138,7 @@ object TtmlStudioEngine {
             }
         }
         val unresolved = outcome.readings.filterNot { it.resolved }
+        val guessed = outcome.readings.filter { it.bestEffortGuess }
         if (outcome.japaneseLineCount == 0) {
             checks += TtmlQualityCheck(
                 TtmlQaCategory.RUBY, TtmlQaStatus.PASS, "RUBY_NOT_NEEDED",
@@ -153,11 +156,17 @@ object TtmlStudioEngine {
                 "有 ${unresolved.size} 处读音待人工确认",
                 unresolved.joinToString("、") { "${it.id}「${it.base}」" }.take(600),
             )
+        } else if (guessed.isNotEmpty()) {
+            checks += TtmlQualityCheck(
+                TtmlQaCategory.RUBY, TtmlQaStatus.REVIEW, "RUBY_BEST_EFFORT_GUESSES",
+                "已填充 ${guessed.size} 处兜底读音，建议校对",
+                "联网词条 ${request.onlineReadings.size} 条与本地词条优先；未命中的汉字按单字音读/训读兜底，不代表实际演唱读音。可逐项修改后重新生成。",
+            )
         } else {
             checks += TtmlQualityCheck(
                 TtmlQaCategory.RUBY, TtmlQaStatus.PASS, "RUBY_RESOLVED",
                 "读音已解析",
-                "${outcome.readings.size} 个含汉字的逐字片段均已由离线词条或人工输入解析；离线词条并非全量日语词典",
+                "${outcome.readings.size} 个含汉字的逐字片段均已由联网词条（${request.onlineReadings.size} 条）、离线词条或人工输入解析；歌词读音仍需以实际演唱为准",
             )
         }
         if (precision == TtmlTimePrecision.LINE_LEVEL) {
@@ -209,6 +218,8 @@ object TtmlStudioEngine {
             timePrecision = precision,
             rubyCount = outcome.rubyCount,
             unresolvedCount = unresolved.size,
+            guessedCount = guessed.size,
+            onlineReadingCount = request.onlineReadings.size,
             explicitColorNodeCount = outcome.explicitColorNodeCount,
             sourceFormatNote = formatNote,
         )

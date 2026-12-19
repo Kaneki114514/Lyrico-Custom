@@ -2,6 +2,7 @@ package com.lonx.lyrico.ui.screens.batch
 
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxScope
@@ -9,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -18,6 +20,7 @@ import com.lonx.lyrico.R
 import com.lonx.lyrico.data.batch.BatchTaskType
 import com.lonx.lyrico.data.db.entity.SongEntity
 import com.lonx.lyrico.data.export.ExportDestination
+import com.lonx.lyrico.domain.lyrics.document.TtmlXml
 import com.lonx.lyrico.ui.components.dialog.YesNoDialog
 import com.lonx.lyrico.ui.components.fab.ExpandableFabMenu
 import com.lonx.lyrico.ui.components.fab.ExpandableFabMenuStyle
@@ -30,6 +33,9 @@ import com.ramcosta.composedestinations.generated.destinations.BatchEditDestinat
 import com.ramcosta.composedestinations.generated.destinations.BatchRenameDestination
 import com.ramcosta.composedestinations.navigation.DestinationsNavigator
 import org.koin.androidx.compose.koinViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 
 @Composable
@@ -49,10 +55,12 @@ fun BoxScope.SongBatchSelectionActions(
     val batchReplayGainViewModel: BatchReplayGainViewModel = koinViewModel()
     val batchLyricsFormatViewModel: BatchLyricsFormatViewModel = koinViewModel()
     val batchExportViewModel: BatchExportViewModel = koinViewModel()
+    val batchEditViewModel: BatchEditViewModel = koinViewModel()
     val batchMatchUiState by batchMatchViewModel.uiState.collectAsStateWithLifecycle()
     val batchReplayGainUiState by batchReplayGainViewModel.uiState.collectAsStateWithLifecycle()
     val batchLyricsFormatUiState by batchLyricsFormatViewModel.uiState.collectAsStateWithLifecycle()
     val batchExportUiState by batchExportViewModel.uiState.collectAsStateWithLifecycle()
+    val batchEditUiState by batchEditViewModel.uiState.collectAsStateWithLifecycle()
     val matchTargets by batchMatchViewModel.visibleTargets.collectAsStateWithLifecycle()
     val batchMatchConfig by batchMatchViewModel.batchMatchConfig.collectAsStateWithLifecycle()
     val matchSources by batchMatchViewModel.sourcesByType.collectAsStateWithLifecycle()
@@ -60,6 +68,36 @@ fun BoxScope.SongBatchSelectionActions(
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
     var showExportDestinationSheet by remember { mutableStateOf(false) }
     var pendingExportTaskType by remember { mutableStateOf<BatchTaskType?>(null) }
+    var pendingTtmlLyrics by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val ttmlPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val read = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("无法读取所选文件")
+                        raw.removePrefix("\uFEFF")
+                    }
+                }
+                read.fold(
+                    onSuccess = { text ->
+                        val valid = runCatching {
+                            TtmlXml.parse(text).documentElement.localName == "tt"
+                        }.getOrDefault(false)
+                        if (valid) {
+                            pendingTtmlLyrics = text
+                        } else {
+                            Toast.makeText(context, "所选文件不是有效 TTML，未修改任何歌曲", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onFailure = {
+                        Toast.makeText(context, "读取 TTML 失败：${it.message ?: it.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                    },
+                )
+            }
+        }
+    }
     val batchExportFolderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -117,6 +155,27 @@ fun BoxScope.SongBatchSelectionActions(
             showBatchDeleteDialog = false
             onBatchDelete(songs)
         }
+    )
+
+    val ttmlToApply = pendingTtmlLyrics
+    YesNoDialog(
+        show = ttmlToApply != null,
+        title = stringResource(R.string.action_batch_apply_ttml_lyrics),
+        summary = stringResource(R.string.batch_apply_ttml_confirmation, selectedSongUris.size),
+        onDismissRequest = { pendingTtmlLyrics = null },
+        onConfirm = {
+            val text = ttmlToApply ?: return@YesNoDialog
+            pendingTtmlLyrics = null
+            batchEditViewModel.applyTtmlLyricsToSongs(selectedSongUris.toList(), text)
+        },
+    )
+
+    BatchEditSaveProgressSheet(
+        state = batchEditUiState,
+        onDismiss = { if (!batchEditUiState.isSaving) batchEditViewModel.closeSaveBottomSheet() },
+        onDismissFinished = { if (batchEditUiState.saveSuccess == true) batchEditViewModel.closeSaveBottomSheet() },
+        onAbort = batchEditViewModel::abortSave,
+        onClose = batchEditViewModel::closeSaveBottomSheet,
     )
 
     BatchMatchConfigBottomSheet(
@@ -219,7 +278,7 @@ ExpandableFabMenu(
     style = ExpandableFabMenuStyle.default().copy(
         mainIcon = LucideIcons.Plus
     ),
-    itemCount = 12,
+    itemCount = 13,
     onExpandedChange = onExpandedChange
 ) {
     FabMenuItem(
@@ -300,6 +359,21 @@ ExpandableFabMenu(
             if (onSetSelectionUris()) {
                 navigator.navigate(BatchEditDestination())
             }
+        }
+    )
+
+    FabMenuItem(
+        label = stringResource(R.string.action_batch_apply_ttml_lyrics),
+        icon = LucideIcons.Star,
+        iconTint = FabIconColors.rose,
+        onClick = {
+            onExpandedChange(false)
+            ttmlPickerLauncher.launch(
+                arrayOf(
+                    "application/ttml+xml", "application/xml", "text/xml",
+                    "text/plain", "application/octet-stream",
+                )
+            )
         }
     )
 

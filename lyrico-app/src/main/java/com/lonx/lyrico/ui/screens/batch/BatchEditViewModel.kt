@@ -423,6 +423,55 @@ class BatchEditViewModel(
 
     // ── 批量保存 ──────────────────────────────────────────
 
+    /**
+     * Applies one already-edited TTML document to every explicitly selected song. Only the lyrics
+     * field is changed; all other tag fields use KEEP_VALUE. The caller must show a destructive
+     * confirmation and the normal batch save progress sheet is reused for per-song results.
+     */
+    fun applyTtmlLyricsToSongs(songUris: List<String>, ttml: String) {
+        if (ttml.isBlank() || songUris.isEmpty() || _uiState.value.isSaving || saveJob?.isActive == true) return
+        saveJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    lyrics = ttml,
+                    isSaving = true,
+                    saveProgressBottomSheet = true,
+                    saveProgress = 0,
+                    saveTotal = songUris.size,
+                    currentFile = "",
+                    successCount = 0,
+                    skippedCount = 0,
+                    failureCount = 0,
+                    saveTimeMillis = 0,
+                    saveSuccess = null,
+                    saveResultMessage = null,
+                    errorMessage = null,
+                )
+            }
+            val songs = songUris.mapNotNull { uri -> songLibraryRepository.getSongByUri(uri) }
+            if (songs.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        saveProgressBottomSheet = false,
+                        errorMessage = UiMessage.StringResource(R.string.no_song_selected),
+                    )
+                }
+                return@launch
+            }
+            val configJson = Json.encodeToString(
+                EditTagsTaskConfig.serializer(),
+                EditTagsTaskConfig(lyrics = ttml),
+            )
+            val taskId = batchTaskScheduler.schedule(
+                type = BatchTaskType.EDIT_TAGS,
+                songs = songs,
+                configJson = configJson,
+            )
+            resumeObservingTask(taskId)
+        }
+    }
+
     fun saveBatchEdit() {
         if (_uiState.value.isSaving || saveJob?.isActive == true || selectedUris.isEmpty()) return
 

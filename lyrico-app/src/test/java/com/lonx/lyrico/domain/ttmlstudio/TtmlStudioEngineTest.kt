@@ -74,9 +74,9 @@ class TtmlStudioEngineTest {
     }
 
     @Test
-    fun unknownWordIsNeverGuessedAndManualReadingResolvesIt() {
+    fun strictModeKeepsUnknownUnresolvedAndManualReadingResolvesIt() {
         val unknown = sample.replace("貴方", "眩").replace("テスト曲", "テスト曲")
-        val first = TtmlStudioEngine.convert(TtmlStudioRequest(unknown, "テスト曲", "歌手", cover()))
+        val first = TtmlStudioEngine.convert(TtmlStudioRequest(unknown, "テスト曲", "歌手", cover(), bestEffortReadings = false))
         val unresolved = first.readings.single { !it.resolved }
         assertEquals("眩", unresolved.base)
         assertEquals("L2:0", unresolved.id)
@@ -85,11 +85,48 @@ class TtmlStudioEngineTest {
         assertFalse(first.outputTtml.contains("tts:ruby=\"base\">眩"))
 
         val fixed = TtmlStudioEngine.convert(
-            TtmlStudioRequest(unknown, "テスト曲", "歌手", cover(), readingOverrides = mapOf("L2:0" to "まぶ"))
+            TtmlStudioRequest(
+                unknown, "テスト曲", "歌手", cover(),
+                readingOverrides = mapOf("L2:0" to "まぶ"),
+                bestEffortReadings = false,
+            )
         )
         assertEquals(0, fixed.unresolvedCount)
         assertTrue(fixed.outputTtml.contains("眩") && fixed.outputTtml.contains(">まぶ</span>"))
         assertTrue(fixed.readings.first { it.id == "L2:0" }.manual)
+    }
+
+    @Test
+    fun latestUserRequestedModeFillsUnknownKanjiWithEditableBestEffortReading() {
+        val unknown = sample.replace("貴方", "眩")
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(unknown, "テスト曲", "歌手", cover()))
+        assertEquals(0, result.unresolvedCount)
+        assertEquals(1, result.guessedCount)
+        val guessed = result.readings.single { it.base == "眩" }
+        assertTrue(guessed.resolved)
+        assertTrue(guessed.bestEffortGuess)
+        assertTrue(JapaneseScript.isReading(guessed.reading.orEmpty()))
+        assertTrue(result.outputTtml.contains("tts:ruby=\"base\">眩</span>"))
+        assertTrue(result.report.checks.any { it.code == "RUBY_BEST_EFFORT_GUESSES" && it.status == TtmlQaStatus.REVIEW })
+        assertTrue(result.report.canExport)
+    }
+
+    @Test
+    fun onlineUtaTenPairOverridesCrudeFallbackAndIsUsedForTimedRuby() {
+        val unknown = sample.replace("貴方", "眩")
+        val result = TtmlStudioEngine.convert(
+            TtmlStudioRequest(
+                unknown, "テスト曲", "歌手", cover(),
+                onlineReadings = listOf(JapaneseReadingEntry("眩", "まぶ")),
+            )
+        )
+        val reading = result.readings.single { it.base == "眩" }
+        assertEquals("まぶ", reading.reading)
+        assertTrue(reading.resolved)
+        assertFalse(reading.bestEffortGuess)
+        assertEquals(0, result.guessedCount)
+        assertEquals(1, result.onlineReadingCount)
+        assertTrue(result.outputTtml.contains(">まぶ</span>"))
     }
 
     @Test

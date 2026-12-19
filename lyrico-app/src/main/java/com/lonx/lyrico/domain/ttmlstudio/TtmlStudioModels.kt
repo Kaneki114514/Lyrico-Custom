@@ -43,6 +43,7 @@ data class TtmlReadingCandidate(
     val reading: String?,
     val resolved: Boolean,
     val manual: Boolean = false,
+    val bestEffortGuess: Boolean = false,
     val reason: String? = null,
 )
 
@@ -99,6 +100,8 @@ data class TtmlStudioResult(
     val timePrecision: TtmlTimePrecision,
     val rubyCount: Int,
     val unresolvedCount: Int,
+    val guessedCount: Int = 0,
+    val onlineReadingCount: Int = 0,
     val explicitColorNodeCount: Int,
     val sourceFormatNote: String,
 )
@@ -112,4 +115,6 @@ data class TtmlStudioRequest(
     val manualForegroundHex: String? = null,
     val manualGlowHex: String? = null,
     val previewBackgroundHex: String = LyricColorPalette.DEFAULT_PREVIEW_BACKGROUND,
+    val onlineReadings: List<JapaneseReadingEntry> = emptyList(),
+    val bestEffortReadings: Boolean = true,
 )

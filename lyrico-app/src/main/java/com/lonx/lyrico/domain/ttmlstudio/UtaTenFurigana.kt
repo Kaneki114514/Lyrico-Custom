@@ -1,0 +1,127 @@
+package com.lonx.lyrico.domain.ttmlstudio
+
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+data class UtaTenLookup(
+    val entries: List<JapaneseReadingEntry> = emptyList(),
+    val sourceUrl: String? = null,
+    val attemptedUrl: String? = null,
+    val error: String? = null,
+) {
+    val successful: Boolean get() = entries.isNotEmpty()
+}
+
+/**
+ * Optional online furigana lookup from UtaTen public lyric pages. No credentials, captcha bypass
+ * or hidden API is used; if the site is unreachable/changes its HTML the Studio falls back to
+ * clearly-labelled best-effort kana so the user can edit every reading in the app.
+ */
+object UtaTenFurigana {
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    fun lookup(title: String, artist: String, client: OkHttpClient = http): UtaTenLookup {
+        val cleanTitle = title.trim()
+        val cleanArtist = artist.trim()
+        if (cleanTitle.isEmpty() || cleanArtist.isEmpty()) {
+            return UtaTenLookup(error = "缺少歌名或歌手，无法定位 UtaTen 歌词页")
+        }
+        val shortTitle = cleanTitle.substringBefore(" - ").trim().ifEmpty { cleanTitle }
+        val primaryArtist = cleanArtist.substringBefore(" / ").substringBefore("/").trim().ifEmpty { cleanArtist }
+        val candidates = listOf(shortTitle, cleanTitle).distinct().flatMap { t ->
+            listOf(primaryArtist, cleanArtist).distinct().map { a -> lyricUrl(a, t) }
+        }.distinct()
+        var lastError: String? = null
+        var lastAttempt: String? = null
+        for (url in candidates) {
+            lastAttempt = url
+            runCatching { fetchHtml(client, url) }.fold(
+                onSuccess = { html ->
+                    val entries = entriesFromHtml(html)
+                    if (entries.isNotEmpty()) return UtaTenLookup(entries, url, url)
+                    lastError = "UtaTen 未返回可解析的歌词注音（页面可能改版或不是目标歌曲）"
+                },
+                onFailure = { error ->
+                    lastError = "联网获取失败：${error.message ?: error.javaClass.simpleName}"
+                },
+            )
+        }
+        return UtaTenLookup(error = lastError ?: "UtaTen 无结果", attemptedUrl = lastAttempt)
+    }
+
+    private fun lyricUrl(artist: String, title: String): String {
+        fun encode(value: String): String =
+            URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
+        return "https://utaten.com/lyric/${encode(artist)}/${encode(title)}/"
+    }
+
+    private fun fetchHtml(client: OkHttpClient, url: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Lyrico-Custom/1.7 (personal Android TTML editor; UtaTen furigana lookup)")
+            .header("Accept-Language", "ja,en;q=0.5")
+            .header("Accept", "text/html,application/xhtml+xml")
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+            return response.body.string()
+        }
+    }
+
+    /** Pure HTML → (surface, reading) parser. Exposed for deterministic unit tests. */
+    fun entriesFromHtml(html: String): List<JapaneseReadingEntry> {
+        val bodyStart = html.indexOf("class=\"lyricBody")
+        if (bodyStart < 0) return emptyList()
+        val tagStart = html.lastIndexOf('<', bodyStart)
+        val openEnd = html.indexOf('>', bodyStart)
+        if (tagStart < 0 || openEnd < 0) return emptyList()
+        val close = html.indexOf("</div>", openEnd)
+        if (close < 0) return emptyList()
+        val body = html.substring(openEnd + 1, close)
+        val ruby = Regex(
+            """<span\s+class="ruby">\s*<span\s+class="rb">(.*?)</span>\s*<span\s+class="rt"[^>]*>(.*?)</span>\s*</span>""",
+            RegexOption.DOT_MATCHES_ALL,
+        )
+        val counts = linkedMapOf<JapaneseReadingEntry, Int>()
+        ruby.findAll(body).forEach { match ->
+            val surface = clean(match.groupValues[1]).trim()
+            val reading = clean(match.groupValues[2]).trim().replace(" ", "").replace("　", "")
+            if (surface.isNotEmpty() && JapaneseScript.containsHan(surface) &&
+                surface.none { it == '<' || it == '\n' } && JapaneseScript.isReading(reading)) {
+                val entry = JapaneseReadingEntry(surface, reading)
+                counts[entry] = (counts[entry] ?: 0) + 1
+            }
+        }
+        // Longest surface first for greedy matching; common reading wins a tied surface.
+        return counts.entries.sortedWith(
+            compareByDescending<Map.Entry<JapaneseReadingEntry, Int>> { it.key.surface.length }
+                .thenByDescending { it.value }
+        ).map { it.key }
+    }
+
+    private fun clean(value: String): String {
+        val withoutTags = value.replace(Regex("<[^>]+>"), "")
+        val named = withoutTags
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+        return Regex("&#(x?[0-9a-fA-F]+);").replace(named) { match ->
+            val raw = match.groupValues[1]
+            val code = if (raw.startsWith("x", ignoreCase = true)) raw.drop(1).toIntOrNull(16)
+            else raw.toIntOrNull()
+            code?.let { String(Character.toChars(it)) } ?: match.value
+        }
+    }
+}
