@@ -67,6 +67,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import org.koin.core.context.GlobalContext
 
 private data class StudioLook(
     val background: Color,
@@ -139,6 +141,7 @@ internal fun TtmlStudioDialog(
     var automaticReadings by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var showAllReadings by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
+    var pendingExportTtml by remember { mutableStateOf<String?>(null) }
     var onlineLookup by remember { mutableStateOf<UtaTenLookup?>(null) }
     var networkAttempt by remember { mutableStateOf(0) }
 
@@ -149,7 +152,16 @@ internal fun TtmlStudioDialog(
         val cover = withContext(Dispatchers.Default) { decodeCoverForTtmlStudio(coverBytes) }
         decodedCover = cover
         coverReady = true
-        val lookup = withContext(Dispatchers.IO) { UtaTenFurigana.lookup(title.orEmpty(), artist.orEmpty()) }
+        val lookup = withContext(Dispatchers.IO) {
+            // Reuse Lyrico's configured proxy/network client when the real app is running.
+            // Unit/preview compositions without Koin simply use the standalone HTTPS client.
+            val configuredClient = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull()
+            if (configuredClient != null) {
+                UtaTenFurigana.lookup(title.orEmpty(), artist.orEmpty(), configuredClient)
+            } else {
+                UtaTenFurigana.lookup(title.orEmpty(), artist.orEmpty())
+            }
+        }
         onlineLookup = lookup
         val converted = withContext(Dispatchers.Default) {
             TtmlStudioEngine.convert(
@@ -176,26 +188,12 @@ internal fun TtmlStudioDialog(
         typed.isNotBlank() && typed != automaticReadings[id].orEmpty()
     }.mapValues { it.value.trim() }
 
-    fun recompute(resetToCover: Boolean) {
-        if (busy || !coverReady) return
-        val base = coverPalette
-        val typedForeground = normalizeHex(foregroundDraft)
-        val typedGlow = normalizeHex(glowDraft)
-        if (!resetToCover && (typedForeground == null || typedGlow == null)) {
-            message = "颜色必须填写为 #RRGGBB，例如 #FFBDC1；本次未替换现有结果。"
-            return
-        }
-        val manual = !resetToCover && base != null &&
-            (typedForeground != base.foregroundHex || typedGlow != base.glowHex)
-        val foreground = if (resetToCover) base?.foregroundHex else if (manual) typedForeground else null
-        val glow = if (resetToCover) base?.glowHex else if (manual) typedGlow else null
-        if (resetToCover && base != null) {
-            foregroundDraft = base.foregroundHex
-            glowDraft = base.glowHex
-        } else if (manual) {
-            foregroundDraft = typedForeground!!
-            glowDraft = typedGlow!!
-        }
+    fun launchConversion(
+        foreground: String?,
+        glow: String?,
+        onDone: ((TtmlStudioResult) -> Unit)? = null,
+    ) {
+        val submittedDrafts = readingDrafts
         val overrides = currentOverrides()
         busy = true
         message = null
@@ -216,10 +214,57 @@ internal fun TtmlStudioDialog(
             }
             result = converted
             readingDrafts = converted.readings.associate { item ->
-                item.id to (if (item.manual) readingDrafts[item.id].orEmpty().trim() else item.reading.orEmpty())
+                item.id to (if (item.manual) submittedDrafts[item.id].orEmpty().trim() else item.reading.orEmpty())
             }
             busy = false
+            onDone?.invoke(converted)
         }
+    }
+
+    fun recompute(resetToCover: Boolean) {
+        if (busy || !coverReady) return
+        val base = coverPalette
+        val typedForeground = normalizeHex(foregroundDraft)
+        val typedGlow = normalizeHex(glowDraft)
+        if (!resetToCover && (typedForeground == null || typedGlow == null)) {
+            message = "颜色必须填写为 #RRGGBB，例如 #FFBDC1；本次未替换现有结果。"
+            return
+        }
+        val manual = !resetToCover && base != null &&
+            (typedForeground != base.foregroundHex || typedGlow != base.glowHex)
+        val foreground = if (resetToCover) base?.foregroundHex else if (manual) typedForeground else null
+        val glow = if (resetToCover) base?.glowHex else if (manual) typedGlow else null
+        if (resetToCover && base != null) {
+            foregroundDraft = base.foregroundHex
+            glowDraft = base.glowHex
+        } else if (manual) {
+            foregroundDraft = typedForeground!!
+            glowDraft = typedGlow!!
+        }
+        launchConversion(foreground, glow)
+    }
+
+    /**
+     * Apply/export must include the reading fields the user just typed even when they did not
+     * explicitly press "regenerate" first. Re-run the deterministic engine, then perform the action
+     * only if the freshly produced document still has no blocking check.
+     */
+    fun withLatestEdits(onReady: (TtmlStudioResult) -> Unit) {
+        if (busy || !coverReady) return
+        val base = coverPalette
+        val typedForeground = normalizeHex(foregroundDraft)
+        val typedGlow = normalizeHex(glowDraft)
+        if (typedForeground == null || typedGlow == null) {
+            message = "颜色必须填写为 #RRGGBB，例如 #FFBDC1；本次未替换现有结果。"
+            return
+        }
+        val manual = base != null &&
+            (typedForeground != base.foregroundHex || typedGlow != base.glowHex)
+        launchConversion(
+            foreground = if (manual) typedForeground else null,
+            glow = if (manual) typedGlow else null,
+            onDone = onReady,
+        )
     }
 
     val current = result
@@ -239,7 +284,8 @@ internal fun TtmlStudioDialog(
     }
     val exportName = "${safeFileName(title.orEmpty().ifBlank { "lyrics" })}_TTML_Studio.ttml"
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/ttml+xml")) { uri ->
-        val output = result?.outputTtml
+        val output = pendingExportTtml ?: result?.outputTtml
+        pendingExportTtml = null
         if (uri != null && !output.isNullOrEmpty()) {
             scope.launch {
                 busy = true
@@ -379,20 +425,33 @@ internal fun TtmlStudioDialog(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 PillButton(
                                     text = "导出 .ttml",
-                                    onClick = { exportLauncher.launch(exportName) },
-                                    enabled = !busy && current.report.canExport,
+                                    onClick = {
+                                        withLatestEdits { converted ->
+                                            if (converted.report.canExport) {
+                                                pendingExportTtml = converted.outputTtml
+                                                exportLauncher.launch(exportName)
+                                            } else {
+                                                message = "生成后仍有阻止导出的检查项，请查看报告修改后再导出。"
+                                            }
+                                        }
+                                    },
+                                    enabled = !busy,
                                     modifier = Modifier.weight(1f),
                                     style = PillButtonDefaults.style(PillButtonSize.Large),
                                 )
                                 PillButton(
                                     text = "应用到歌词草稿",
                                     onClick = {
-                                        if (current.report.canExport) {
-                                            onApply(current.outputTtml)
-                                            onDismiss()
+                                        withLatestEdits { converted ->
+                                            if (converted.report.canExport) {
+                                                onApply(converted.outputTtml)
+                                                onDismiss()
+                                            } else {
+                                                message = "生成后仍有阻止导出的检查项，请查看报告修改后再应用。"
+                                            }
                                         }
                                     },
-                                    enabled = !busy && current.report.canExport,
+                                    enabled = !busy,
                                     modifier = Modifier.weight(1f),
                                     selected = true,
                                     style = PillButtonDefaults.style(PillButtonSize.Large),

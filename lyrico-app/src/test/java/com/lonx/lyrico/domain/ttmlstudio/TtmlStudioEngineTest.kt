@@ -261,4 +261,28 @@ class TtmlStudioEngineTest {
         assertFalse(result.outputTtml.contains("<span begin=\""))
         assertFalse(result.outputTtml.contains("tts:ruby=\"container\""))
     }
+
+    @Test
+    fun openingTitleAndShortChineseCreditLinesAreNeverAnnotated() {
+        val raw = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal" /></metadata></head>
+              <body><div>
+                <p begin="00:00:00.000" end="00:00:00.600" itunes:key="L1"><span begin="00:00:00.000" end="00:00:00.600">アルジャーノン - ヨルシカ (Yorushika)</span></p>
+                <p begin="00:00:00.600" end="00:00:00.800" itunes:key="L2"><span begin="00:00:00.600" end="00:00:00.800">词：ヨルシカ</span></p>
+                <p begin="00:00:00.800" end="00:00:01.000" itunes:key="L3"><span begin="00:00:00.800" end="00:00:01.000">曲：ヨルシカ</span></p>
+                <p begin="00:00:01.000" end="00:00:02.000" itunes:key="L4"><span begin="00:00:01.000" end="00:00:01.600">貴方</span><span begin="00:00:01.600" end="00:00:02.000">は</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(raw, "アルジャーノン", "ヨルシカ", cover()))
+        assertTrue(result.report.canExport)
+        assertEquals(setOf("L4"), result.readings.map { it.lineKey }.toSet())
+        assertEquals(1, result.rubyCount)
+        assertTrue(result.outputTtml.contains(">貴方</span>"))
+        assertFalse(result.outputTtml.contains("ruby=\"base\">词"))
+        assertFalse(result.outputTtml.contains("ruby=\"base\">曲"))
+        assertFalse(result.outputTtml.contains("ruby=\"base\">アルジャーノン"))
+    }
 }

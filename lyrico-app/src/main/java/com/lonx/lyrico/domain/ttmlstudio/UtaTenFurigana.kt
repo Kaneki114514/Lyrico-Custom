@@ -35,10 +35,14 @@ object UtaTenFurigana {
         if (cleanTitle.isEmpty() || cleanArtist.isEmpty()) {
             return UtaTenLookup(error = "缺少歌名或歌手，无法定位 UtaTen 歌词页")
         }
-        val shortTitle = cleanTitle.substringBefore(" - ").trim().ifEmpty { cleanTitle }
+        val shortTitle = cleanTitle.substringBefore(" - ").trim()
+            .removeSuffix(" 歌詞").trim().removeSuffix(" lyrics").trim().ifEmpty { cleanTitle }
         val primaryArtist = cleanArtist.substringBefore(" / ").substringBefore("/").trim().ifEmpty { cleanArtist }
+        val hosts = listOf("https://utaten.com", "https://happy.utaten.com")
         val candidates = listOf(shortTitle, cleanTitle).distinct().flatMap { t ->
-            listOf(primaryArtist, cleanArtist).distinct().map { a -> lyricUrl(a, t) }
+            listOf(primaryArtist, cleanArtist).distinct().flatMap { a ->
+                hosts.map { host -> lyricUrl(host, a, t) }
+            }
         }.distinct()
         var lastError: String? = null
         var lastAttempt: String? = null
@@ -58,18 +62,25 @@ object UtaTenFurigana {
         return UtaTenLookup(error = lastError ?: "UtaTen 无结果", attemptedUrl = lastAttempt)
     }
 
-    private fun lyricUrl(artist: String, title: String): String {
+    private fun lyricUrl(host: String, artist: String, title: String): String {
         fun encode(value: String): String =
             URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
-        return "https://utaten.com/lyric/${encode(artist)}/${encode(title)}/"
+        return "$host/lyric/${encode(artist)}/${encode(title)}/"
     }
 
     private fun fetchHtml(client: OkHttpClient, url: String): String {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "Lyrico-Custom/1.7 (personal Android TTML editor; UtaTen furigana lookup)")
+            // Some mobile carriers/WAFs reject app-looking user agents. Use a normal mobile
+            // browser identity; the request is still a plain public HTML GET with no login.
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            )
             .header("Accept-Language", "ja,en;q=0.5")
-            .header("Accept", "text/html,application/xhtml+xml")
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Referer", "https://utaten.com/")
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")

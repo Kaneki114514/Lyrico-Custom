@@ -80,7 +80,7 @@ internal object TtmlDomEditor {
             val collected = collectLeaves(paragraph, lineKey, canonicalByContainer)
             val leaves = collected.leaves
             val plainNodes = collected.plainNodes
-            val japanese = !isNonSungLine(collected.surface, title, artist) &&
+            val japanese = !isNonSungLine(collected.surface, title, artist, paragraphIndex) &&
                 JapaneseScript.containsKana(collected.surface)
 
             if (!japanese) {
@@ -339,17 +339,29 @@ internal object TtmlDomEditor {
         }
     }.getOrDefault(0L)
 
-    internal fun isNonSungLine(line: String, title: String?, artist: String?): Boolean {
+    internal fun isNonSungLine(
+        line: String,
+        title: String?,
+        artist: String?,
+        paragraphIndex: Int = 0,
+    ): Boolean {
         val normalized = line.trim()
         if (normalized.isEmpty()) return true
         val t = title?.trim().orEmpty()
         val a = artist?.trim().orEmpty()
-        if (t.isNotEmpty() && normalized.contains(t, ignoreCase = true) &&
-            (normalized.length <= t.length + a.length + 8 || (a.isNotEmpty() && normalized.contains(a, ignoreCase = true)))) {
+        if (normalized == t || normalized == a) return true
+        // Opening title/artist credit line, e.g. "アルジャーノン - ヨルシカ (Yorushika)".
+        if (paragraphIndex <= 2 && t.isNotEmpty() && normalized.contains(t, ignoreCase = true)) {
             return true
         }
-        if (normalized == t || normalized == a) return true
-        return Regex("(作词|作詞|作曲|编曲|編曲|词曲|詞曲|lyricist|lyrics|composer|arranger)\\s*[:：]", RegexOption.IGNORE_CASE)
+        if (paragraphIndex == 0 && a.isNotEmpty() && normalized.contains(a, ignoreCase = true) &&
+            normalized.contains(" - ")) return true
+        // Real Lyrico TTML files often use short Chinese credits such as "词：" / "曲：" / "编曲：".
+        return Regex(
+            "^(?:作词|作詞|作曲|編曲|编曲|作編曲|词曲|詞曲|词|詞|曲|演唱|歌唱|歌|唄|歌詞|歌词|lyricist|lyrics?|words|composer|music|arranger(?:ed)?|producer|vocals?(?:\\s+by)?)" +
+                "(?:\\s*[・•/／,，&＆]\\s*(?:作词|作詞|作曲|編曲|编曲|词曲|詞曲|词|詞|曲|music|lyrics?|arranger(?:ed)?|composer))*\\s*[:：]",
+            RegexOption.IGNORE_CASE,
+        )
             .containsMatchIn(normalized)
     }
 

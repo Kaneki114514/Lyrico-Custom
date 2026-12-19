@@ -152,4 +152,50 @@ class TtmlStudioDialogSmokeTest {
             assertTrue(output.contains("style=\"amllFurigana\""))
         }
     }
+
+    @Test
+    fun editedReadingTakesEffectWhenApplyingDirectlyWithoutPressingRegenerate() {
+        val ttml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal" /></metadata></head>
+              <body><div><p begin="00:00:01.000" end="00:00:02.000" itunes:key="L1">
+                <span begin="00:00:01.000" end="00:00:01.500">眩</span><span begin="00:00:01.500" end="00:00:02.000">しい</span>
+              </p></div></body>
+            </tt>
+        """.trimIndent()
+        var applied: String? = null
+        var dismissed = false
+        compose.setContent {
+            TtmlStudioDialog(
+                rawLyrics = ttml,
+                title = null,
+                artist = null,
+                coverBytes = null,
+                onDismiss = { dismissed = true },
+                onApply = { applied = it },
+            )
+        }
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
+        compose.onNodeWithText("展开全部").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0  眩"))
+        compose.onNodeWithText("自动兜底 · 建议校对").assertExists()
+        val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
+        assertTrue(editableFields.isNotEmpty())
+        compose.onAllNodes(hasSetTextAction())[editableFields.lastIndex].performTextReplacement("まぶ")
+
+        // Deliberately do NOT press "重新生成并检查": pressing Apply must include the new draft itself.
+        compose.onNodeWithText("应用到歌词草稿").performClick()
+        compose.waitUntil(timeoutMillis = 30_000) { applied != null }
+        compose.runOnIdle {
+            assertTrue(dismissed)
+            val output = requireNotNull(applied)
+            assertTrue(output.contains(">眩</span>"))
+            assertTrue(output.contains(">まぶ</span>"))
+            assertTrue(output.contains("style=\"amllFurigana\""))
+        }
+    }
 }
