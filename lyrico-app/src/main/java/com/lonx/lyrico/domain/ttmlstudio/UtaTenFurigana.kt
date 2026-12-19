@@ -47,8 +47,10 @@ object UtaTenFurigana {
                 val html = fetchHtml(client, searchUrl)
                 val lyricUrls = lyricUrlsFromSearchHtml(html, cleanTitle, cleanArtist)
                 lyricUrls.firstNotNullOfOrNull { lyricUrl ->
-                    val lyricHtml = fetchHtml(client, lyricUrl)
-                    entriesFromHtml(lyricHtml).takeIf { it.isNotEmpty() }?.let { it to lyricUrl }
+                    runCatching { entriesFromHtml(fetchHtml(client, lyricUrl)) }
+                        .getOrNull()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { it to lyricUrl }
                 }
             }
             result.fold(
