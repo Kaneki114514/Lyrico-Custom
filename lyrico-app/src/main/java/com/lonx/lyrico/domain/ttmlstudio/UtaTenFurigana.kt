@@ -81,7 +81,8 @@ object UtaTenFurigana {
         return UtaTenLookup(error = lastError ?: "UtaTen 无搜索结果", attemptedUrl = lastAttempt)
     }
 
-    /** UtaTen search form endpoints. Multiple query keys are tried for site-version compatibility. */
+    /** UtaTen's current search form is served by /searchresults.html. Keep legacy
+     * endpoints as fallbacks, but try the real results page first. */
     fun searchUrls(title: String, artist: String): List<String> {
         val t = title.trim()
         val a = artist.trim()
@@ -93,6 +94,7 @@ object UtaTenFurigana {
             return builder.build().toString()
         }
         return listOf(
+            url("searchresults.html", "title", "artist"),
             url("search", "title", "artist"),
             url("search.html", "title", "artist"),
             url("search", "song", "artist"),
@@ -124,7 +126,7 @@ object UtaTenFurigana {
 
     private fun lyricUrlsFromSearchHtml(html: String, title: String, artist: String): List<String> {
         val anchor = Regex(
-            """<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>(.*?)</a>""",
+            """<a\\b[^>]*href\\s*=\\s*["']([^"'#]+)["'][^>]*>(.*?)</a>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         val candidates = anchor.findAll(html).mapNotNull { match ->
@@ -135,14 +137,22 @@ object UtaTenFurigana {
                 href.startsWith("/lyric/") -> "https://utaten.com$href"
                 else -> return@mapNotNull null
             }.substringBefore('#')
+            // UtaTen places the title and artist in adjacent links in a result row.
+            // Inspect the surrounding row instead of only the title anchor's own text.
+            val from = (match.range.first - 500).coerceAtLeast(0)
+            val to = (match.range.last + 900).coerceAtMost(html.length - 1)
+            val context = decodeHtml(html.substring(from, to).replace(Regex("<[^>]+>"), " "))
             val label = decodeHtml(match.groupValues[2].replace(Regex("<[^>]+>"), " ")).trim()
-            val titleHit = title.isBlank() || label.contains(title.substringBefore(" - ").trim(), true)
-            val artistHit = artist.isBlank() || label.contains(artist.substringBefore(" / ").trim(), true)
+            val normalizedTitle = title.substringBefore(" - ").trim()
+            val normalizedArtist = artist.substringBefore(" / ").trim()
+            val titleHit = normalizedTitle.isBlank() ||
+                context.contains(normalizedTitle, true) || label.contains(normalizedTitle, true)
+            val artistHit = normalizedArtist.isBlank() || context.contains(normalizedArtist, true)
             Triple(absolute, titleHit, artistHit)
         }.distinctBy { it.first }.toList()
         return candidates.sortedByDescending { (_, titleHit, artistHit) ->
-            (if (titleHit) 2 else 0) + (if (artistHit) 1 else 0)
-        }.map { it.first }.take(12)
+            (if (titleHit) 4 else 0) + (if (artistHit) 2 else 0)
+        }.map { it.first }.take(20)
     }
 
     /** Parse a UtaTen lyric URL pasted by the user; never accepts arbitrary non-UtaTen hosts. */
@@ -195,34 +205,53 @@ object UtaTenFurigana {
         }
     }
 
-    /** Extract a balanced lyricBody div, including nested divs. */
-    private fun lyricBody(html: String): String? {
-        val opening = Regex("""<div\b[^>]*class\s*=\s*["'][^"']*\blyricBody\b[^"']*["'][^>]*>""", RegexOption.IGNORE_CASE)
-            .find(html) ?: return null
-        val token = Regex("""</?div\b[^>]*>""", RegexOption.IGNORE_CASE)
+    /** Extract a balanced div by class. UtaTen's live lyrics are inside .hiragana. */
+    private fun divContent(html: String, className: String): String? {
+        val opening = Regex(
+            """<div\\b[^>]*class\\s*=\\s*["'][^"']*\\b${Regex.escape(className)}\\b[^"']*["'][^>]*>""",
+            RegexOption.IGNORE_CASE,
+        ).find(html) ?: return null
+        val token = Regex("""</?div\\b[^>]*>""", RegexOption.IGNORE_CASE)
         var depth = 0
-        var bodyStart = opening.range.last + 1
+        val bodyStart = opening.range.last + 1
         for (match in token.findAll(html, opening.range.first)) {
-            val closing = match.value.startsWith("</", true)
-            if (closing) depth-- else depth++
+            if (match.value.startsWith("</", true)) depth-- else depth++
             if (depth == 0) return html.substring(bodyStart, match.range.first)
         }
         return null
     }
 
+    private fun lyricBody(html: String): String? =
+        divContent(html, "hiragana") ?: divContent(html, "lyricBody")
+
     /** Pure HTML → (surface, reading) parser. Exposed for deterministic unit tests. */
     fun entriesFromHtml(html: String): List<JapaneseReadingEntry> {
         val body = lyricBody(html) ?: return emptyList()
-        val ruby = Regex(
-            """<span\b[^>]*class\s*=\s*["'][^"']*\bruby\b[^"']*["'][^>]*>\s*<span\b[^>]*class\s*=\s*["'][^"']*\brb\b[^"']*["'][^>]*>(.*?)</span>\s*<span\b[^>]*class\s*=\s*["'][^"']*\brt\b[^"']*["'][^>]*>(.*?)</span>\s*</span>""",
+
+        // On UtaTen's current page, .hiragana contains direct outer spans whose first
+        // child is the base (rb) and second child is the reading (rt). The outer span
+        // does not reliably carry a "ruby" class, so do not require one.
+        val pairedSpans = Regex(
+            """<span\\b([^>]*)>\\s*<span\\b([^>]*)>(.*?)</span>\\s*<span\\b([^>]*)>(.*?)</span>\\s*</span>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         val counts = linkedMapOf<JapaneseReadingEntry, Int>()
-        ruby.findAll(body).forEach { match ->
-            val surface = decodeHtml(match.groupValues[1]).trim()
-            val reading = decodeHtml(match.groupValues[2]).trim().replace(" ", "").replace("　", "")
+        pairedSpans.findAll(body).forEach { match ->
+            val firstAttrs = match.groupValues[2]
+            val firstText = match.groupValues[3]
+            val secondAttrs = match.groupValues[4]
+            val secondText = match.groupValues[5]
+            val firstIsRt = Regex("""\\brt\\b""", RegexOption.IGNORE_CASE).containsMatchIn(firstAttrs)
+            val secondIsRb = Regex("""\\brb\\b""", RegexOption.IGNORE_CASE).containsMatchIn(secondAttrs)
+            val (rawSurface, rawReading) = if (firstIsRt && secondIsRb) {
+                secondText to firstText
+            } else {
+                firstText to secondText
+            }
+            val surface = decodeHtml(rawSurface).trim()
+            val reading = decodeHtml(rawReading).trim().filterNot(Char::isWhitespace)
             if (surface.isNotEmpty() && JapaneseScript.containsHan(surface) &&
-                surface.none { it == '<' || it == '\n' } && JapaneseScript.isReading(reading)) {
+                surface.none { it == '<' || it == '\\n' } && JapaneseScript.isReading(reading)) {
                 val entry = JapaneseReadingEntry(surface, reading)
                 counts[entry] = (counts[entry] ?: 0) + 1
             }
