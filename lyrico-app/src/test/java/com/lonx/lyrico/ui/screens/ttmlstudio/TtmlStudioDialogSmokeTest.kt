@@ -45,10 +45,10 @@ class TtmlStudioDialogSmokeTest {
             )
         }
         compose.waitUntil(timeoutMillis = 30_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasText("转换概览"))
+            compose.onAllNodes(androidx.compose.ui.test.hasText("应用到歌词草稿"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("转换概览").assertExists()
+        compose.onNodeWithText("应用到歌词草稿").assertExists()
         compose.onNodeWithText("配色").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("无封面：白色占位（待确认）"))
         compose.onNodeWithText("无封面：白色占位（待确认）").assertExists()
@@ -77,7 +77,7 @@ class TtmlStudioDialogSmokeTest {
             )
         }
         compose.waitUntil(timeoutMillis = 30_000) {
-            compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText("应用到歌词草稿")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("配色").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("前景色 #RRGGBB"))
@@ -127,8 +127,9 @@ class TtmlStudioDialogSmokeTest {
             )
         }
         compose.waitUntil(timeoutMillis = 30_000) {
-            compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText("应用到歌词草稿")).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText("校对").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
         compose.onNodeWithText("展开全部").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1  眩"))
@@ -178,8 +179,9 @@ class TtmlStudioDialogSmokeTest {
             )
         }
         compose.waitUntil(timeoutMillis = 30_000) {
-            compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText("应用到歌词草稿")).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText("校对").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
         compose.onNodeWithText("展开全部").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1  眩"))

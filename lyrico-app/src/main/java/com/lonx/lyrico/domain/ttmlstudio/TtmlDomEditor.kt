@@ -58,6 +58,12 @@ internal object TtmlDomEditor {
         }
         val hasJapaneseContext = onlineReadings.isNotEmpty() ||
             paragraphs.any { JapaneseScript.containsKana(surfaceText(it)) }
+        val kanaLines = document.allElements().filter {
+            it.localName == "text" && (it.parentNode as? Element)?.localName == "transliteration" &&
+                it.hasAttribute("for") && JapaneseScript.containsKana(it.textContent.orEmpty())
+        }.groupBy { it.getAttribute("for") }.mapValues { (_, values) ->
+            values.map { it.textContent.orEmpty() }.distinct().singleOrNull()
+        }
         val readings = mutableListOf<TtmlReadingCandidate>()
         var normalizedCount = 0
         var addedCount = 0
@@ -106,11 +112,16 @@ internal object TtmlDomEditor {
                 onlineReadings,
                 bestEffortReadings,
                 offlineReadingsEnabled,
+                kanaLine = kanaLines[lineKey],
             )
             val unbound = collected.surface.count(JapaneseScript::isHan) - resolution.readings.size
             if (unbound > 0) untimed[lineKey] = unbound
             japaneseLineCount++
-            readings += resolution.readings
+            val leading = collected.surface.length - collected.surface.trimStart().length
+            readings += resolution.readings.map { candidate ->
+                candidate.copy(position = candidate.position - leading,
+                    wordStart = if (candidate.wordStart >= 0) candidate.wordStart - leading else -1)
+            }
             timedLeafCount += leaves.size
 
             for (leaf in leaves) {

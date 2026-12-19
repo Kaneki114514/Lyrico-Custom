@@ -21,17 +21,22 @@ internal suspend fun lookupUtaTenWithWebView(
     context: Context,
     title: String,
     artist: String,
+    lines: List<String> = emptyList(),
 ): UtaTenLookup? {
-    for (url in UtaTenFurigana.candidateUrls(title, artist)) {
-        val html = withTimeoutOrNull(20_000) { loadPublicHtml(context, url) } ?: continue
+    for (url in (UtaTenFurigana.firstPages(title, artist) + UtaTenFurigana.candidateUrls(title, artist)).take(2)) {
+        val html = withTimeoutOrNull(9_000) { loadPublicHtml(context, url) } ?: continue
         val entries = UtaTenFurigana.entriesFromHtml(html)
-        if (entries.isNotEmpty()) return UtaTenLookup(entries, url, url)
+        val found = UtaTenFurigana.verify(UtaTenLookup(entries, url, url), lines)
+        if (found.successful) return found
     }
     return null
 }
 
 internal suspend fun lookupUtaTenFromUrlWithWebView(context: Context, url: String): UtaTenLookup? {
-    val html = withTimeoutOrNull(20_000) { loadPublicHtml(context, url) } ?: return null
+    val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+    if (uri.scheme != "https" || uri.host !in setOf("utaten.com", "happy.utaten.com") ||
+        !uri.path.orEmpty().startsWith("/lyric/")) return null
+    val html = withTimeoutOrNull(9_000) { loadPublicHtml(context, url) } ?: return null
     val entries = UtaTenFurigana.entriesFromHtml(html)
     return if (entries.isEmpty()) null else UtaTenLookup(entries, url, url)
 }

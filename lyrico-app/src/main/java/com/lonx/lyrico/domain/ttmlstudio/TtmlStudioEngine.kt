@@ -139,6 +139,12 @@ object TtmlStudioEngine {
             }
         }
         val unresolved = outcome.readings.filterNot { it.resolved }
+        val reviewReadings = outcome.readings.filter { it.resolved && it.review }
+        if (reviewReadings.isNotEmpty()) {
+            checks += TtmlQualityCheck(TtmlQaCategory.RUBY, TtmlQaStatus.REVIEW, "READING_REVIEW",
+                "建议核对 ${reviewReadings.size} 字的来源或分字位置",
+                reviewReadings.joinToString("、") { "${it.lineKey} ${it.base}（${it.reading}）" }.take(500))
+        }
         val guessed = outcome.readings.filter { it.bestEffortGuess }
         if (outcome.untimed.isNotEmpty() && outcome.timedLeafCount > 0) {
             checks += TtmlQualityCheck(

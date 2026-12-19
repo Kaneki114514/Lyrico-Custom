@@ -13,9 +13,24 @@ import com.lonx.lyrico.data.editfield.EditFieldBlock
 import com.lonx.lyrico.data.editfield.EditFieldDefinition
 import com.lonx.lyrico.data.editfield.EditFieldKind
 import com.lonx.lyrico.data.editfield.EditFieldRegistry
-import com.lonx.lyrico.ui.components.editor.EditorIconAction
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.lonx.lyrico.ui.theme.LocalUiEngine
+import com.lonx.lyrico.data.settings.UiEngine
+import com.moriafly.salt.ui.SaltTheme
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.lonx.lyrico.ui.components.editor.TagEditorFieldDefaults
-import com.lonx.lyrico.ui.components.icons.LucideIcons
+
 
 
 internal class EditMetadataFieldsState(
@@ -115,11 +130,15 @@ private fun EditMetadataFieldBlock(
             onRevert = actions.onLyricsRevert,
             onCancelUndo = state.fieldUndo.restoreAction(definition.code),
             actionButtons = {
-                EditorIconAction(
-                    LucideIcons.EllipsisVertical,
-                    stringResource(R.string.action_lyrics_options),
-                    actions.onShowLyricsOptions,
-                )
+                val salt = LocalUiEngine.current == UiEngine.SALT
+                val fill = if (salt) SaltTheme.colors.highlight else MiuixTheme.colorScheme.primary
+                val ink = if (salt) SaltTheme.colors.onHighlight else MiuixTheme.colorScheme.onPrimary
+                Box(Modifier.clip(CircleShape).background(fill)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = actions.onShowLyricsOptions)
+                    .heightIn(min = 48.dp).padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.Text("歌词编辑", color = ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                }
             },
         )
         definition.code == "track_number" -> MetadataInputField(

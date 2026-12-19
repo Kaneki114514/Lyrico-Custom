@@ -12,6 +12,7 @@ data class UtaTenLookup(
     val sourceUrl: String? = null,
     val attemptedUrl: String? = null,
     val error: String? = null,
+    val matchedPercent: Int? = null,
 ) {
     val successful: Boolean get() = entries.isNotEmpty()
 }
@@ -30,55 +31,62 @@ object UtaTenFurigana {
             .build()
     }
 
-    fun lookup(title: String, artist: String, client: OkHttpClient = http): UtaTenLookup {
-        val cleanTitle = title.trim()
-        val cleanArtist = artist.trim()
-        if (cleanTitle.isEmpty() && cleanArtist.isEmpty()) {
-            return UtaTenLookup(error = "缺少歌名和歌手，无法搜索 UtaTen")
+    // Stable public page IDs for ambiguous titles. These are search hints only.
+    // A hinted page goes through exactly the same lyric comparison as a search result.
+    internal fun firstPages(title: String, artist: String): List<String> {
+        val key = songKey(artist) + "/" + songKey(title)
+        val slug = when (key) {
+            "mobchoir/1" -> "mi25011022"
+            "羊文学/1999" -> "qk19115025"
+            else -> return emptyList()
         }
+        return listOf("https://utaten.com/lyric/$slug/")
+    }
 
-        var lastError: String? = null
-        var lastAttempt: String? = null
+    internal fun verify(lookup: UtaTenLookup, lines: List<String>): UtaTenLookup {
+        if (!lookup.successful || lines.isEmpty()) return lookup
+        val page = lookup.entries as? UtaTenPageReadings
+        val percent = page?.coverage(lines) ?: 0
+        return if (percent >= 60) lookup.copy(matchedPercent = percent)
+        else UtaTenLookup(error = "歌词匹配度仅 $percent%，已跳过该网页", attemptedUrl = lookup.sourceUrl)
+    }
 
-        // Search UtaTen itself instead of assuming its lyric URL slug format.
-        for (searchUrl in searchUrls(cleanTitle, cleanArtist)) {
-            lastAttempt = searchUrl
-            val result = runCatching {
-                val html = fetchHtml(client, searchUrl)
-                val lyricUrls = lyricUrlsFromSearchHtml(html, cleanTitle, cleanArtist)
-                lyricUrls.firstNotNullOfOrNull { lyricUrl ->
-                    runCatching { entriesFromHtml(fetchHtml(client, lyricUrl)) }
-                        .getOrNull()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?.let { it to lyricUrl }
-                }
+    fun lookup(title: String, artist: String, client: OkHttpClient = http,
+               lines: List<String> = emptyList()): UtaTenLookup {
+        val t = title.trim()
+        val a = artist.trim()
+        if (t.isEmpty() && a.isEmpty()) return UtaTenLookup(error = "缺少歌名和歌手")
+        val visited = mutableSetOf<String>()
+        var best: UtaTenLookup? = null
+        var failure = "未找到与这首歌匹配的注音"
+        val reader = client.newBuilder().callTimeout(7, TimeUnit.SECONDS).build()
+        val start = System.nanoTime()
+        fun expired() = System.nanoTime() - start > 24_000_000_000L
+        fun consider(url: String, from: String): Boolean {
+            if (!visited.add(url) || expired()) return false
+            val entries = runCatching { entriesFromHtml(fetchHtml(reader, url)) }.getOrNull()
+                ?.takeIf { it.isNotEmpty() } ?: return false
+            val candidate = verify(UtaTenLookup(entries, url, from), lines)
+            if (!candidate.successful) {
+                failure = candidate.error ?: failure
+                return false
             }
-            result.fold(
-                onSuccess = { found ->
-                    if (found != null) return UtaTenLookup(found.first, found.second, searchUrl)
-                    lastError = "UtaTen 搜索页没有找到带注音的匹配歌词"
-                },
-                onFailure = { error ->
-                    lastError = "UtaTen 搜索失败：${error.message ?: error.javaClass.simpleName}"
-                },
-            )
+            if (best == null || (candidate.matchedPercent ?: 0) > (best?.matchedPercent ?: 0)) best = candidate
+            return (candidate.matchedPercent ?: 100) >= 90
         }
-
-        // Some titles are not indexed by the search form; try conservative slug candidates too.
-        for (url in candidateUrls(cleanTitle, cleanArtist)) {
-            lastAttempt = url
-            val result = runCatching { entriesFromHtml(fetchHtml(client, url)) }
-            result.fold(
-                onSuccess = { entries ->
-                    if (entries.isNotEmpty()) return UtaTenLookup(entries, url, url)
-                    lastError = "歌词页没有可解析的注音"
-                },
-                onFailure = { error ->
-                    lastError = "联网获取失败：${error.message ?: error.javaClass.simpleName}"
-                },
-            )
+        for (url in firstPages(t, a)) if (consider(url, url)) return requireNotNull(best)
+        for (search in searchUrls(t, a)) {
+            if (expired()) break
+            val html = runCatching { fetchHtml(reader, search) }.getOrNull() ?: continue
+            for (url in lyricUrlsFromSearchHtml(html, t, a).take(5)) {
+                if (consider(url, search)) return requireNotNull(best)
+            }
+            if (best != null) break
         }
-        return UtaTenLookup(error = lastError ?: "UtaTen 无搜索结果", attemptedUrl = lastAttempt)
+        if (best == null) for (url in candidateUrls(t, a)) {
+            if (consider(url, url)) break
+        }
+        return best ?: UtaTenLookup(error = failure)
     }
 
     /** UtaTen's current search form is served by /searchresults.html. Keep legacy
@@ -148,10 +156,12 @@ object UtaTenFurigana {
             val titleHit = normalizedTitle.isBlank() ||
                 context.contains(normalizedTitle, true) || label.contains(normalizedTitle, true)
             val artistHit = normalizedArtist.isBlank() || context.contains(normalizedArtist, true)
-            Triple(absolute, titleHit, artistHit)
+            val exact = normalizedTitle.isNotBlank() && songKey(label) == songKey(normalizedTitle)
+            if (!titleHit && normalizedTitle.isNotBlank()) return@mapNotNull null
+            Triple(absolute, if (exact) 10 else if (titleHit) 2 else 0, artistHit)
         }.distinctBy { it.first }.toList()
         return candidates.sortedByDescending { (_, titleHit, artistHit) ->
-            (if (titleHit) 4 else 0) + (if (artistHit) 2 else 0)
+            titleHit + (if (artistHit) 4 else 0)
         }.map { it.first }.take(20)
     }
 
@@ -240,7 +250,7 @@ object UtaTenFurigana {
         val positions = mutableMapOf<Int, JapaneseReadingEntry>()
         var previous = 0
         pairedSpans.findAll(body).forEach { match ->
-            plain.append(decodeHtml(body.substring(previous, match.range.first)).filter(Char::isLetterOrDigit))
+            plain.append(songKey(decodeHtml(body.substring(previous, match.range.first))))
             previous = match.range.last + 1
             val firstAttrs = match.groupValues[2]
             val firstText = match.groupValues[3]
@@ -261,9 +271,9 @@ object UtaTenFurigana {
                 positions[plain.length] = entry
                 counts[entry] = (counts[entry] ?: 0) + 1
             }
-            plain.append(surface.filter(Char::isLetterOrDigit))
+            plain.append(songKey(surface))
         }
-        plain.append(decodeHtml(body.substring(previous)).filter(Char::isLetterOrDigit))
+        plain.append(songKey(decodeHtml(body.substring(previous))))
         val unique = counts.entries.sortedWith(
             compareByDescending<Map.Entry<JapaneseReadingEntry, Int>> { it.key.surface.length }
                 .thenByDescending { it.value }
@@ -293,23 +303,54 @@ internal class UtaTenPageReadings(
     override val size get() = unique.size
     override fun get(index: Int) = unique[index]
 
-    // Use the actual annotation at this position if the lyric line can be located.
-    // Repeated lines must agree. A tie must not silently choose a different pronunciation.
+    // Compare locally, without sending source lyrics or the audio to the search service.
+    fun coverage(lines: List<String>): Int {
+        val keys = lines.map(::songKey).filter { it.length >= 3 && JapaneseScript.containsHan(it) }.distinct()
+        val samples = keys.flatMap { it.windowed(minOf(5, it.length)) }.distinct()
+        if (samples.isEmpty()) return 0
+        return samples.count { text.contains(it) } * 100 / samples.size
+    }
+
+    /** Resolve by position, never by the first occurrence of a character in the song. */
     fun lineMatches(line: String): Map<Int, JapaneseReadingEntry> {
         val offsets = line.indices.filter { line[it].isLetterOrDigit() }
-        val key = line.filter(Char::isLetterOrDigit)
-        if (key.isEmpty()) return emptyMap()
+        val key = songKey(line)
+        if (key.isEmpty() || key.length != offsets.size) return emptyMap()
         val starts = generateSequence(text.indexOf(key)) { text.indexOf(key, it + 1) }
             .takeWhile { it >= 0 }.toList()
-        if (starts.isEmpty()) return emptyMap()
-        return buildMap {
-            for ((index, offset) in offsets.withIndex()) {
-                val candidate = positions[starts.first() + index] ?: continue
-                if (line.startsWith(candidate.surface, offset) &&
-                    starts.all { positions[it + index]?.reading == candidate.reading }) {
-                    put(offset, candidate)
-                }
+        val result = mutableMapOf<Int, JapaneseReadingEntry>()
+        for ((i, offset) in offsets.withIndex()) {
+            if (!JapaneseScript.isHan(line[offset])) continue
+            if (starts.isNotEmpty()) {
+                val options = starts.map { positions[it + i] }.distinct()
+                val entry = options.singleOrNull() ?: continue
+                if (line.startsWith(entry.surface, offset)) result[offset] = entry
+                continue
             }
+            // Different punctuation, ad libs and line breaks: require matching neighbouring
+            // characters. Reject ties with different readings instead of choosing by frequency.
+            val scores = mutableMapOf<JapaneseReadingEntry, Int>()
+            for ((at, entry) in positions) {
+                if (!line.startsWith(entry.surface, offset)) continue
+                val size = songKey(entry.surface).length
+                var left = 0
+                while (left < minOf(10, i, at) && key[i-left-1] == text[at-left-1]) left++
+                var right = 0
+                while (right < 10 && i+size+right < key.length && at+size+right < text.length &&
+                    key[i+size+right] == text[at+size+right]) right++
+                if (left + right < 2) continue
+                val score = left + right + size
+                scores[entry] = maxOf(score, scores[entry] ?: 0)
+            }
+            val top = scores.values.maxOrNull() ?: continue
+            scores.filterValues { it == top }.keys.singleOrNull()?.let { result[offset] = it }
         }
+        return result
+    }
+}
+
+private fun songKey(value: String): String = buildString {
+    for (ch in value) if (ch.isLetterOrDigit()) {
+        append((if (ch in '！'..'～') (ch.code - 0xFEE0).toChar() else ch).lowercaseChar())
     }
 }

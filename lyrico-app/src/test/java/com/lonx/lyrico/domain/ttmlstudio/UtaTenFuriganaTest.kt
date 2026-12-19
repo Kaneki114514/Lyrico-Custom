@@ -126,4 +126,42 @@ class UtaTenFuriganaTest {
         assertEquals("そら", match("空へ"))
         assertEquals(null, match("空"))
     }
+
+    @Test
+    fun verifiedPageOverridesWrongExistingReadingInSplitTimedWord() {
+        val entries = UtaTenFurigana.entriesFromHtml(
+            """<div class="hiragana">後ろの<span><span>正面</span><span>しょうめん</span></span>は誰？</div>""")
+        val line = "後ろの正面は誰?"
+        assertEquals(100, UtaTenFurigana.verify(UtaTenLookup(entries), listOf(line)).matchedPercent)
+        assertTrue(!UtaTenFurigana.verify(UtaTenLookup(entries), listOf("正面から走る猫")).successful)
+        val result = JapaneseRubyPerKanjiResolver.resolve("L12", line,
+            listOf(RubyLeaf("L12:0","正",3,true,"せい"), RubyLeaf("L12:1","面",4,true,"めん")),
+            emptyMap(), entries)
+        assertEquals("しょう", result.readingById["L12:0"])
+        assertEquals("めん", result.readingById["L12:1"])
+        assertTrue(result.readings.first().review)
+        assertEquals("せい", result.readings.first().originalReading)
+        assertTrue(UtaTenFurigana.firstPages("１","MOB CHOIR").single().contains("mi25011022"))
+    }
+
+    @Test
+    fun avoidsBorrowingSingleCharacterFromAnUnrelatedLine() {
+        val entries = UtaTenFurigana.entriesFromHtml(
+            """<div class="hiragana"><span><span>生</span><span>なま</span></span>の魚</div>""")
+        val result = JapaneseRubyPerKanjiResolver.resolve("L", "生きる",
+            listOf(RubyLeaf("L:0","生",0,false,null)), emptyMap(), entries)
+        assertTrue(result.readingById.isEmpty())
+    }
+
+    @Test
+    fun kanaSidecarRequiresUniqueAnchorsAndReportsConflict() {
+        val leaves = listOf(RubyLeaf("L:0", "空", 0, false, null))
+        val ref = JapaneseRubyPerKanjiResolver.resolve("L", "空へ", leaves, emptyMap(), kanaLine = "ソラヘ")
+        assertEquals("そら", ref.readingById["L:0"])
+        val other = JapaneseRubyPerKanjiResolver.resolve("L", "空へ", leaves, emptyMap(),
+            onlineEntries = listOf(JapaneseReadingEntry("空","から")), kanaLine = "そらへ")
+        assertTrue(other.readings.single().review)
+        val wrong = JapaneseRubyPerKanjiResolver.resolve("L", "空へ", leaves, emptyMap(), kanaLine = "そらを")
+        assertTrue(wrong.readingById.isEmpty())
+    }
 }

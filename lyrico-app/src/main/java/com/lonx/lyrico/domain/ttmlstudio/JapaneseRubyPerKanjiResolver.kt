@@ -13,8 +13,11 @@ internal object JapaneseRubyPerKanjiResolver {
         onlineEntries: List<JapaneseReadingEntry> = emptyList(),
         bestEffortFallback: Boolean = false,
         useOfflineLexicon: Boolean = false,
+        kanaLine: String? = null,
     ): RubyResolution {
         val automaticByPosition = mutableMapOf<Int, String>()
+        val reference = kanaLine?.let { alignKanaLine(lineText, it) }.orEmpty()
+        val wordAt = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
         val boundaries = mutableMapOf<Int, String>()
         val entries = onlineEntries.filter { it.surface.isNotEmpty() }.groupBy { it.surface.first() }
         val local = (onlineEntries as? UtaTenPageReadings)?.lineMatches(lineText).orEmpty()
@@ -22,7 +25,8 @@ internal object JapaneseRubyPerKanjiResolver {
             .filterValues { options -> options.map { it.reading }.distinct().size > 1 }.keys
         var cursor = 0
         while (cursor < lineText.length) {
-            val matches = listOfNotNull(local[cursor]) + entries[lineText[cursor]].orEmpty()
+            val matches = if (onlineEntries is UtaTenPageReadings) listOfNotNull(local[cursor])
+                else entries[lineText[cursor]].orEmpty()
                 .filterNot { it.surface in ambiguous }
                 .filter { lineText.startsWith(it.surface, cursor) }
                 .sortedByDescending { it.surface.length }
@@ -33,6 +37,7 @@ internal object JapaneseRubyPerKanjiResolver {
                 parts.forEachIndexed { offset, reading ->
                     if (reading != null && JapaneseScript.isHan(entry.surface[offset])) {
                         automaticByPosition[cursor + offset] = reading
+                        wordAt[cursor + offset] = cursor to entry
                         if (exact == null) boundaries[cursor + offset] = "${entry.surface}（${entry.reading}）"
                     }
                 }
@@ -59,11 +64,15 @@ internal object JapaneseRubyPerKanjiResolver {
                 when {
                     JapaneseScript.isHan(ch) -> {
                         val id = "$leafId:k$charIndex"
-                        val automatic = automaticByPosition[leaf.offset + charIndex]
-                            ?: existingSegments?.getOrNull(charIndex)
-                            ?: if (leaf.alreadyAnnotated && leaf.text.count(JapaneseScript::isHan) == 1) {
-                                leaf.existingReading?.takeIf(JapaneseScript::isReading)
-                            } else null
+                        val pos = leaf.offset + charIndex
+                        val online = automaticByPosition[pos]
+                        val original = existingSegments?.getOrNull(charIndex)
+                            ?: if (leaf.alreadyAnnotated && leaf.text.length == 1)
+                                leaf.existingReading?.takeIf(JapaneseScript::isReading) else null
+                        val sidecar = reference[pos]
+                        val automatic = online ?: sidecar ?: original
+                        val conflict = listOfNotNull(online, sidecar, original)
+                            .map { it.map(JapaneseScript::hiragana) }.distinct().size > 1
                         val override = overrides[id]?.trim()
                         val manual = override?.takeIf(JapaneseScript::isReading)
                         val reading = if (override != null) manual else automatic
@@ -82,6 +91,22 @@ internal object JapaneseRubyPerKanjiResolver {
                                 else -> null
                             },
                             sourceLeafId = leafId,
+                            position = pos,
+                            originalReading = original,
+                            wordStart = wordAt[pos]?.first ?: -1,
+                            word = wordAt[pos]?.second?.surface,
+                            review = manual == null && (conflict || online == null && sidecar == null || pos in boundaries),
+                            evidence = when {
+                                manual != null -> "人工指定"
+                                online != null && sidecar != null && !conflict -> "网页与音译一致"
+                                online != null -> "UtaTen"
+                                sidecar != null -> "文件音译"
+                                original != null -> "原有注音 · 未核对"
+                                else -> "缺少可靠读音"
+                            } + if (manual == null && conflict) listOfNotNull(
+                                original?.let { "原注 $it" }, sidecar?.let { "音译 $it" }
+                            ).joinToString(" · ", prefix = " · ") else "",
+
                             displaySplit = if (override == null) boundaries[leaf.offset + charIndex] else null,
                         )
                         if (reading == null) complete = false else outputReading.append(reading)
@@ -95,6 +120,41 @@ internal object JapaneseRubyPerKanjiResolver {
             }
         }
         return RubyResolution(candidates, readingByLeaf)
+    }
+
+    // Only trust a kana sidecar when it can be aligned to the entire original line
+    // in exactly one way. Literal kana on either side are anchors, never predictions.
+    private fun alignKanaLine(line: String, kana: String): Map<Int, String> {
+        val letters = line.indices.filter { line[it].isLetterOrDigit() || line[it] == 'ー' }
+        val sound = kana.filter { it.isLetterOrDigit() || it == 'ー' }.map(JapaneseScript::hiragana).joinToString("")
+        if (!JapaneseScript.isReading(sound) || letters.isEmpty() || letters.size > 160 || sound.length > 320) return emptyMap()
+        if (letters.any { !JapaneseScript.isHan(line[it]) && !JapaneseScript.isKana(line[it]) }) return emptyMap()
+        val results = mutableListOf<Map<Int, String>>()
+        var budget = 4000
+        fun walk(i: Int, j: Int, readings: Map<Int, String>) {
+            if (--budget < 0 || results.size > 1) return
+            if (i == letters.size) {
+                if (j == sound.length) results.add(readings)
+                return
+            }
+            val ch = line[letters[i]]
+            if (JapaneseScript.isKana(ch)) {
+                if (sound.getOrNull(j) == JapaneseScript.hiragana(ch)) walk(i + 1, j + 1, readings)
+                return
+            }
+            var end = i + 1
+            while (end < letters.size && JapaneseScript.isHan(line[letters[end]])) end++
+            val word = (i until end).map { line[letters[it]] }.joinToString("")
+            for (stop in j+1..minOf(sound.length, j+word.length*6)) {
+                if (end == letters.size && stop != sound.length) continue
+                if (end < letters.size && sound.getOrNull(stop) != JapaneseScript.hiragana(line[letters[end]])) continue
+                val value = sound.substring(j, stop)
+                val pieces = if (word.length == 1) listOf(value) else KanjiFallbackReading.segmentWord(word, value) ?: continue
+                walk(end, stop, readings + pieces.indices.associate { letters[i+it] to pieces[it] })
+            }
+        }
+        walk(0, 0, emptyMap())
+        return if (budget > 0) results.singleOrNull().orEmpty() else emptyMap()
     }
 
     /**
