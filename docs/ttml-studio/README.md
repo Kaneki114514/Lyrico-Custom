@@ -1,5 +1,7 @@
 # Lyrico Custom · TTML Studio
 
+> 2026-12-19 最新实测修订：界面名为“编辑 TTML”；自动读音仅采用 UtaTen，联网失败/未命中的词不再走本地离线/单字兜底，保持待确认并可手改或粘贴 UtaTen 网址解析。详见 [ONLINE_FURIGANA.md](./ONLINE_FURIGANA.md)。下文中旧的“默认兜底”描述仅为首轮设计背景。
+
 TTML Studio（界面名“美化 TTML”）是 Lyrico 歌词编辑页里的工作区。入口位于：**编辑歌曲 → 歌词 → 美化 TTML**。
 
 ## 已实现并有自动化测试的功能
