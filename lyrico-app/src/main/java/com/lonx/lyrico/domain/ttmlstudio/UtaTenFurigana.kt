@@ -1,8 +1,9 @@
 package com.lonx.lyrico.domain.ttmlstudio
 
-import java.net.URLEncoder
 import java.net.URI
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -16,16 +17,15 @@ data class UtaTenLookup(
 }
 
 /**
- * Optional online furigana lookup from UtaTen public lyric pages. No credentials, captcha bypass
- * or hidden API is used; if the site is unreachable/changes its HTML the Studio falls back to
- * clearly-labelled best-effort kana so the user can edit every reading in the app.
+ * Public UtaTen lookup. Search pages are queried first; guessed direct lyric URLs are only a
+ * fallback. No login, private API, captcha bypass, or local pronunciation guessing is used.
  */
 object UtaTenFurigana {
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -33,29 +33,72 @@ object UtaTenFurigana {
     fun lookup(title: String, artist: String, client: OkHttpClient = http): UtaTenLookup {
         val cleanTitle = title.trim()
         val cleanArtist = artist.trim()
-        if (cleanTitle.isEmpty() || cleanArtist.isEmpty()) {
-            return UtaTenLookup(error = "缺少歌名或歌手，无法定位 UtaTen 歌词页")
+        if (cleanTitle.isEmpty() && cleanArtist.isEmpty()) {
+            return UtaTenLookup(error = "缺少歌名和歌手，无法搜索 UtaTen")
         }
-        val candidates = candidateUrls(cleanTitle, cleanArtist)
+
         var lastError: String? = null
         var lastAttempt: String? = null
-        for (url in candidates) {
+
+        // Search UtaTen itself instead of assuming its lyric URL slug format.
+        for (searchUrl in searchUrls(cleanTitle, cleanArtist)) {
+            lastAttempt = searchUrl
+            val result = runCatching {
+                val html = fetchHtml(client, searchUrl)
+                val lyricUrls = lyricUrlsFromSearchHtml(html, cleanTitle, cleanArtist)
+                lyricUrls.firstNotNullOfOrNull { lyricUrl ->
+                    val lyricHtml = fetchHtml(client, lyricUrl)
+                    entriesFromHtml(lyricHtml).takeIf { it.isNotEmpty() }?.let { it to lyricUrl }
+                }
+            }
+            result.fold(
+                onSuccess = { found ->
+                    if (found != null) return UtaTenLookup(found.first, found.second, searchUrl)
+                    lastError = "UtaTen 搜索页没有找到带注音的匹配歌词"
+                },
+                onFailure = { error ->
+                    lastError = "UtaTen 搜索失败：${error.message ?: error.javaClass.simpleName}"
+                },
+            )
+        }
+
+        // Some titles are not indexed by the search form; try conservative slug candidates too.
+        for (url in candidateUrls(cleanTitle, cleanArtist)) {
             lastAttempt = url
-            runCatching { fetchHtml(client, url) }.fold(
-                onSuccess = { html ->
-                    val entries = entriesFromHtml(html)
+            val result = runCatching { entriesFromHtml(fetchHtml(client, url)) }
+            result.fold(
+                onSuccess = { entries ->
                     if (entries.isNotEmpty()) return UtaTenLookup(entries, url, url)
-                    lastError = "UtaTen 未返回可解析的歌词注音（页面可能改版或不是目标歌曲）"
+                    lastError = "歌词页没有可解析的注音"
                 },
                 onFailure = { error ->
                     lastError = "联网获取失败：${error.message ?: error.javaClass.simpleName}"
                 },
             )
         }
-        return UtaTenLookup(error = lastError ?: "UtaTen 无结果", attemptedUrl = lastAttempt)
+        return UtaTenLookup(error = lastError ?: "UtaTen 无搜索结果", attemptedUrl = lastAttempt)
     }
 
-    /** Candidate public lyric pages for the title/artist pair, in shortest/most likely order. */
+    /** UtaTen search form endpoints. Multiple query keys are tried for site-version compatibility. */
+    fun searchUrls(title: String, artist: String): List<String> {
+        val t = title.trim()
+        val a = artist.trim()
+        if (t.isEmpty() && a.isEmpty()) return emptyList()
+        fun url(path: String, titleKey: String, artistKey: String): String {
+            val builder = HttpUrl.Builder().scheme("https").host("utaten.com").addPathSegments(path)
+            if (t.isNotEmpty()) builder.addQueryParameter(titleKey, t)
+            if (a.isNotEmpty()) builder.addQueryParameter(artistKey, a)
+            return builder.build().toString()
+        }
+        return listOf(
+            url("search", "title", "artist"),
+            url("search.html", "title", "artist"),
+            url("search", "song", "artist"),
+            url("search", "keyword", "keyword"),
+        ).distinct()
+    }
+
+    /** Candidate public lyric pages for fallback when UtaTen's search form changes. */
     fun candidateUrls(title: String, artist: String): List<String> {
         val cleanTitle = title.trim()
         val cleanArtist = artist.trim()
@@ -77,6 +120,29 @@ object UtaTenFurigana {
         return "$host/lyric/${encode(artist)}/${encode(title)}/"
     }
 
+    private fun lyricUrlsFromSearchHtml(html: String, title: String, artist: String): List<String> {
+        val anchor = Regex(
+            """<a\\b[^>]*href\\s*=\\s*["']([^"'#]+)["'][^>]*>(.*?)</a>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        )
+        val candidates = anchor.findAll(html).mapNotNull { match ->
+            val href = decodeHtml(match.groupValues[1]).trim()
+            val absolute = when {
+                href.startsWith("https://utaten.com/lyric/") -> href
+                href.startsWith("//utaten.com/lyric/") -> "https:$href"
+                href.startsWith("/lyric/") -> "https://utaten.com$href"
+                else -> return@mapNotNull null
+            }.substringBefore('#')
+            val label = decodeHtml(match.groupValues[2].replace(Regex("<[^>]+>"), " ")).trim()
+            val titleHit = title.isBlank() || label.contains(title.substringBefore(" - ").trim(), true)
+            val artistHit = artist.isBlank() || label.contains(artist.substringBefore(" / ").trim(), true)
+            Triple(absolute, titleHit, artistHit)
+        }.distinctBy { it.first }.toList()
+        return candidates.sortedByDescending { (_, titleHit, artistHit) ->
+            (if (titleHit) 2 else 0) + (if (artistHit) 1 else 0)
+        }.map { it.first }.take(12)
+    }
+
     /** Parse a UtaTen lyric URL pasted by the user; never accepts arbitrary non-UtaTen hosts. */
     fun lookupUrl(rawUrl: String, client: OkHttpClient = http): UtaTenLookup {
         val cleaned = rawUrl.trim().substringBefore('#')
@@ -93,22 +159,16 @@ object UtaTenFurigana {
         }
         var target = cleaned
         return runCatching {
-            var html = fetchHtml(client, target)
+            val html = fetchHtml(client, target)
             var entries = entriesFromHtml(html)
             if (entries.isEmpty() && path.startsWith("/search")) {
-                val href = Regex(
-                    """<p\s+class="searchResult__title"[^>]*>\s*<a[^>]+href="([^"]+)"""",
-                    RegexOption.DOT_MATCHES_ALL,
-                ).find(html)?.groupValues?.get(1)?.substringBefore('#')
-                if (!href.isNullOrBlank()) {
-                    target = if (href.startsWith("https://")) href
-                    else if (href.startsWith("//")) "https:$href"
-                    else "https://utaten.com/${href.trimStart('/')}"
-                    html = fetchHtml(client, target)
-                    entries = entriesFromHtml(html)
+                val lyricUrl = lyricUrlsFromSearchHtml(html, "", "").firstOrNull()
+                if (lyricUrl != null) {
+                    target = lyricUrl
+                    entries = entriesFromHtml(fetchHtml(client, target))
                 }
             }
-            if (entries.isNotEmpty()) UtaTenLookup(entries, target, target)
+            if (entries.isNotEmpty()) UtaTenLookup(entries, target, cleaned)
             else UtaTenLookup(error = "该网页没有可解析的注音（可能不是歌词页或 UtaTen 改版）", attemptedUrl = target)
         }.getOrElse { error ->
             UtaTenLookup(error = "打开网页失败：${error.message ?: error.javaClass.simpleName}", attemptedUrl = target)
@@ -118,8 +178,6 @@ object UtaTenFurigana {
     private fun fetchHtml(client: OkHttpClient, url: String): String {
         val request = Request.Builder()
             .url(url)
-            // Some mobile carriers/WAFs reject app-looking user agents. Use a normal mobile
-            // browser identity; the request is still a plain public HTML GET with no login.
             .header(
                 "User-Agent",
                 "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
@@ -135,50 +193,52 @@ object UtaTenFurigana {
         }
     }
 
+    /** Extract a balanced lyricBody div, including nested divs. */
+    private fun lyricBody(html: String): String? {
+        val opening = Regex("""<div\\b[^>]*class\\s*=\\s*["'][^"']*\\blyricBody\\b[^"']*["'][^>]*>""", RegexOption.IGNORE_CASE)
+            .find(html) ?: return null
+        val token = Regex("""</?div\\b[^>]*>""", RegexOption.IGNORE_CASE)
+        var depth = 0
+        var bodyStart = opening.range.last + 1
+        for (match in token.findAll(html, opening.range.first)) {
+            val closing = match.value.startsWith("</", true)
+            if (closing) depth-- else depth++
+            if (depth == 0) return html.substring(bodyStart, match.range.first)
+        }
+        return null
+    }
+
     /** Pure HTML → (surface, reading) parser. Exposed for deterministic unit tests. */
     fun entriesFromHtml(html: String): List<JapaneseReadingEntry> {
-        val bodyStart = html.indexOf("class=\"lyricBody")
-        if (bodyStart < 0) return emptyList()
-        val tagStart = html.lastIndexOf('<', bodyStart)
-        val openEnd = html.indexOf('>', bodyStart)
-        if (tagStart < 0 || openEnd < 0) return emptyList()
-        val close = html.indexOf("</div>", openEnd)
-        if (close < 0) return emptyList()
-        val body = html.substring(openEnd + 1, close)
+        val body = lyricBody(html) ?: return emptyList()
         val ruby = Regex(
-            """<span\s+class="ruby">\s*<span\s+class="rb">(.*?)</span>\s*<span\s+class="rt"[^>]*>(.*?)</span>\s*</span>""",
-            RegexOption.DOT_MATCHES_ALL,
+            """<span\\b[^>]*class\\s*=\\s*["'][^"']*\\bruby\\b[^"']*["'][^>]*>\\s*<span\\b[^>]*class\\s*=\\s*["'][^"']*\\brb\\b[^"']*["'][^>]*>(.*?)</span>\\s*<span\\b[^>]*class\\s*=\\s*["'][^"']*\\brt\\b[^"']*["'][^>]*>(.*?)</span>\\s*</span>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         val counts = linkedMapOf<JapaneseReadingEntry, Int>()
         ruby.findAll(body).forEach { match ->
-            val surface = clean(match.groupValues[1]).trim()
-            val reading = clean(match.groupValues[2]).trim().replace(" ", "").replace("　", "")
+            val surface = decodeHtml(match.groupValues[1]).trim()
+            val reading = decodeHtml(match.groupValues[2]).trim().replace(" ", "").replace("　", "")
             if (surface.isNotEmpty() && JapaneseScript.containsHan(surface) &&
-                surface.none { it == '<' || it == '\n' } && JapaneseScript.isReading(reading)) {
+                surface.none { it == '<' || it == '\\n' } && JapaneseScript.isReading(reading)) {
                 val entry = JapaneseReadingEntry(surface, reading)
                 counts[entry] = (counts[entry] ?: 0) + 1
             }
         }
-        // Longest surface first for greedy matching; common reading wins a tied surface.
         return counts.entries.sortedWith(
             compareByDescending<Map.Entry<JapaneseReadingEntry, Int>> { it.key.surface.length }
                 .thenByDescending { it.value }
         ).map { it.key }
     }
 
-    private fun clean(value: String): String {
-        val withoutTags = value.replace(Regex("<[^>]+>"), "")
-        val named = withoutTags
-            .replace("&nbsp;", " ")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
+    private fun decodeHtml(value: String): String {
+        val named = value.replace(Regex("<[^>]+>"), "")
+            .replace("&nbsp;", " ").replace("&#39;", "'")
+            .replace("&quot;", "\"").replace("&lt;", "<")
+            .replace("&gt;", ">").replace("&amp;", "&")
         return Regex("&#(x?[0-9a-fA-F]+);").replace(named) { match ->
             val raw = match.groupValues[1]
-            val code = if (raw.startsWith("x", ignoreCase = true)) raw.drop(1).toIntOrNull(16)
-            else raw.toIntOrNull()
+            val code = if (raw.startsWith("x", true)) raw.drop(1).toIntOrNull(16) else raw.toIntOrNull()
             code?.let { String(Character.toChars(it)) } ?: match.value
         }
     }
