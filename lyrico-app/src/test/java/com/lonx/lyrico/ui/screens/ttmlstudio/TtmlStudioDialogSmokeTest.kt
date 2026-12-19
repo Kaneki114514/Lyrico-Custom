@@ -2,10 +2,12 @@ package com.lonx.lyrico.ui.screens.ttmlstudio
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasText
 import org.junit.Assert.assertFalse
@@ -96,6 +98,54 @@ class TtmlStudioDialogSmokeTest {
             val output = requireNotNull(applied)
             assertTrue(output.contains("tts:color=\"#AABBCC\""))
             assertTrue(output.contains("tts:color=\"#DDEEFF\""))
+        }
+    }
+
+    @Test
+    fun unresolvedReadingCanBeEnteredInUiRegeneratedAndAppliedAsFlatRuby() {
+        val ttml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal" /></metadata></head>
+              <body><div><p begin="00:00:01.000" end="00:00:02.000" itunes:key="L1">
+                <span begin="00:00:01.000" end="00:00:01.500">眩</span><span begin="00:00:01.500" end="00:00:02.000">しい</span>
+              </p></div></body>
+            </tt>
+        """.trimIndent()
+        var applied: String? = null
+        compose.setContent {
+            TtmlStudioDialog(
+                rawLyrics = ttml,
+                title = null,
+                artist = null,
+                coverBytes = null,
+                onDismiss = {},
+                onApply = { applied = it },
+            )
+        }
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0  眩"))
+        compose.onNodeWithText("L1:0  眩").assertExists()
+        compose.onNodeWithText("离线词典未覆盖，需人工确认读音").assertExists()
+
+        // After scrolling, the reading editor is the last editable field visible in the lazy list.
+        val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
+        assertTrue(editableFields.isNotEmpty())
+        compose.onAllNodes(hasSetTextAction())[editableFields.lastIndex].performTextReplacement("まぶ")
+        compose.onNodeWithText("重新生成并检查").performClick()
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("全部读音已解析", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            val output = requireNotNull(applied)
+            assertTrue(output.contains("tts:ruby=\"container\""))
+            assertTrue(output.contains(">眩</span>"))
+            assertTrue(output.contains(">まぶ</span>"))
+            assertTrue(output.contains("style=\"amllFurigana\""))
         }
     }
 }
