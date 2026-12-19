@@ -27,6 +27,7 @@ internal data class DomEditOutcome(
     val addedRubyCount: Int,
     val timedLeafCount: Int,
     val japaneseLineCount: Int,
+    val untimed: Map<String, Int>,
 )
 
 /** Minimal DOM edits: only Ruby wrappers, the Ruby style, and explicit colour attributes change. */
@@ -61,6 +62,7 @@ internal object TtmlDomEditor {
         var normalizedCount = 0
         var addedCount = 0
         var timedLeafCount = 0
+        val untimed = linkedMapOf<String, Int>()
         var japaneseLineCount = 0
         val previewLines = mutableListOf<TtmlPreviewLine>()
 
@@ -105,6 +107,8 @@ internal object TtmlDomEditor {
                 bestEffortReadings,
                 offlineReadingsEnabled,
             )
+            val unbound = collected.surface.count(JapaneseScript::isHan) - resolution.readings.size
+            if (unbound > 0) untimed[lineKey] = unbound
             japaneseLineCount++
             readings += resolution.readings
             timedLeafCount += leaves.size
@@ -157,6 +161,7 @@ internal object TtmlDomEditor {
             addedRubyCount = addedCount,
             timedLeafCount = timedLeafCount,
             japaneseLineCount = japaneseLineCount,
+            untimed = untimed,
         )
     }
 

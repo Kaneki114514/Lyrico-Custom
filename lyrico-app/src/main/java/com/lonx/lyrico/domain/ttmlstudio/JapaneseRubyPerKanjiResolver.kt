@@ -17,9 +17,13 @@ internal object JapaneseRubyPerKanjiResolver {
         val automaticByPosition = mutableMapOf<Int, String>()
         val boundaries = mutableMapOf<Int, String>()
         val entries = onlineEntries.filter { it.surface.isNotEmpty() }.groupBy { it.surface.first() }
+        val local = (onlineEntries as? UtaTenPageReadings)?.lineMatches(lineText).orEmpty()
+        val ambiguous = onlineEntries.groupBy { it.surface }
+            .filterValues { options -> options.map { it.reading }.distinct().size > 1 }.keys
         var cursor = 0
         while (cursor < lineText.length) {
-            val matches = entries[lineText[cursor]].orEmpty()
+            val matches = listOfNotNull(local[cursor]) + entries[lineText[cursor]].orEmpty()
+                .filterNot { it.surface in ambiguous }
                 .filter { lineText.startsWith(it.surface, cursor) }
                 .sortedByDescending { it.surface.length }
             var advance = 1

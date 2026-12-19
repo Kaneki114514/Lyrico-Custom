@@ -140,6 +140,13 @@ object TtmlStudioEngine {
         }
         val unresolved = outcome.readings.filterNot { it.resolved }
         val guessed = outcome.readings.filter { it.bestEffortGuess }
+        if (outcome.untimed.isNotEmpty() && outcome.timedLeafCount > 0) {
+            checks += TtmlQualityCheck(
+                TtmlQaCategory.RUBY, TtmlQaStatus.REVIEW, "RUBY_UNTIMED",
+                "${outcome.untimed.values.sum()} 个汉字缺少独立时间片，已保留原文",
+                outcome.untimed.entries.joinToString("、") { "${it.key}（${it.value} 字）" },
+            )
+        }
         if (outcome.japaneseLineCount == 0) {
             checks += TtmlQualityCheck(
                 TtmlQaCategory.RUBY, TtmlQaStatus.PASS, "RUBY_NOT_NEEDED",
@@ -167,7 +174,7 @@ object TtmlStudioEngine {
             checks += TtmlQualityCheck(
                 TtmlQaCategory.RUBY, TtmlQaStatus.PASS, "RUBY_RESOLVED",
                 "读音已解析",
-                "${outcome.readings.size} 个含汉字的逐字片段均已由 UtaTen 联网词条（${request.onlineReadings.size} 条）或人工输入解析；歌词读音仍需以实际演唱为准",
+                "${outcome.readings.size} 个可编辑汉字已有读音，含原有、在线和手动注音。请结合演唱校对。",
             )
         }
         if (precision == TtmlTimePrecision.LINE_LEVEL) {

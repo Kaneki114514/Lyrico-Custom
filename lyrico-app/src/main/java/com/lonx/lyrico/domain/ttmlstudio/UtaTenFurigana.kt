@@ -236,7 +236,12 @@ object UtaTenFurigana {
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         val counts = linkedMapOf<JapaneseReadingEntry, Int>()
+        val plain = StringBuilder()
+        val positions = mutableMapOf<Int, JapaneseReadingEntry>()
+        var previous = 0
         pairedSpans.findAll(body).forEach { match ->
+            plain.append(decodeHtml(body.substring(previous, match.range.first)).filter(Char::isLetterOrDigit))
+            previous = match.range.last + 1
             val firstAttrs = match.groupValues[2]
             val firstText = match.groupValues[3]
             val secondAttrs = match.groupValues[4]
@@ -253,13 +258,17 @@ object UtaTenFurigana {
             if (surface.isNotEmpty() && JapaneseScript.containsHan(surface) &&
                 surface.none { it == '<' || it == '\n' } && JapaneseScript.isReading(reading)) {
                 val entry = JapaneseReadingEntry(surface, reading)
+                positions[plain.length] = entry
                 counts[entry] = (counts[entry] ?: 0) + 1
             }
+            plain.append(surface.filter(Char::isLetterOrDigit))
         }
-        return counts.entries.sortedWith(
+        plain.append(decodeHtml(body.substring(previous)).filter(Char::isLetterOrDigit))
+        val unique = counts.entries.sortedWith(
             compareByDescending<Map.Entry<JapaneseReadingEntry, Int>> { it.key.surface.length }
                 .thenByDescending { it.value }
         ).map { it.key }
+        return UtaTenPageReadings(unique, plain.toString(), positions)
     }
 
     private fun decodeHtml(value: String): String {
@@ -270,7 +279,37 @@ object UtaTenFurigana {
         return Regex("&#(x?[0-9a-fA-F]+);").replace(named) { match ->
             val raw = match.groupValues[1]
             val code = if (raw.startsWith("x", true)) raw.drop(1).toIntOrNull(16) else raw.toIntOrNull()
-            code?.let { String(Character.toChars(it)) } ?: match.value
+            code?.takeIf { Character.isValidCodePoint(it) }?.let { String(Character.toChars(it)) } ?: match.value
+        }
+    }
+}
+
+/** Maintain the ordinary unique entry list for callers and preserve its occurrences for alignment. */
+internal class UtaTenPageReadings(
+    private val unique: List<JapaneseReadingEntry>,
+    private val text: String,
+    private val positions: Map<Int, JapaneseReadingEntry>,
+) : AbstractList<JapaneseReadingEntry>() {
+    override val size get() = unique.size
+    override fun get(index: Int) = unique[index]
+
+    // Use the actual annotation at this position if the lyric line can be located.
+    // Repeated lines must agree. A tie must not silently choose a different pronunciation.
+    fun lineMatches(line: String): Map<Int, JapaneseReadingEntry> {
+        val offsets = line.indices.filter { line[it].isLetterOrDigit() }
+        val key = line.filter(Char::isLetterOrDigit)
+        if (key.isEmpty()) return emptyMap()
+        val starts = generateSequence(text.indexOf(key)) { text.indexOf(key, it + 1) }
+            .takeWhile { it >= 0 }.toList()
+        if (starts.isEmpty()) return emptyMap()
+        return buildMap {
+            for ((index, offset) in offsets.withIndex()) {
+                val candidate = positions[starts.first() + index] ?: continue
+                if (line.startsWith(candidate.surface, offset) &&
+                    starts.all { positions[it + index]?.reading == candidate.reading }) {
+                    put(offset, candidate)
+                }
+            }
         }
     }
 }

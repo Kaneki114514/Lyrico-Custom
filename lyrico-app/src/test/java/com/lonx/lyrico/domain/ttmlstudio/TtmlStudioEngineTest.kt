@@ -394,4 +394,15 @@ class TtmlStudioEngineTest {
         assertTrue(result.readings.all { it.displaySplit != null })
         assertTrue(result.outputTtml.contains("00:00:01.400"))
     }
+
+    @Test
+    fun mixedTimingReportsUnboundHanAndKeepsItsText() {
+        val raw = """<tt xmlns="http://www.w3.org/ns/ttml"><head/><body><div><p begin="00:00:01.000" end="00:00:02.000">夜に<span begin="00:00:01.400" end="00:00:02.000">光</span></p></div></body></tt>"""
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(raw,
+            onlineReadings = listOf(JapaneseReadingEntry("光", "ひかり"), JapaneseReadingEntry("夜", "よる"))))
+        assertTrue(result.report.canExport)
+        assertTrue(result.report.checks.any { it.code == "RUBY_UNTIMED" })
+        assertEquals("夜に光", result.previewLines.single().original)
+        assertEquals("光", result.previewLines.single().rubies.single().base)
+    }
 }

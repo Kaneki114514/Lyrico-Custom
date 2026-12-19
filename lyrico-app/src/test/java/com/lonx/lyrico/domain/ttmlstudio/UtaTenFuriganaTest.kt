@@ -114,4 +114,16 @@ class UtaTenFuriganaTest {
         assertTrue(UtaTenFurigana.lookupUrl("https://utaten.com/artist/123/").error!!.contains("歌词页或搜索结果页"))
         assertTrue(UtaTenFurigana.lookupUrl("not a url").error!!.contains("格式不正确"))
     }
+
+    @Test
+    fun sameKanjiUsesTheReadingAtItsOwnPositionEvenWithDifferentPunctuation() {
+        val page = """<div class="hiragana"><span><span>空</span><span>そら</span></span>へ<br/><span><span>空</span><span>から</span></span>の箱</div>"""
+        val entries = UtaTenFurigana.entriesFromHtml(page)
+        fun match(line: String) = JapaneseRubyPerKanjiResolver.resolve(
+            "L", line, listOf(RubyLeaf("L:0", "空", 0, false, null)), emptyMap(), entries
+        ).readingById["L:0"]
+        assertEquals("から", match("空 の箱！"))
+        assertEquals("そら", match("空へ"))
+        assertEquals(null, match("空"))
+    }
 }

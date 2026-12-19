@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.lonx.lyrico.domain.ttmlstudio.CoverImage
+import com.lonx.lyrico.domain.ttmlstudio.JapaneseScript
 import com.lonx.lyrico.domain.ttmlstudio.LyricColorPalette
 import com.lonx.lyrico.domain.ttmlstudio.TtmlColorSource
 import com.lonx.lyrico.domain.ttmlstudio.TtmlQaStatus
@@ -146,6 +148,7 @@ internal fun TtmlStudioDialog(
     var pendingExportTtml by remember { mutableStateOf<String?>(null) }
     var onlineLookup by remember { mutableStateOf<UtaTenLookup?>(null) }
     var manualUtaTenUrl by remember { mutableStateOf("") }
+    var selectedLine by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf(0) }
     var networkAttempt by remember { mutableStateOf(0) }
 
@@ -201,13 +204,13 @@ internal fun TtmlStudioDialog(
         }
         automaticReadings = converted.readings.associate { it.id to it.reading.orEmpty() }
         readingDrafts = automaticReadings + retained
-        if (retry && (retained.isNotEmpty() || foregroundDraft != converted.palette.foregroundHex ||
-                glowDraft != converted.palette.glowHex)) {
+        val changedColors = foregroundDraft != converted.palette.foregroundHex || glowDraft != converted.palette.glowHex
+        if (retry && (retained.isNotEmpty() || changedColors)) {
             result = withContext(Dispatchers.Default) {
                 TtmlStudioEngine.convert(TtmlStudioRequest(rawLyrics, title, artist, cover,
                     readingOverrides = retained, onlineReadings = lookup.entries,
-                    manualForegroundHex = normalizeHex(foregroundDraft),
-                    manualGlowHex = normalizeHex(glowDraft)))
+                    manualForegroundHex = if (changedColors) normalizeHex(foregroundDraft) else null,
+                    manualGlowHex = if (changedColors) normalizeHex(glowDraft) else null)))
             }
         }
         busy = false
@@ -225,6 +228,15 @@ internal fun TtmlStudioDialog(
     ) {
         val submittedDrafts = readingDrafts
         val overrides = currentOverrides()
+        val invalid = overrides.keys.firstOrNull { !JapaneseScript.isReading(overrides.getValue(it)) }
+        if (invalid != null) {
+            val item = result?.readings?.firstOrNull { it.id == invalid }
+            message = "${item?.lineKey.orEmpty()}「${item?.base.orEmpty()}」请只填写假名，清空可恢复自动读音"
+            tab = 0
+            selectedLine = item?.lineKey
+            showAllReadings = true
+            return
+        }
         busy = true
         message = null
         scope.launch {
@@ -259,13 +271,14 @@ internal fun TtmlStudioDialog(
         val typedForeground = normalizeHex(foregroundDraft)
         val typedGlow = normalizeHex(glowDraft)
         if (!resetToCover && (typedForeground == null || typedGlow == null)) {
+            tab = 2
             message = "颜色必须填写为 #RRGGBB，例如 #FFBDC1；本次未替换现有结果。"
             return
         }
         val manual = !resetToCover && base != null &&
             (typedForeground != base.foregroundHex || typedGlow != base.glowHex)
-        val foreground = if (resetToCover) base?.foregroundHex else if (manual) typedForeground else null
-        val glow = if (resetToCover) base?.glowHex else if (manual) typedGlow else null
+        val foreground = if (manual) typedForeground else null
+        val glow = if (manual) typedGlow else null
         if (resetToCover && base != null) {
             foregroundDraft = base.foregroundHex
             glowDraft = base.glowHex
@@ -287,6 +300,7 @@ internal fun TtmlStudioDialog(
         val typedForeground = normalizeHex(foregroundDraft)
         val typedGlow = normalizeHex(glowDraft)
         if (typedForeground == null || typedGlow == null) {
+            tab = 2
             message = "颜色必须填写为 #RRGGBB，例如 #FFBDC1；本次未替换现有结果。"
             return
         }
@@ -314,6 +328,12 @@ internal fun TtmlStudioDialog(
             }
             if (lookup.successful) {
                 onlineLookup = lookup
+                val baseline = withContext(Dispatchers.Default) {
+                    TtmlStudioEngine.convert(TtmlStudioRequest(rawLyrics, title, artist, decodedCover, onlineReadings = lookup.entries))
+                }
+                val edits = currentOverrides()
+                automaticReadings = baseline.readings.associate { it.id to it.reading.orEmpty() }
+                readingDrafts = automaticReadings + edits
                 busy = false
                 recompute(false)
             } else {
@@ -387,8 +407,9 @@ internal fun TtmlStudioDialog(
                         Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf("读音", "预览", "配色", "检查").forEachIndexed { index, label ->
                                 PillButton(label, {
-                                    if (index == 1 || index == 3) recompute(false)
+                                    if (index == 0) selectedLine = null
                                     tab = index
+                                    if (index == 1 || index == 3) recompute(false)
                                 }, Modifier.weight(1f), selected = tab == index, enabled = !busy,
                                     style = PillButtonDefaults.style(PillButtonSize.Large))
                             }
@@ -410,6 +431,7 @@ internal fun TtmlStudioDialog(
                         } else {
                             val lists = listOf(rememberLazyListState(), rememberLazyListState(),
                                 rememberLazyListState(), rememberLazyListState())
+                            LaunchedEffect(selectedLine) { lists[0].scrollToItem(0) }
                             LazyColumn(
                                 state = lists[tab],
                                 modifier = Modifier.fillMaxSize(),
@@ -417,95 +439,111 @@ internal fun TtmlStudioDialog(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 if (tab == 0) {
-                                item("summary") {
-                                    StudioSummary(
-                                        current, null, onlineLookup, busy,
-                                        manualUrl = manualUtaTenUrl,
-                                        onManualUrlChange = { manualUtaTenUrl = it },
-                                        onParseManualUrl = ::parseManualUtaTenUrl,
-                                    ) { networkAttempt++ }
-                                }
-                                item("reading-title") {
-                                    Column {
-                                        HorizontalDivider(color = look.divider, modifier = Modifier.padding(vertical = 8.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Column(Modifier.weight(1f)) {
-                                                SectionTitle("读音校对")
-                                                Text(
-                                                    "默认只显示待补字，改完可直接应用",
-                                                    color = MutedInk,
-                                                    fontSize = 12.sp,
-                                                )
-                                            }
-                                            if (current.readings.isNotEmpty()) {
-                                                PillButton(
-                                                    text = if (showAllReadings) "收起读音" else "展开全部",
-                                                    onClick = { showAllReadings = !showAllReadings },
-                                                    style = PillButtonDefaults.style(PillButtonSize.Large),
-                                                )
-                                            }
-                                        }
-                                        val split = current.readings.mapNotNull { it.displaySplit }.distinct()
-                                        if (split.isNotEmpty()) Text("整词读音已保留，逐字位置为估算 · " + split.joinToString("、"),
-                                            color = Caution, fontSize = 13.sp)
+                                    if (selectedLine == null) item("summary") {
+                                        StudioSummary(
+                                            current, onlineLookup, busy,
+                                            manualUrl = manualUtaTenUrl,
+                                            onManualUrlChange = { manualUtaTenUrl = it },
+                                            onParseManualUrl = ::parseManualUtaTenUrl,
+                                        ) { networkAttempt++ }
                                     }
-                                }
-                                val editable = if (showAllReadings) current.readings else current.readings.filter { !it.resolved }
-                                if (editable.isEmpty()) {
-                                    item("reading-empty") {
-                                        Text(
-                                            when {
-                                                current.timePrecision == TtmlTimePrecision.LINE_LEVEL -> "只有逐行时间，无法绑定逐字注音"
-                                                current.readings.isEmpty() -> "没有可注音的逐字汉字"
-                                                else -> "没有待补字，可直接预览或应用"
-                                            },
-                                            color = MutedInk,
-                                            fontSize = 13.sp,
-                                        )
-                                    }
-                                } else {
-                                    items(editable, key = { "reading-${it.id}" }) { item ->
+                                    item("reading-title") {
                                         Column {
-                                        current.previewLines.firstOrNull { it.lineKey == item.lineKey }?.let { line ->
-                                            Text(line.original, color = look.text, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
-                                        }
-                                        ReadingEditorRow(item, readingDrafts[item.id].orEmpty()) { value ->
-                                            readingDrafts = readingDrafts + (item.id to value)
-                                        }
+                                            HorizontalDivider(color = look.divider, modifier = Modifier.padding(vertical = 8.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Column(Modifier.weight(1f)) {
+                                                    SectionTitle(selectedLine?.let { "$it · 读音校对" } ?: "读音校对")
+                                                    Text(
+                                                        if (selectedLine == null) "默认只显示待补字，改完可直接应用" else "修改后点预览返回原句",
+                                                        color = MutedInk,
+                                                        fontSize = 12.sp,
+                                                    )
+                                                }
+                                                if (current.readings.isNotEmpty()) {
+                                                    PillButton(
+                                                        text = if (selectedLine != null) "返回全部" else if (showAllReadings) "收起读音" else "展开全部",
+                                                        onClick = {
+                                                            if (selectedLine != null) selectedLine = null
+                                                            else showAllReadings = !showAllReadings
+                                                        },
+                                                        style = PillButtonDefaults.style(PillButtonSize.Large),
+                                                    )
+                                                }
+                                            }
+                                            val split = current.readings.filter { selectedLine == null || it.lineKey == selectedLine }.mapNotNull { it.displaySplit }.distinct()
+                                            if (split.isNotEmpty()) Text("整词读音已保留，逐字位置为估算 · " + split.joinToString("、"),
+                                                color = Caution, fontSize = 13.sp)
                                         }
                                     }
-                                }
+                                    val editable = current.readings.filter {
+                                        if (selectedLine != null) it.lineKey == selectedLine else showAllReadings || !it.resolved
+                                    }
+                                    if (editable.isEmpty()) {
+                                        item("reading-empty") {
+                                            Text(
+                                                when {
+                                                    current.timePrecision == TtmlTimePrecision.LINE_LEVEL -> "只有逐行时间，无法绑定逐字注音"
+                                                    current.readings.isEmpty() -> "没有可注音的逐字汉字"
+                                                    else -> "没有待补字，可直接预览或应用"
+                                                },
+                                                color = MutedInk,
+                                                fontSize = 13.sp,
+                                            )
+                                        }
+                                    } else {
+                                        items(editable, key = { "reading-${it.id}" }) { item ->
+                                            Column {
+                                                current.previewLines.firstOrNull { it.lineKey == item.lineKey }?.let { line ->
+                                                    Text(line.original, color = look.text, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+                                                }
+                                                ReadingEditorRow(item, readingDrafts[item.id].orEmpty()) { value ->
+                                                    if (!busy) readingDrafts = readingDrafts + (item.id to value)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 if (tab == 1) {
-                                item("preview-title") {
-                                    SectionTitle("歌词预览 · 静态背景")
-                                }
-                                items(current.previewLines, key = { "preview-${it.lineKey}" }) { line ->
-                                    PreviewLine(line, current.palette)
-                                }
+                                    item("preview-title") {
+                                        SectionTitle("歌词预览 · 点歌词修改读音")
+                                    }
+                                    items(current.previewLines, key = { "preview-${it.lineKey}" }) { line ->
+                                        val row = current.readings.filter { it.lineKey == line.lineKey }
+                                        Column(Modifier.clickable(enabled = !busy && row.isNotEmpty()) {
+                                            selectedLine = line.lineKey
+                                            tab = 0
+                                        }) {
+                                            PreviewLine(line, current.palette)
+                                            val missing = row.filterNot { it.resolved }
+                                            if (missing.isNotEmpty()) Text(
+                                                "待补 · " + missing.joinToString("、") { it.base },
+                                                color = Caution, fontSize = 13.sp,
+                                            )
+                                        }
+                                    }
                                 }
                                 if (tab == 2) {
-                                item("color-editor") {
-                                    ColorEditor(current, foregroundDraft, glowDraft, onForeground = { foregroundDraft = it }, onGlow = { glowDraft = it })
-                                }
+                                    item("color-editor") {
+                                        ColorEditor(current, foregroundDraft, glowDraft, onForeground = { foregroundDraft = it }, onGlow = { glowDraft = it })
+                                    }
                                     item("reset") {
                                         PillButton("按封面重算", { recompute(true) }, enabled = !busy,
                                             style = PillButtonDefaults.style(PillButtonSize.Large))
                                     }
                                 }
                                 if (tab == 3) {
-                                item("report-title") {
-                                    Column {
-                                        HorizontalDivider(color = look.divider, modifier = Modifier.padding(vertical = 8.dp))
-                                        SectionTitle("质量检查报告")
-                                        Text(
-                                            "${current.report.passes.size} 通过 · ${current.report.reviews.size} 人工校对/警告 · ${current.report.blockers.size} 阻止导出",
-                                            color = if (current.report.blockers.isEmpty()) Positive else Blocking,
-                                            fontSize = 13.sp,
-                                        )
+                                    item("report-title") {
+                                        Column {
+                                            HorizontalDivider(color = look.divider, modifier = Modifier.padding(vertical = 8.dp))
+                                            SectionTitle("质量检查报告")
+                                            Text(
+                                                "${current.report.passes.size} 通过 · ${current.report.reviews.size} 人工校对/警告 · ${current.report.blockers.size} 阻止导出",
+                                                color = if (current.report.blockers.isEmpty()) Positive else Blocking,
+                                                fontSize = 13.sp,
+                                            )
+                                        }
                                     }
-                                }
-                                items(current.report.checks, key = { "check-${it.code}" }) { CheckRow(it) }
+                                    items(current.report.checks, key = { "check-${it.code}" }) { CheckRow(it) }
                                 }
                             }
                         }
@@ -561,7 +599,6 @@ internal fun TtmlStudioDialog(
 @Composable
 private fun StudioSummary(
     result: TtmlStudioResult,
-    message: String?,
     lookup: UtaTenLookup?,
     busy: Boolean,
     manualUrl: String,
@@ -589,7 +626,10 @@ private fun StudioSummary(
         )
         Spacer(Modifier.height(5.dp))
         val written = result.previewLines.sumOf { line ->
-            line.rubies.sumOf { ruby -> ruby.base.count { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } }
+            line.rubies.sumOf { ruby -> ruby.base.count { JapaneseScript.isHan(it) } }
+        }
+        result.report.checks.firstOrNull { it.code == "RUBY_UNTIMED" }?.let {
+            Text(it.title + " · 详见检查", color = Caution, fontSize = 13.sp)
         }
         val pending = result.unresolvedCount
         if (result.readings.isNotEmpty()) {
@@ -606,38 +646,34 @@ private fun StudioSummary(
         PillButton(if (details) "收起来源" else "来源与重试", { details = !details },
             style = PillButtonDefaults.style(PillButtonSize.Large))
         if (details) {
-        lookup?.error?.let { Text(it, color = Caution, fontSize = 12.sp) }
-        if (lookup?.successful == true && !lookup.sourceUrl.isNullOrBlank()) {
-            Spacer(Modifier.height(3.dp))
-            Text("使用网页：${lookup.sourceUrl}", color = MutedInk, fontSize = 11.sp)
-        }
-        Spacer(Modifier.height(6.dp))
-        PillButton(
-            text = "重新联网获取假名",
-            onClick = onRetryOnline,
-            enabled = !busy,
-            style = PillButtonDefaults.style(PillButtonSize.Large),
-        )
-        Spacer(Modifier.height(6.dp))
-        Text("也可以在浏览器中搜索歌曲，把 UtaTen 歌词页链接粘贴到这里：", color = MutedInk, fontSize = 12.sp)
-        OutlinedTextField(
-            value = manualUrl,
-            onValueChange = onManualUrlChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("https://utaten.com/lyric/…", fontSize = 12.sp) },
-        )
-        Spacer(Modifier.height(5.dp))
-        PillButton(
-            text = "解析网页假名",
-            onClick = onParseManualUrl,
-            enabled = !busy && manualUrl.isNotBlank(),
-            style = PillButtonDefaults.style(PillButtonSize.Large),
-        )
-        }
-        if (message != null) {
-            Spacer(Modifier.height(8.dp))
-            InfoBanner(message, Blocking)
+            lookup?.error?.let { Text(it, color = Caution, fontSize = 12.sp) }
+            if (lookup?.successful == true && !lookup.sourceUrl.isNullOrBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text("使用网页：${lookup.sourceUrl}", color = MutedInk, fontSize = 11.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            PillButton(
+                text = "重新联网获取假名",
+                onClick = onRetryOnline,
+                enabled = !busy,
+                style = PillButtonDefaults.style(PillButtonSize.Large),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text("也可以在浏览器中搜索歌曲，把 UtaTen 歌词页链接粘贴到这里：", color = MutedInk, fontSize = 12.sp)
+            OutlinedTextField(
+                value = manualUrl,
+                onValueChange = onManualUrlChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("https://utaten.com/lyric/…", fontSize = 12.sp) },
+            )
+            Spacer(Modifier.height(5.dp))
+            PillButton(
+                text = "解析网页假名",
+                onClick = onParseManualUrl,
+                enabled = !busy && manualUrl.isNotBlank(),
+                style = PillButtonDefaults.style(PillButtonSize.Large),
+            )
         }
         if (!result.report.canExport) {
             Spacer(Modifier.height(8.dp))
