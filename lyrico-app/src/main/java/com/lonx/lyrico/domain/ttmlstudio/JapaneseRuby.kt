@@ -206,6 +206,23 @@ object JapaneseReadingLexicon {
         JapaneseReadingEntry("思う", "おもう"),
         JapaneseReadingEntry("言う", "いう"),
         JapaneseReadingEntry("呼ぶ", "よぶ"),
+        // Common lyric words confirmed against UtaTen's public ruby for MOB CHOIR "1".
+        // Keeping the full four-kanji compound handles adjacent-kanji boundaries even without net.
+        JapaneseReadingEntry("青春", "せいしゅん"),
+        JapaneseReadingEntry("焦燥", "しょうそう"),
+        JapaneseReadingEntry("正体", "しょうたい"),
+        JapaneseReadingEntry("不明", "ふめい"),
+        JapaneseReadingEntry("感情", "かんじょう"),
+        JapaneseReadingEntry("並走", "へいそう"),
+        JapaneseReadingEntry("足掻", "あが"),
+        JapaneseReadingEntry("深層心理", "しんそうしんり", listOf("しん", "そう", "しん", "り")),
+        JapaneseReadingEntry("深層", "しんそう"),
+        JapaneseReadingEntry("心理", "しんり"),
+        JapaneseReadingEntry("正面", "しょうめん"),
+        JapaneseReadingEntry("対峙", "たいじ"),
+        JapaneseReadingEntry("想念", "そうねん"),
+        JapaneseReadingEntry("誰", "だれ"),
+        JapaneseReadingEntry("憂い", "うれい"),
     ).sortedByDescending { it.surface.length }
 
     fun findLongestAt(

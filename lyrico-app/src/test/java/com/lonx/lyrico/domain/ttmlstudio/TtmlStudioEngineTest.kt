@@ -160,6 +160,13 @@ class TtmlStudioEngineTest {
         assertTrue(result.outputTtml.contains(">しんり</span>"))
         // The no-kana line got Ruby while its original visible text stayed intact.
         assertEquals("深層心理", result.previewLines.single { it.lineKey == "L2" }.original)
+
+        // Even if the phone cannot reach UtaTen, these common screenshot words keep its readings.
+        val offline = TtmlStudioEngine.convert(TtmlStudioRequest(raw))
+        assertEquals("しょうたい", offline.readings.single { it.base == "正体" }.reading)
+        assertEquals("しんそう", offline.readings.single { it.base == "深層" }.reading)
+        assertEquals("しんり", offline.readings.single { it.base == "心理" }.reading)
+        assertEquals(0, offline.guessedCount)
     }
 
     @Test
