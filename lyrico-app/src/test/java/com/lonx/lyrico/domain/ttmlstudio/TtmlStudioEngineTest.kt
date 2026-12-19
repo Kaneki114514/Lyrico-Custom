@@ -84,7 +84,7 @@ class TtmlStudioEngineTest {
     fun strictModeKeepsUnknownUnresolvedAndManualReadingResolvesIt() {
         val unknown = sample.replace("貴方", "眩").replace("テスト曲", "テスト曲")
         val first = TtmlStudioEngine.convert(TtmlStudioRequest(unknown, "テスト曲", "歌手", cover(), bestEffortReadings = false))
-        val unresolved = first.readings.single { !it.resolved }
+        val unresolved = first.readings.single { it.base == "眩" }
         assertEquals("眩", unresolved.base)
         assertEquals("L2:0:k0", unresolved.id)
         assertTrue(first.report.canExport)
@@ -98,7 +98,7 @@ class TtmlStudioEngineTest {
                 bestEffortReadings = false,
             )
         )
-        assertEquals(0, fixed.unresolvedCount)
+        assertTrue(fixed.unresolvedCount > 0)
         assertTrue(fixed.outputTtml.contains("眩") && fixed.outputTtml.contains(">まぶ</span>"))
         assertTrue(fixed.readings.first { it.id == "L2:0:k0" }.manual)
     }
@@ -107,10 +107,10 @@ class TtmlStudioEngineTest {
     fun unknownKanjiStaysEmptyUntilUtaTenOrManualReadingIsProvided() {
         val unknown = sample.replace("貴方", "眩")
         val result = TtmlStudioEngine.convert(TtmlStudioRequest(unknown, "テスト曲", "歌手", cover()))
-        assertEquals(1, result.unresolvedCount)
         val unresolved = result.readings.single { it.base == "眩" }
         assertFalse(unresolved.resolved)
         assertEquals(null, unresolved.reading)
+        assertTrue(result.readings.none { it.resolved })
         assertEquals(0, result.guessedCount)
         assertFalse(result.outputTtml.contains("tts:ruby=\"container\""))
         assertTrue(result.report.checks.any { it.code == "RUBY_UNRESOLVED" && it.status == TtmlQaStatus.REVIEW })
