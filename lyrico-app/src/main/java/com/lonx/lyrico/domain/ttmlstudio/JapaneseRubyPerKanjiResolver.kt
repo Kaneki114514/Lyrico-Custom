@@ -48,10 +48,15 @@ internal object JapaneseRubyPerKanjiResolver {
             val leafId = "$lineKey:$leafIndex"
             val pieces = StringBuilder()
             var complete = true
+            val existingSegments = if (leaf.alreadyAnnotated && leaf.existingReading != null &&
+                leaf.text.all(JapaneseScript::isHan)) {
+                KanjiFallbackReading.segmentWord(leaf.text, leaf.existingReading)
+            } else null
             leaf.text.forEachIndexed { charIndex, ch ->
                 if (JapaneseScript.isHan(ch)) {
                     val id = "$leafId:k$charIndex"
                     val automatic = automaticByPosition[leaf.offset + charIndex]
+                        ?: existingSegments?.getOrNull(charIndex)
                         ?: if (leaf.alreadyAnnotated && leaf.text.count(JapaneseScript::isHan) == 1) {
                             leaf.existingReading?.takeIf(JapaneseScript::isReading)
                         } else null
@@ -81,7 +86,8 @@ internal object JapaneseRubyPerKanjiResolver {
                 } else if (JapaneseScript.isKana(ch)) {
                     pieces.append(JapaneseScript.hiragana(ch))
                 } else {
-                    pieces.append(ch)
+                    // Punctuation/spacing is part of the base, not part of the furigana.
+                    Unit
                 }
             }
             if (complete && pieces.isNotEmpty() && JapaneseScript.isReading(pieces.toString())) {
