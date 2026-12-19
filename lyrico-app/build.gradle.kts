@@ -110,7 +110,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".studio"
+            // Keep the original application ID for external player integration.
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
