@@ -126,7 +126,7 @@ object UtaTenFurigana {
 
     private fun lyricUrlsFromSearchHtml(html: String, title: String, artist: String): List<String> {
         val anchor = Regex(
-            """<a\\b[^>]*href\\s*=\\s*["']([^"'#]+)["'][^>]*>(.*?)</a>""",
+            """<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>(.*?)</a>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         val candidates = anchor.findAll(html).mapNotNull { match ->
@@ -208,10 +208,10 @@ object UtaTenFurigana {
     /** Extract a balanced div by class. UtaTen's live lyrics are inside .hiragana. */
     private fun divContent(html: String, className: String): String? {
         val opening = Regex(
-            """<div\\b[^>]*class\\s*=\\s*["'][^"']*\\b${Regex.escape(className)}\\b[^"']*["'][^>]*>""",
+            """<div\b[^>]*class\s*=\s*["'][^"']*\b${Regex.escape(className)}\b[^"']*["'][^>]*>""",
             RegexOption.IGNORE_CASE,
         ).find(html) ?: return null
-        val token = Regex("""</?div\\b[^>]*>""", RegexOption.IGNORE_CASE)
+        val token = Regex("""</?div\b[^>]*>""", RegexOption.IGNORE_CASE)
         var depth = 0
         val bodyStart = opening.range.last + 1
         for (match in token.findAll(html, opening.range.first)) {
@@ -232,7 +232,7 @@ object UtaTenFurigana {
         // child is the base (rb) and second child is the reading (rt). The outer span
         // does not reliably carry a "ruby" class, so do not require one.
         val pairedSpans = Regex(
-            """<span\\b([^>]*)>\\s*<span\\b([^>]*)>(.*?)</span>\\s*<span\\b([^>]*)>(.*?)</span>\\s*</span>""",
+            """<span\b([^>]*)>\s*<span\b([^>]*)>(.*?)</span>\s*<span\b([^>]*)>(.*?)</span>\s*</span>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         val counts = linkedMapOf<JapaneseReadingEntry, Int>()
@@ -241,8 +241,8 @@ object UtaTenFurigana {
             val firstText = match.groupValues[3]
             val secondAttrs = match.groupValues[4]
             val secondText = match.groupValues[5]
-            val firstIsRt = Regex("""\\brt\\b""", RegexOption.IGNORE_CASE).containsMatchIn(firstAttrs)
-            val secondIsRb = Regex("""\\brb\\b""", RegexOption.IGNORE_CASE).containsMatchIn(secondAttrs)
+            val firstIsRt = Regex("""\brt\b""", RegexOption.IGNORE_CASE).containsMatchIn(firstAttrs)
+            val secondIsRb = Regex("""\brb\b""", RegexOption.IGNORE_CASE).containsMatchIn(secondAttrs)
             val (rawSurface, rawReading) = if (firstIsRt && secondIsRb) {
                 secondText to firstText
             } else {
@@ -251,7 +251,7 @@ object UtaTenFurigana {
             val surface = decodeHtml(rawSurface).trim()
             val reading = decodeHtml(rawReading).trim().filterNot(Char::isWhitespace)
             if (surface.isNotEmpty() && JapaneseScript.containsHan(surface) &&
-                surface.none { it == '<' || it == '\\n' } && JapaneseScript.isReading(reading)) {
+                surface.none { it == '<' || it == '\n' } && JapaneseScript.isReading(reading)) {
                 val entry = JapaneseReadingEntry(surface, reading)
                 counts[entry] = (counts[entry] ?: 0) + 1
             }
