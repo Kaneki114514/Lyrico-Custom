@@ -54,6 +54,8 @@ internal object TtmlDomEditor {
         val paragraphs = document.allElements().filter {
             it.localName == "p" && it.isInBody()
         }
+        val hasJapaneseContext = onlineReadings.isNotEmpty() ||
+            paragraphs.any { JapaneseScript.containsKana(surfaceText(it)) }
         val readings = mutableListOf<TtmlReadingCandidate>()
         var normalizedCount = 0
         var addedCount = 0
@@ -81,7 +83,10 @@ internal object TtmlDomEditor {
             val leaves = collected.leaves
             val plainNodes = collected.plainNodes
             val japanese = !isNonSungLine(collected.surface, title, artist, paragraphIndex) &&
-                JapaneseScript.containsKana(collected.surface)
+                (
+                    JapaneseScript.containsKana(collected.surface) ||
+                        (hasJapaneseContext && JapaneseScript.containsHan(collected.surface))
+                    )
 
             if (!japanese) {
                 // Existing Ruby is still normalised above, but no new automatic reading is added

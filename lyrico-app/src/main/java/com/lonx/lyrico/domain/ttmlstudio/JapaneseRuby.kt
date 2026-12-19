@@ -213,8 +213,9 @@ object JapaneseReadingLexicon {
         index: Int,
         onlineEntries: List<JapaneseReadingEntry> = emptyList(),
     ): JapaneseReadingEntry? {
-        fun matches(entry: JapaneseReadingEntry): Boolean {
+        fun matches(entry: JapaneseReadingEntry, enforceBoundary: Boolean): Boolean {
             if (!surface.startsWith(entry.surface, index)) return false
+            if (!enforceBoundary) return true
             // Do not cut a longer kanji compound into a shorter lexicon word.
             if (JapaneseScript.isHan(entry.surface.first()) && index > 0 &&
                 JapaneseScript.isHan(surface[index - 1])) return false
@@ -223,8 +224,10 @@ object JapaneseReadingLexicon {
                 JapaneseScript.isHan(surface[index + entry.surface.length])) return false
             return true
         }
-        val online = onlineEntries.filter(::matches).maxByOrNull { it.surface.length }
-        val offline = entries.firstOrNull(::matches)
+        // UtaTen's rb/rt spans are already word-segmented by the site, so adjacent pairs such as
+        // 深層 + 心理 must be accepted even though the whole run is kanji.
+        val online = onlineEntries.filter { matches(it, enforceBoundary = false) }.maxByOrNull { it.surface.length }
+        val offline = entries.firstOrNull { matches(it, enforceBoundary = true) }
         return if (online != null && (offline == null || online.surface.length >= offline.surface.length)) online else offline
     }
 }

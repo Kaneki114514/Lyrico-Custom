@@ -34,4 +34,16 @@ class UtaTenFuriganaTest {
         assertTrue(UtaTenFurigana.entriesFromHtml("<html>blocked</html>").isEmpty())
         assertTrue(UtaTenFurigana.entriesFromHtml("<div class=\"lyricBody\"><p>No ruby</p></div>").isEmpty())
     }
+
+    @Test
+    fun candidateUrlsIncludeMobileFallbackAndCleanCommonTitleSuffixes() {
+        val urls = UtaTenFurigana.candidateUrls("1", "MOB CHOIR")
+        assertEquals(2, urls.size)
+        assertTrue(urls.any { it == "https://utaten.com/lyric/MOB%20CHOIR/1/" })
+        assertTrue(urls.any { it == "https://happy.utaten.com/lyric/MOB%20CHOIR/1/" })
+
+        val cleaned = UtaTenFurigana.candidateUrls("だんご大家族 歌詞 - CLANNAD ED", "茶太")
+        assertTrue(cleaned.any { it.startsWith("https://utaten.com/lyric/%E8%8C%B6%E5%A4%AA/%E3%81%A0%E3%82%93%E3%81%94") })
+        assertTrue(UtaTenFurigana.candidateUrls("1", " ").isEmpty())
+    }
 }

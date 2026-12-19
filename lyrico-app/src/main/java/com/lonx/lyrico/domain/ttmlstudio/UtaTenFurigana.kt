@@ -35,15 +35,7 @@ object UtaTenFurigana {
         if (cleanTitle.isEmpty() || cleanArtist.isEmpty()) {
             return UtaTenLookup(error = "缺少歌名或歌手，无法定位 UtaTen 歌词页")
         }
-        val shortTitle = cleanTitle.substringBefore(" - ").trim()
-            .removeSuffix(" 歌詞").trim().removeSuffix(" lyrics").trim().ifEmpty { cleanTitle }
-        val primaryArtist = cleanArtist.substringBefore(" / ").substringBefore("/").trim().ifEmpty { cleanArtist }
-        val hosts = listOf("https://utaten.com", "https://happy.utaten.com")
-        val candidates = listOf(shortTitle, cleanTitle).distinct().flatMap { t ->
-            listOf(primaryArtist, cleanArtist).distinct().flatMap { a ->
-                hosts.map { host -> lyricUrl(host, a, t) }
-            }
-        }.distinct()
+        val candidates = candidateUrls(cleanTitle, cleanArtist)
         var lastError: String? = null
         var lastAttempt: String? = null
         for (url in candidates) {
@@ -60,6 +52,22 @@ object UtaTenFurigana {
             )
         }
         return UtaTenLookup(error = lastError ?: "UtaTen 无结果", attemptedUrl = lastAttempt)
+    }
+
+    /** Candidate public lyric pages for the title/artist pair, in shortest/most likely order. */
+    fun candidateUrls(title: String, artist: String): List<String> {
+        val cleanTitle = title.trim()
+        val cleanArtist = artist.trim()
+        if (cleanTitle.isEmpty() || cleanArtist.isEmpty()) return emptyList()
+        val shortTitle = cleanTitle.substringBefore(" - ").trim()
+            .removeSuffix(" 歌詞").trim().removeSuffix(" lyrics").trim().ifEmpty { cleanTitle }
+        val primaryArtist = cleanArtist.substringBefore(" / ").substringBefore("/").trim().ifEmpty { cleanArtist }
+        val hosts = listOf("https://utaten.com", "https://happy.utaten.com")
+        return listOf(shortTitle, cleanTitle).distinct().flatMap { t ->
+            listOf(primaryArtist, cleanArtist).distinct().flatMap { a ->
+                hosts.map { host -> lyricUrl(host, a, t) }
+            }
+        }.distinct()
     }
 
     private fun lyricUrl(host: String, artist: String, title: String): String {

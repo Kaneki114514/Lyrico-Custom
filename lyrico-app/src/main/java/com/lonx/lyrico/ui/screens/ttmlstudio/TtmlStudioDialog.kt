@@ -152,7 +152,7 @@ internal fun TtmlStudioDialog(
         val cover = withContext(Dispatchers.Default) { decodeCoverForTtmlStudio(coverBytes) }
         decodedCover = cover
         coverReady = true
-        val lookup = withContext(Dispatchers.IO) {
+        var lookup = withContext(Dispatchers.IO) {
             // Reuse Lyrico's configured proxy/network client when the real app is running.
             // Unit/preview compositions without Koin simply use the standalone HTTPS client.
             val configuredClient = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull()
@@ -161,6 +161,10 @@ internal fun TtmlStudioDialog(
             } else {
                 UtaTenFurigana.lookup(title.orEmpty(), artist.orEmpty())
             }
+        }
+        if (!lookup.successful && !title.isNullOrBlank() && !artist.isNullOrBlank()) {
+            val browserLookup = lookupUtaTenWithWebView(context, title, artist)
+            lookup = browserLookup ?: lookup.copy(error = (lookup.error ?: "联网获取失败") + "；WebView 回退也未取得")
         }
         onlineLookup = lookup
         val converted = withContext(Dispatchers.Default) {

@@ -130,6 +130,39 @@ class TtmlStudioEngineTest {
     }
 
     @Test
+    fun utatenPairsWinForKanaLessLyricLineAndAdjacentKanjiCompounds() {
+        val raw = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal" /></metadata></head>
+              <body><div>
+                <p begin="00:00:01.000" end="00:00:02.000" itunes:key="L1"><span begin="00:00:01.000" end="00:00:01.300">焦燥</span><span begin="00:00:01.300" end="00:00:01.400">の</span><span begin="00:00:01.400" end="00:00:01.700">正体</span><span begin="00:00:01.700" end="00:00:01.800">は</span><span begin="00:00:01.800" end="00:00:02.000">不明</span></p>
+                <p begin="00:00:03.000" end="00:00:04.000" itunes:key="L2"><span begin="00:00:03.000" end="00:00:03.500">深層</span><span begin="00:00:03.500" end="00:00:04.000">心理</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val pairs = listOf(
+            JapaneseReadingEntry("焦燥", "しょうそう"),
+            JapaneseReadingEntry("正体", "しょうたい"),
+            JapaneseReadingEntry("不明", "ふめい"),
+            JapaneseReadingEntry("深層", "しんそう"),
+            JapaneseReadingEntry("心理", "しんり"),
+        )
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(raw, onlineReadings = pairs))
+        assertTrue(result.report.canExport)
+        assertEquals("しょうたい", result.readings.single { it.base == "正体" }.reading)
+        assertEquals("しんそう", result.readings.single { it.base == "深層" }.reading)
+        assertEquals("しんり", result.readings.single { it.base == "心理" }.reading)
+        assertEquals(0, result.guessedCount)
+        assertEquals(5, result.rubyCount)
+        assertTrue(result.outputTtml.contains(">しょうたい</span>"))
+        assertTrue(result.outputTtml.contains(">しんそう</span>"))
+        assertTrue(result.outputTtml.contains(">しんり</span>"))
+        // The no-kana line got Ruby while its original visible text stayed intact.
+        assertEquals("深層心理", result.previewLines.single { it.lineKey == "L2" }.original)
+    }
+
+    @Test
     fun existingTextContainerRubyIsFlattenedWithoutLosingItsTimedBase() {
         val withOldRuby = sample.replace(
             "<span begin=\"00:00:02.300\" end=\"00:00:02.800\">心</span>",
