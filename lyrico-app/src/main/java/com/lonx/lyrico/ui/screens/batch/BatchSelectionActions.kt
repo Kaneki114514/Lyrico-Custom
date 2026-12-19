@@ -233,6 +233,7 @@ fun BoxScope.SongBatchSelectionActions(
     BatchLyricsFormatConfigBottomSheet(
         state = batchLyricsFormatUiState,
         onDismiss = batchLyricsFormatViewModel::closeConfig,
+        onMode = batchLyricsFormatViewModel::setStudioMode,
         onFormat = batchLyricsFormatViewModel::setTargetFormat,
         onConcurrency = batchLyricsFormatViewModel::setConcurrency,
         onTwoColumnMapping = batchLyricsFormatViewModel::setTwoColumnMapping,
@@ -243,7 +244,7 @@ fun BoxScope.SongBatchSelectionActions(
     BatchLyricsFormatBottomSheet(
         batchLyricsFormatUiState = batchLyricsFormatUiState,
         onDismissRequest = {
-            if (!batchLyricsFormatUiState.isRunning) {
+            if (!batchLyricsFormatUiState.isRunning || batchLyricsFormatUiState.studioMode != "off") {
                 batchLyricsFormatViewModel.closeProgressDialog()
             }
         },
@@ -251,6 +252,10 @@ fun BoxScope.SongBatchSelectionActions(
             if (batchLyricsFormatUiState.isSuccess) {
                 batchLyricsFormatViewModel.clearProgressDialog()
             }
+        },
+        onDetails = { id ->
+            batchLyricsFormatViewModel.closeProgressDialog()
+            navigator.navigate(com.ramcosta.composedestinations.generated.destinations.BatchTaskDetailDestination(id))
         },
         onAbort = { batchLyricsFormatViewModel.abortBatchConvert() }
     )

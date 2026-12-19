@@ -637,6 +637,7 @@
     <string name="batch_task_export_cover">匯出封面</string>
 
     <!-- Batch Task Status -->
+    <string name="batch_task_status_paused">已暫停</string>
     <string name="batch_task_status_queued">排隊中</string>
     <string name="batch_task_status_running">執行中</string>
     <string name="batch_task_status_succeeded">成功</string>

@@ -88,12 +88,13 @@ object TtmlStudioEngine {
             onlineReadings = request.onlineReadings,
             bestEffortReadings = request.bestEffortReadings,
             offlineReadingsEnabled = request.offlineReadingsEnabled,
+            applyColors = request.applyColors,
         )
         val output = TtmlXml.write(editedDocument)
         // Parse the exact bytes that the caller will export; never certify a detached DOM.
         val verificationDocument = TtmlXml.parse(output)
         val checks = mutableListOf<TtmlQualityCheck>()
-        checks += paletteChecks
+        if (request.applyColors) checks += paletteChecks
         checks += TtmlQualityCheck(
             TtmlQaCategory.XML_SYNTAX,
             TtmlQaStatus.PASS,
@@ -196,6 +197,7 @@ object TtmlStudioEngine {
                 "原始逐字 begin/end 逐项保留；Ruby 文字节点不占用时间轴",
             )
         }
+        if (request.applyColors) {
         val (expectedColorNodes, colorProblems) = TtmlStudioValidator.colorCoverage(verificationDocument, palette)
         if (colorProblems.isEmpty() && expectedColorNodes == outcome.explicitColorNodeCount) {
             checks += TtmlQualityCheck(
@@ -215,6 +217,7 @@ object TtmlStudioEngine {
             }
         }
         checks += contrastCheck(palette)
+        }
         checks += TtmlQualityCheck(
             TtmlQaCategory.PLAYER_COMPATIBILITY, TtmlQaStatus.REVIEW, "PLAYER_IMPORT_NOT_TESTED",
             "目标播放器兼容性未实测",

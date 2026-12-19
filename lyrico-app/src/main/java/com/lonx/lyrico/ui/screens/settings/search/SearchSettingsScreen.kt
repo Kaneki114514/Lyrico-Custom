@@ -61,6 +61,10 @@ fun SearchSettingsScreen(navigator: DestinationsNavigator) {
                 )
             }
         }
+        item(key = "fusion-defaults") {
+            SectionTitle(text = "主搜索优先级 · 展开后点来源置顶")
+            com.lonx.lyrico.ui.screens.edit.FusionDefaults()
+        }
         item(key = "results") {
             SectionTitle(text = stringResource(R.string.section_search))
             Group {

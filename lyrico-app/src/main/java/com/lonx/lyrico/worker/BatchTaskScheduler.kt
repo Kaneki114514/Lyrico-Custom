@@ -46,7 +46,20 @@ class BatchTaskScheduler(
             }
         }
 
-    private suspend fun enqueue(taskId: String) {
+    suspend fun resumeStudio(taskId: String, expected: BatchTaskStatus, ids: List<String>) =
+        schedulingLock.withLock {
+            withContext(NonCancellable) {
+                if (!taskRepository.restartStudio(taskId, expected, ids)) return@withContext
+                try {
+                    enqueue(taskId, ExistingWorkPolicy.APPEND_OR_REPLACE)
+                } catch (e: Exception) {
+                    taskRepository.markFailed(taskId, e.message)
+                    throw e
+                }
+            }
+        }
+
+    private suspend fun enqueue(taskId: String, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
         val request = OneTimeWorkRequestBuilder<BatchTaskWorker>()
             .setInputData(
                 Data.Builder()
@@ -61,7 +74,7 @@ class BatchTaskScheduler(
 
         WorkManager.getInstance(context).enqueueUniqueWork(
             "batch_task_$taskId",
-            ExistingWorkPolicy.KEEP,
+            policy,
             request
         ).await()
     }

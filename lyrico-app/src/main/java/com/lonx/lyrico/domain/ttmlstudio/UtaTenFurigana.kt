@@ -105,8 +105,12 @@ object UtaTenFurigana {
 
     internal fun searchQueries(title: String, artist: String): List<Pair<String, String>> {
         val version = Regex("""\s*[（(][^()（）]*(?:mix|remaster|version|ver\.?|size|live|acoustic|edit)[^()（）]*[）)]\s*$""", RegexOption.IGNORE_CASE)
-        val normalized = title.replace(version, "").trim().ifEmpty { title }
-        return listOf(title to artist, normalized to artist, normalized to "", "" to artist)
+        val canonical = java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKC).trim()
+        val normalized = canonical.replace(version, "")
+            .replace(Regex("""(?i)\s+[-–—~]\s*[^-–—]*(mix|ver\.?|version|remaster|edit|live|acoustic)\s*[-~]?$"""), "")
+            .trim().ifEmpty { title }
+        val primary = artist.split(Regex("""(?i)\s+(?:feat\.?|ft\.?|with|&)\s+|[,、;；]""")).first().trim()
+        return listOf(title to artist, normalized to artist, normalized to "", normalized to primary, canonical to artist, title to "", "" to artist)
             .filter { (t, a) -> t.isNotBlank() || a.isNotBlank() }.distinct()
     }
 
@@ -175,7 +179,8 @@ object UtaTenFurigana {
             val normalizedTitle = title.substringBefore(" - ").trim()
             val normalizedArtist = artist.substringBefore(" / ").trim()
             val titleHit = normalizedTitle.isBlank() ||
-                context.contains(normalizedTitle, true) || label.contains(normalizedTitle, true)
+                context.contains(normalizedTitle, true) || label.contains(normalizedTitle, true) ||
+                    (songKey(normalizedTitle).isNotBlank() && songKey(label).contains(songKey(normalizedTitle)))
             val artistHit = normalizedArtist.isBlank() || context.contains(normalizedArtist, true)
             val exact = normalizedTitle.isNotBlank() && songKey(label) == songKey(normalizedTitle)
             if (!titleHit && normalizedTitle.isNotBlank()) return@mapNotNull null
@@ -186,15 +191,36 @@ object UtaTenFurigana {
         }.map { it.first }.take(20)
     }
 
-    /** Parse a UtaTen lyric URL pasted by the user; never accepts arbitrary non-UtaTen hosts. */
+    /** Only parse explicitly selected public lyric pages. Never send the local song to these hosts. */
+    internal fun secondaryEntries(html: String, source: String): List<JapaneseReadingEntry> {
+        val clean = html.replace(Regex("""(?is)<(script|style|rp)\b[^>]*>.*?</\1>"""), "")
+            .replace(Regex("""(?is)<(?!/?(?:ruby|rb|rt)\b)[^>]+>"""), " ")
+        val parsed = entriesFromHtml("""<div class="hiragana">$clean</div>""")
+        return (parsed as? UtaTenPageReadings)?.fromSource(source) ?: emptyList()
+    }
+
     fun lookupUrl(rawUrl: String, client: OkHttpClient = http): UtaTenLookup {
         val cleaned = rawUrl.trim().substringBefore('#')
         val uri = runCatching { URI(cleaned) }.getOrNull()
             ?: return UtaTenLookup(error = "网页链接格式不正确")
         val host = uri.host.orEmpty().lowercase()
+        val secondary = when (host) {
+            "utaloid.com", "www.utaloid.com" -> "歌ロイド".takeIf { uri.path.orEmpty().startsWith("/lyrics/") }
+            "www.marumaru-x.com", "marumaru-x.com" -> "marumaru".takeIf { uri.path.orEmpty().startsWith("/japanese-song/play-") }
+            else -> null
+        }
+        if (uri.userInfo != null || uri.port !in setOf(-1, 443)) return UtaTenLookup(error = "请使用标准 HTTPS 歌词链接")
+        if (secondary != null && uri.scheme == "https") {
+            return runCatching {
+                val bounded = client.newBuilder().followRedirects(false).callTimeout(9, TimeUnit.SECONDS).build()
+                val entries = secondaryEntries(fetchHtml(bounded, cleaned), secondary)
+                if (entries.isEmpty()) UtaTenLookup(error = "此页未提取到标准 Ruby，请核对页面或改用离线词典")
+                else UtaTenLookup(entries, cleaned, cleaned)
+            }.getOrElse { UtaTenLookup(error = "备用来源访问失败 · ${it.message.orEmpty()}") }
+        }
         val allowed = host == "utaten.com" || host == "happy.utaten.com"
         if (uri.scheme != "https" || !allowed) {
-            return UtaTenLookup(error = "仅支持 https://utaten.com 或 https://happy.utaten.com 的网页")
+            return UtaTenLookup(error = "仅支持 UtaTen、歌ロイド和 marumaru 的 HTTPS 歌词页")
         }
         val path = uri.path.orEmpty()
         if (!path.startsWith("/lyric/") && !path.startsWith("/search")) {
@@ -228,10 +254,12 @@ object UtaTenFurigana {
             )
             .header("Accept-Language", "ja,en;q=0.5")
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Referer", "https://utaten.com/")
+            .header("Referer", "https://${URI(url).host}/")
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+            val stream = response.body.source()
+            require(!stream.request(4L * 1024 * 1024 + 1)) { "网页过大" }
             return response.body.string()
         }
     }
@@ -257,7 +285,9 @@ object UtaTenFurigana {
 
     /** Pure HTML → (surface, reading) parser. Exposed for deterministic unit tests. */
     fun entriesFromHtml(html: String): List<JapaneseReadingEntry> {
-        val body = lyricBody(html) ?: return emptyList()
+        val body = lyricBody(html)?.replace(Regex("""(?is)<rp\b[^>]*>.*?</rp>"""), "")?.replace(
+            Regex("""(?is)<ruby\b[^>]*>\s*(?:<rb[^>]*>)?([^<>]+)(?:</rb>)?\s*<rt[^>]*>([^<>]+)</rt>\s*</ruby>""")
+        ) { "<span><span>${it.groupValues[1]}</span><span>${it.groupValues[2]}</span></span>" } ?: return emptyList()
 
         // On UtaTen's current page, .hiragana contains direct outer spans whose first
         // child is the base (rb) and second child is the reading (rt). The outer span
@@ -284,8 +314,9 @@ object UtaTenFurigana {
             } else {
                 firstText to secondText
             }
-            val surface = decodeHtml(rawSurface).trim()
-            val reading = decodeHtml(rawReading).trim().filterNot(Char::isWhitespace)
+            val surface = decodeHtml(rawSurface).filterNot { it.isWhitespace() || it == '\u200B' }
+            val reading = java.text.Normalizer.normalize(decodeHtml(rawReading), java.text.Normalizer.Form.NFKC)
+                .filterNot { it.isWhitespace() || it == '\u200B' }
             if (surface.isNotEmpty() && JapaneseScript.containsHan(surface) &&
                 surface.none { it == '<' || it == '\n' } && JapaneseScript.isReading(reading)) {
                 val entry = JapaneseReadingEntry(surface, reading)
@@ -320,13 +351,26 @@ internal class UtaTenPageReadings(
     private val unique: List<JapaneseReadingEntry>,
     private val text: String,
     private val positions: Map<Int, JapaneseReadingEntry>,
+    val sourceName: String = "UtaTen",
 ) : AbstractList<JapaneseReadingEntry>() {
+    fun fromSource(name: String) = UtaTenPageReadings(unique, text, positions, name)
     override val size get() = unique.size
     override fun get(index: Int) = unique[index]
 
-    // Compare locally, without sending source lyrics or the audio to the search service.
+    private val byStart by lazy { positions.entries.groupBy { text[it.key] } }
+
+    fun evidenceAt(line: String, offset: Int): String? {
+        val ch = songKey(line.substring(offset, offset + Character.charCount(line.codePointAt(offset)))).firstOrNull()
+            ?: return null
+        val words = byStart[ch].orEmpty().asSequence().map { it.value }
+            .filter { line.startsWith(it.surface, offset) }
+            .map { "${it.surface}（${it.reading}）" }.distinct().take(3).toList()
+        return if (words.isEmpty()) null else "网页有标注，位置待核对 · " + words.joinToString(" / ")
+    }
+
+    // Compare locally. Search may use an opening lyric fragment when metadata is insufficient.
     fun coverage(lines: List<String>): Int {
-        val keys = lines.map(::songKey).filter { it.length >= 3 && JapaneseScript.containsHan(it) }.distinct()
+        val keys = lines.filter(JapaneseScript::containsHan).map(::songKey).filter { it.isNotEmpty() }.distinct()
         val samples = keys.flatMap { it.windowed(minOf(5, it.length)) }.distinct()
         if (samples.isEmpty()) return 0
         return samples.count { text.contains(it) } * 100 / samples.size
@@ -334,32 +378,37 @@ internal class UtaTenPageReadings(
 
     /** Resolve by position, never by the first occurrence of a character in the song. */
     fun lineMatches(line: String): Map<Int, JapaneseReadingEntry> {
-        val offsets = line.indices.filter { line[it].isLetterOrDigit() }
+        val offsets = line.indices.filter { line[it].isLetterOrDigit() || line[it].isSurrogate() }
         val key = songKey(line)
         if (key.isEmpty() || key.length != offsets.size) return emptyMap()
         val starts = generateSequence(text.indexOf(key)) { text.indexOf(key, it + 1) }
             .takeWhile { it >= 0 }.toList()
         val result = mutableMapOf<Int, JapaneseReadingEntry>()
         for ((i, offset) in offsets.withIndex()) {
-            if (!JapaneseScript.isHan(line[offset])) continue
+            if (!JapaneseScript.isHan(line[offset]) && !JapaneseScript.isSupplementaryHan(line, offset) &&
+                !line[offset].isDigit()) continue
             if (starts.isNotEmpty()) {
-                val options = starts.map { positions[it + i] }.distinct()
-                val entry = options.singleOrNull() ?: continue
-                if (line.startsWith(entry.surface, offset)) result[offset] = entry
-                continue
+                val options = starts.mapNotNull { positions[it + i] }.distinct()
+                if (options.size > 1) continue
+                val entry = options.singleOrNull()
+                if (entry != null && key.startsWith(songKey(entry.surface), i)) {
+                    result[offset] = entry
+                    continue
+                }
             }
             // Different punctuation, ad libs and line breaks: require matching neighbouring
             // characters. Reject ties with different readings instead of choosing by frequency.
             val scores = mutableMapOf<JapaneseReadingEntry, Int>()
-            for ((at, entry) in positions) {
-                if (!line.startsWith(entry.surface, offset)) continue
-                val size = songKey(entry.surface).length
+            for ((at, entry) in byStart[key[i]].orEmpty()) {
+                val word = songKey(entry.surface)
+                if (word.isEmpty() || !key.startsWith(word, i)) continue
+                val size = word.length
                 var left = 0
                 while (left < minOf(10, i, at) && key[i-left-1] == text[at-left-1]) left++
                 var right = 0
                 while (right < 10 && i+size+right < key.length && at+size+right < text.length &&
                     key[i+size+right] == text[at+size+right]) right++
-                if (left + right < 2) continue
+                if (left + right < 2 && !(size >= 2 && left + right >= 1)) continue
                 val score = left + right + size
                 scores[entry] = maxOf(score, scores[entry] ?: 0)
             }
@@ -371,7 +420,12 @@ internal class UtaTenPageReadings(
 }
 
 private fun songKey(value: String): String = buildString {
-    for (ch in value) if (ch.isLetterOrDigit()) {
-        append((if (ch in '！'..'～') (ch.code - 0xFEE0).toChar() else ch).lowercaseChar())
+    for (ch in value) if (ch.isLetterOrDigit() || ch.isSurrogate()) {
+        val normalized = if (ch.code in 0xF900..0xFAFF)
+            java.text.Normalizer.normalize(ch.toString(), java.text.Normalizer.Form.NFKC).singleOrNull() ?: ch
+            else ch
+        val digit = "〇一二三四五六七八九".indexOf(normalized)
+        if (digit >= 0) append(('0'.code + digit).toChar())
+        else append((if (ch in '！'..'～') (ch.code - 0xFEE0).toChar() else normalized).lowercaseChar())
     }
 }

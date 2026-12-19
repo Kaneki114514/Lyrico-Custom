@@ -191,6 +191,7 @@ fun EditMetadataScreen(
     var showAddCustomTagDialog by remember { mutableStateOf(false) }
     var lyricsOperation by remember { mutableStateOf(LyricsOperation.CONVERT) }
     var showLyricsProcessingSheet by remember { mutableStateOf(false) }
+    var fusionKeyword by remember(songFileUri) { mutableStateOf<String?>(null) }
     var showTtmlStudio by remember { mutableStateOf(false) }
     var bitmapToCrop by remember { mutableStateOf<Bitmap?>(null) }
     var cropRequest by remember { mutableStateOf<CropRequest>(CropRequest.Cover) }
@@ -805,6 +806,7 @@ fun EditMetadataScreen(
         fieldUndo = fieldUndo,
     )
     val fieldsActions = EditMetadataFieldsActions(
+        restoreLyrics = { text -> viewModel.updateTag { copy(lyrics = text) } },
         onCustomValueChange = viewModel::updateCustomFieldValue,
         onFieldExpandedChange = viewModel::setFieldExpanded,
         onCustomRemove = { pendingDeleteCustomTag = it },
@@ -855,8 +857,9 @@ fun EditMetadataScreen(
         onShowLyricsOptions = { showLyricsActionBottomSheet = true },
         onSyncEdit = viewModel::updateSyncLyrics,
     )
+    var editorPage by androidx.compose.runtime.saveable.rememberSaveable(songFileUri) { mutableStateOf(0) }
     val fields: LazyListScope.(@Composable () -> Unit) -> Unit = { replayGainHeader ->
-        editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader)
+        editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader, editorPage) { editorPage = it }
     }
     val title = uiState.songInfo?.tagData?.title
         ?: uiState.songInfo?.tagData?.fileName
@@ -908,7 +911,7 @@ fun EditMetadataScreen(
                         } else {
                             uiState.songInfo?.tagData?.fileName?.substringBeforeLast(".") ?: ""
                         }
-                        navigator.navigate(SearchResultsDestination(keyword))
+                        fusionKeyword = keyword
                     }
                 )
             }
@@ -1100,6 +1103,29 @@ fun EditMetadataScreen(
             showTtmlStudio = true
         },
     )
+    fusionKeyword?.let { keyword ->
+        FusionSearch(
+            editingTagData?.title?.takeIf { it.isNotBlank() } ?: keyword, editingTagData?.artist.orEmpty(),
+            editingTagData?.lyrics.orEmpty(), mainSearchSources, lyricsSearchSources,
+            dismiss = { fusionKeyword = null },
+            classic = {
+                fusionKeyword = null
+                navigator.navigate(SearchResultsDestination(keyword))
+            },
+            apply = { song, xml, openStudio ->
+                song?.let {
+                    viewModel.updateMetadataFromSearchResult(LyricsSearchResult(
+                        it.title, it.artist, it.album, null, it.date, it.trackNumber, null,
+                        it.pluginId, it.pluginName, fields = it.normalizedFields() - "lyrics" - "cover_url"
+                    ))
+                }
+                if (xml != null) viewModel.updateTag { copy(lyrics = xml) }
+                fusionKeyword = null
+                editorPage = if (xml == null) 0 else 1
+                showTtmlStudio = openStudio
+            }
+        )
+    }
     if (showTtmlStudio) {
         TtmlStudioDialog(
             rawLyrics = editingTagData?.lyrics.orEmpty(),

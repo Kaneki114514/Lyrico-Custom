@@ -69,7 +69,9 @@ fun SongsPage(
     val songs by viewModel.songs.collectAsState()
     val isSelectionMode by selectionViewModel.isSelectionMode.collectAsState(initial = false)
     val selectedSongUris by selectionViewModel.selectedSongUris.collectAsState()
-    val allSongsSelected = songs.isNotEmpty() && selectedSongUris.containsAll(songs.map { it.uri })
+    val allSongsSelected = remember(songs, selectedSongUris) {
+        songs.isNotEmpty() && selectedSongUris.size >= songs.size && songs.all { it.uri in selectedSongUris }
+    }
     val swipeAnchorUri by selectionViewModel.swipeAnchorUri.collectAsState(initial = null)
     val swipeSelectionLabel = stringResource(
         if (!isSelectionMode) {

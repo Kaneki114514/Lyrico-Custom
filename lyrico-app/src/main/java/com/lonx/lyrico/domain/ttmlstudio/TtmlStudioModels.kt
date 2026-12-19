@@ -128,4 +128,5 @@ data class TtmlStudioRequest(
     val onlineReadings: List<JapaneseReadingEntry> = emptyList(),
     val bestEffortReadings: Boolean = false,
     val offlineReadingsEnabled: Boolean = false,
+    val applyColors: Boolean = true,
 )

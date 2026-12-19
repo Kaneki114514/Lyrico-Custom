@@ -295,7 +295,7 @@ val appModule = module {
     single { ProblemReproductionRecorder(get(), get(), get(), get(), get()) }
     single<GitHubContributorRepository> { GitHubContributorRepositoryImpl(get(), get()) }
     single { BatchTaskScheduler(androidContext(), get()) }
-    single { LyricsFormatProcessor(get(), get(), get()) }
+    single { LyricsFormatProcessor(get(), get(), get(), androidContext(), get(), get()) }
     single {
         val context = androidContext()
         ReplayGainProcessor(get(), get(), get(), get(), get(), get()) { error ->
@@ -367,7 +367,7 @@ val appModule = module {
     viewModel { BatchExportViewModel(get(), get(), get()) }
     viewModel { BatchEditViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { BatchReplayGainViewModel(get(), get(), get(), get()) }
-    viewModel { BatchLyricsFormatViewModel(get(), get(), get(), get()) }
+    viewModel { BatchLyricsFormatViewModel(get(), get(), get(), get(), androidContext()) }
     viewModel { (taskId: String) -> BatchTaskDetailViewModel(taskId, get(), get()) }
     viewModel { BatchTaskListViewModel(get(), get()) }
 }

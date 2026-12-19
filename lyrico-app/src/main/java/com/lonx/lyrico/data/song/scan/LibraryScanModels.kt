@@ -3,7 +3,7 @@ package com.lonx.lyrico.data.song.scan
 data class LibraryScanRequest(
     val fullRescan: Boolean,
     val folderIds: Set<Long>? = null,
-    val removeMissingSafFolders: Boolean = true,
+    val removeMissingSafFolders: Boolean = false,
     val ignoreShortAudio: Boolean
 )
 

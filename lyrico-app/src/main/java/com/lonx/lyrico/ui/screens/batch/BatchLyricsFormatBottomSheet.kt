@@ -10,11 +10,12 @@ fun BatchLyricsFormatBottomSheet(
     batchLyricsFormatUiState: BatchLyricsFormatUiState,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit,
-    onAbort: () -> Unit
+    onAbort: () -> Unit,
+    onDetails: (String) -> Unit = {},
 ) {
     if (LocalUiEngine.current == UiEngine.SALT) {
-        BatchLyricsFormatSaltSheet(batchLyricsFormatUiState, onDismissRequest, onDismissFinished, onAbort)
+        BatchLyricsFormatSaltSheet(batchLyricsFormatUiState, onDismissRequest, onDismissFinished, onAbort, onDetails)
     } else {
-        BatchLyricsFormatMiuixSheet(batchLyricsFormatUiState, onDismissRequest, onDismissFinished, onAbort)
+        BatchLyricsFormatMiuixSheet(batchLyricsFormatUiState, onDismissRequest, onDismissFinished, onAbort, onDetails)
     }
 }

@@ -14,6 +14,17 @@ class BatchTaskRepositoryImpl(
         batchTaskDao.updateConfigIfUnchanged(taskId, expected, configJson, System.currentTimeMillis()) == 1
 
 
+    override suspend fun pauseStudio(taskId: String) {
+        if (getTask(taskId)?.isStudioTask() == true)
+            batchTaskDao.updateTaskStatus(taskId, BatchTaskStatus.PAUSED, System.currentTimeMillis())
+    }
+
+    override suspend fun restartStudio(taskId: String, expected: BatchTaskStatus, ids: List<String>): Boolean {
+        if (expected !in setOf(BatchTaskStatus.PAUSED, BatchTaskStatus.CANCELLED, BatchTaskStatus.FAILED,
+                BatchTaskStatus.SUCCEEDED) || getTask(taskId)?.isStudioTask() != true) return false
+        return batchTaskDao.restartStudio(taskId, expected, ids)
+    }
+
     override suspend fun createTask(
         type: BatchTaskType,
         songs: List<SongEntity>,

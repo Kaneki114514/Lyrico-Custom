@@ -635,6 +635,7 @@
     <string name="batch_task_export_cover">Export Covers</string>
 
     <!-- Batch Task Status -->
+    <string name="batch_task_status_paused">Paused</string>
     <string name="batch_task_status_queued">Queued</string>
     <string name="batch_task_status_running">Running</string>
     <string name="batch_task_status_succeeded">Succeeded</string>

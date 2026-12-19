@@ -104,6 +104,10 @@ class AudioTagRepositoryImpl(
 
                 writableDescriptor.use { descriptor ->
                     mutation.syncLyrics?.validate(descriptor.fileDescriptor)
+                    if ("LYRICS" in resolved.tags && current.fileName.orEmpty().substringAfterLast('.').lowercase()
+                            in setOf("mp3", "wav", "wave")) {
+                        SyncLyrics.checkPlainTracks(descriptor.fileDescriptor, current.lyrics)
+                    }
                     if (resolved.tags.isNotEmpty()) {
                         stage = "write-tags"
                         val tagsWritten = AudioTagWriter.writeTags(

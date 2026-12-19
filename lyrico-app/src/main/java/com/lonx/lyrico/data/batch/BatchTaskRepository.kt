@@ -6,6 +6,8 @@ import com.lonx.lyrico.data.db.entity.SongEntity
 import kotlinx.coroutines.flow.Flow
 
 interface BatchTaskRepository {
+    suspend fun pauseStudio(taskId: String) { error("Pause unavailable") }
+    suspend fun restartStudio(taskId: String, expected: BatchTaskStatus, ids: List<String>): Boolean = false
     suspend fun createTask(type: BatchTaskType, songs: List<SongEntity>, configJson: String?): String
     fun observeTasks(): Flow<List<BatchTaskEntity>>
     fun observeTask(taskId: String): Flow<BatchTaskEntity?>

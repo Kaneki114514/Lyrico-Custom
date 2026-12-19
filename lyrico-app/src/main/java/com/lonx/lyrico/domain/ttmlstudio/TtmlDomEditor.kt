@@ -49,15 +49,17 @@ internal object TtmlDomEditor {
         onlineReadings: List<JapaneseReadingEntry> = emptyList(),
         bestEffortReadings: Boolean = false,
         offlineReadingsEnabled: Boolean = false,
+        applyColors: Boolean = true,
     ): DomEditOutcome {
-        ensureNamespace(document.documentElement)
-        ensureFuriganaStyle(document, palette)
 
         val paragraphs = document.allElements().filter {
             it.localName == "p" && it.isInBody()
         }
         val hasJapaneseContext = onlineReadings.isNotEmpty() ||
-            paragraphs.any { JapaneseScript.containsKana(surfaceText(it)) }
+            paragraphs.map { surfaceText(it) }.let { hasJapaneseVocals(it, title, artist) }
+        val translations = document.allElements().filter {
+            it.localName == "text" && (it.parentNode as? Element)?.localName == "translation"
+        }.groupBy { it.getAttribute("for") }
         val kanaLines = document.allElements().filter {
             it.localName == "text" && (it.parentNode as? Element)?.localName == "transliteration" &&
                 it.hasAttribute("for") && JapaneseScript.containsKana(it.textContent.orEmpty())
@@ -100,7 +102,7 @@ internal object TtmlDomEditor {
             if (!japanese) {
                 // Existing Ruby is still normalised above, but no new automatic reading is added
                 // to Chinese credits, the title, or other non-Japanese display metadata.
-                previewLines += previewLine(document, paragraph, lineKey)
+                previewLines += previewLine(translations[lineKey]?.firstOrNull()?.textContent?.trim(), paragraph, lineKey)
                 return@forEachIndexed
             }
 
@@ -114,7 +116,7 @@ internal object TtmlDomEditor {
                 offlineReadingsEnabled,
                 kanaLine = kanaLines[lineKey],
             )
-            val unbound = collected.surface.count(JapaneseScript::isHan) - resolution.readings.size
+            val unbound = JapaneseScript.hanCount(collected.surface) - resolution.readings.sumOf { JapaneseScript.hanCount(it.base) }
             if (unbound > 0) untimed[lineKey] = unbound
             japaneseLineCount++
             val leading = collected.surface.length - collected.surface.trimStart().length
@@ -140,12 +142,17 @@ internal object TtmlDomEditor {
                     }
                 }
             }
-            previewLines += previewLine(document, paragraph, lineKey)
+            previewLines += previewLine(translations[lineKey]?.firstOrNull()?.textContent?.trim(), paragraph, lineKey)
         }
 
         // Translation/transliteration sidecars are rendered text too, so colour the text
         // nodes themselves rather than relying on an unreferenced style declaration.
+        if (applyColors || normalizedCount + addedCount > 0) {
+            ensureNamespace(document.documentElement)
+            ensureFuriganaStyle(document, palette, applyColors)
+        }
         var colored = 0
+        if (applyColors) {
         document.allElements().forEach { element ->
             if (element.localName == "text" &&
                 element.parentNode is Element &&
@@ -161,6 +168,7 @@ internal object TtmlDomEditor {
                 it.setTts("color", it.explicitColor(palette))
                 colored++
             }
+        }
         }
         return DomEditOutcome(
             document = document,
@@ -285,11 +293,7 @@ internal object TtmlDomEditor {
     private fun Element.explicitColor(palette: LyricColorPalette): String =
         if (isRuby("text")) palette.glowHex else palette.foregroundHex
 
-    private fun previewLine(document: Document, paragraph: Element, key: String): TtmlPreviewLine {
-        val translation = document.allElements().firstOrNull {
-            it.localName == "text" && it.attributeLocal(StudioNames.ITUNES, "for").let { value -> value == null && it.getAttribute("for") == key } ||
-                it.localName == "text" && it.getAttribute("for") == key
-        }?.textContent?.trim()
+    private fun previewLine(translation: String?, paragraph: Element, key: String): TtmlPreviewLine {
         val rubies = paragraph.descendants().filter { it.isRuby("container") }.mapNotNull { container ->
             val base = container.childElements().firstOrNull { it.isRuby("base") } ?: return@mapNotNull null
             val note = container.childElements().firstOrNull { it.isRuby("text") } ?: return@mapNotNull null
@@ -304,7 +308,7 @@ internal object TtmlDomEditor {
         }
     }
 
-    private fun ensureFuriganaStyle(document: Document, palette: LyricColorPalette) {
+    private fun ensureFuriganaStyle(document: Document, palette: LyricColorPalette, applyColors: Boolean) {
         val root = document.documentElement
         val head = root.childElements().firstOrNull { it.localName == "head" } ?: run {
             val created = document.createElementNS(root.namespaceURI ?: StudioNames.TTML, "head")
@@ -322,7 +326,7 @@ internal object TtmlDomEditor {
             it.localName == "style" && it.attributeLocal(StudioNames.XML, "id") == StudioNames.RUBY_STYLE_ID
         } ?: document.createElementNS(StudioNames.TTML, "style").also { styling.appendChild(it) }
         style.setAttributeNS(StudioNames.XML, "xml:id", StudioNames.RUBY_STYLE_ID)
-        style.setTts("color", palette.glowHex)
+        if (applyColors) style.setTts("color", palette.glowHex)
         style.setTts("fontSize", "50%")
         style.setTts("rubyPosition", "before")
         style.setTts("rubyAlign", "center")
@@ -362,6 +366,17 @@ internal object TtmlDomEditor {
         }
     }.getOrDefault(0L)
 
+    fun hasJapaneseVocals(lines: List<String>, title: String?, artist: String?) =
+        lines.withIndex().any { (i, line) ->
+            !isNonSungLine(line, title, artist, i) &&
+                line.any { JapaneseScript.isHiragana(it) || JapaneseScript.isKatakana(it) || it in 'ｦ'..'ﾝ' }
+        }
+
+    private val credits = Regex(
+        """^(?:[©℗]|(?:制作人|製作人|制作统筹|制作統括|制作|監製|监制|混音|母带|录音|吉他|贝斯|和声|出品|发行|企划|编写|翻译|翻訳|原唱|歌手|歌名|专辑|作詞作曲|作词作曲|プロデュース|プロデューサー|編曲者|作曲者|作詞者|produced|written|mixed|mastered|arranged|composed|lyrics|music|producer|artist|title|album|copyright|vocal|作詞|作曲|編曲|作词|编曲)(?:\s*[:：／/・|｜-]|\s+by\s+|\s{2,}))""",
+        RegexOption.IGNORE_CASE,
+    )
+
     internal fun isNonSungLine(
         line: String,
         title: String?,
@@ -369,10 +384,10 @@ internal object TtmlDomEditor {
         paragraphIndex: Int = 0,
     ): Boolean {
         val normalized = line.trim()
-        if (normalized.isEmpty()) return true
+        if (normalized.isEmpty() || credits.containsMatchIn(normalized.trimStart('【', '[', '(', '（', ' '))) return true
         val t = title?.trim().orEmpty()
         val a = artist?.trim().orEmpty()
-        if (paragraphIndex == 0 && (normalized == t || normalized == a)) return true
+        if (paragraphIndex <= 2 && (normalized.equals(t, true) || normalized.equals(a, true))) return true
         // Opening title/artist credit line, e.g. "アルジャーノン - ヨルシカ (Yorushika)".
         if (paragraphIndex <= 2 && t.isNotEmpty() && normalized.startsWith(t, ignoreCase = true) &&
             normalized.drop(t.length).trimStart().firstOrNull() in listOf('-', '–', '—', '|')) {

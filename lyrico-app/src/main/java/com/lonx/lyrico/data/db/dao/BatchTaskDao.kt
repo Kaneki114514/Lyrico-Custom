@@ -26,6 +26,33 @@ interface BatchTaskDao {
     ): Int
 
 
+    @Query("""
+        UPDATE batch_tasks SET status = :queued, updatedAt = :now, workId = NULL,
+            finishedAt = NULL, errorMessage = NULL
+        WHERE taskId = :taskId AND status = :expected
+    """)
+    suspend fun reopen(taskId: String, expected: BatchTaskStatus, queued: BatchTaskStatus, now: Long): Int
+
+    @Query("""
+        UPDATE batch_task_items SET status = :queued, updatedAt = :now, progress = NULL,
+            errorMessage = NULL, resultJson = NULL
+        WHERE taskId = :taskId AND itemId IN (:ids) AND status IN (:retryable)
+    """)
+    suspend fun resetItems(taskId: String, ids: List<String>, retryable: List<BatchTaskStatus>,
+        queued: BatchTaskStatus, now: Long)
+
+    @Transaction
+    suspend fun restartStudio(taskId: String, expected: BatchTaskStatus, ids: List<String>): Boolean {
+        val now = System.currentTimeMillis()
+        if (reopen(taskId, expected, BatchTaskStatus.QUEUED, now) != 1) return false
+        ids.chunked(300).forEach { group ->
+            resetItems(taskId, group, listOf(BatchTaskStatus.FAILED, BatchTaskStatus.SKIPPED),
+                BatchTaskStatus.QUEUED, now)
+        }
+        updateTaskProgressFromItems(taskId, null, now)
+        return true
+    }
+
     @Insert
     suspend fun insertTask(task: BatchTaskEntity)
 
@@ -137,7 +164,7 @@ interface BatchTaskDao {
 
     @Transaction
     suspend fun deleteFinishedTasks() {
-        val activeStatuses = listOf(BatchTaskStatus.QUEUED, BatchTaskStatus.RUNNING)
+        val activeStatuses = listOf(BatchTaskStatus.QUEUED, BatchTaskStatus.RUNNING, BatchTaskStatus.PAUSED)
         deleteItemsExceptStatuses(activeStatuses)
         deleteTasksExceptStatuses(activeStatuses)
     }

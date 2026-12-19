@@ -22,6 +22,7 @@ import com.lonx.lyrico.ui.components.sheet.SheetConfirmActions
 fun BatchLyricsFormatConfigBottomSheet(
     state: BatchLyricsFormatUiState,
     onDismiss: () -> Unit,
+    onMode: (String) -> Unit,
     onFormat: (LyricsFormat) -> Unit,
     onConcurrency: (Int) -> Unit,
     onTwoColumnMapping: (LyricsColumnMapping) -> Unit,
@@ -45,13 +46,22 @@ fun BatchLyricsFormatConfigBottomSheet(
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             ) {
-                if (state.operation == LyricsOperation.SORT) {
+                if (state.operation == LyricsOperation.CONVERT) {
+                    listOf("off" to "常规格式转换", "quick" to "TTML 美化 · 封面取色与日语注音",
+                        "fusion" to "TTML 合并 · 日语歌搜索原文和翻译").forEach { (mode, label) ->
+                        com.lonx.lyrico.ui.components.button.PillButton(label, { onMode(mode) },
+                            Modifier.fillMaxWidth(), selected = state.studioMode == mode)
+                    }
+                }
+                if (state.studioMode != "off") {
+                    androidx.compose.material3.Text("逐首处理主歌词，写入前备份。日语歌会联网，其他歌曲仅取色。缺失、冲突或无法校对时跳过。")
+                } else if (state.operation == LyricsOperation.SORT) {
                     LyricsColumnOrderSettings(state.twoColumnMapping, state.threeColumnMapping,
                         onTwoColumnMapping, onThreeColumnMapping)
                 } else {
                     LyricsOperationContent(state.operation, state.targetFormat ?: LyricsFormat.PLAIN_LRC, onFormat)
                 }
-                LyricsConcurrency(state.concurrency, onConcurrency)
+                if (state.studioMode == "off") LyricsConcurrency(state.concurrency, onConcurrency)
             }
         }
     )

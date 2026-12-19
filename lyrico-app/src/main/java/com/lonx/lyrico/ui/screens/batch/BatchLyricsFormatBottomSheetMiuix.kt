@@ -31,19 +31,29 @@ internal fun BatchLyricsFormatMiuixSheet(
     state: BatchLyricsFormatUiState,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit,
-    onAbort: () -> Unit
+    onAbort: () -> Unit,
+    onDetails: (String) -> Unit = {},
 ) {
     ActionBottomSheet(
         show = state.showProgressDialog,
         onDismissRequest = onDismissRequest,
         onDismissFinished = onDismissFinished,
-        allowDismiss = !state.isRunning,
+        allowDismiss = !state.isRunning || state.studioMode != "off",
         title = stringResource(state.operation.titleRes),
         groupContent = true,
         scrollContent = false,
         content = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.studioMode != "off") {
+                        state.currentTaskId?.let { id ->
+                            com.lonx.lyrico.ui.components.button.PillButton(
+                                if (state.isRunning) "查看任务与暂停" else "分类结果与重试",
+                                { onDetails(id) }, Modifier.fillMaxWidth())
+                        }
+                        if (state.isRunning) com.lonx.lyrico.ui.components.button.PillButton(
+                            "后台继续处理", onDismissRequest, Modifier.fillMaxWidth())
+                    }
                     if (state.operation == LyricsOperation.CONVERT) {
                         Text(
                             text = stringResource(R.string.current_target_format, state.targetFormat?.let { stringResource(it.labelRes) }.orEmpty()),

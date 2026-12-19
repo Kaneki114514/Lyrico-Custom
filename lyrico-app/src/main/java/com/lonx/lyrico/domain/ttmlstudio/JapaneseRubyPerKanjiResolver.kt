@@ -15,8 +15,10 @@ internal object JapaneseRubyPerKanjiResolver {
         useOfflineLexicon: Boolean = false,
         kanaLine: String? = null,
     ): RubyResolution {
+        val source = (onlineEntries as? UtaTenPageReadings)?.sourceName ?: "UtaTen"
         val automaticByPosition = mutableMapOf<Int, String>()
-        val reference = kanaLine?.let { alignKanaLine(lineText, it) }.orEmpty()
+        val reference = if (useOfflineLexicon && kanaLine != null) alignKanaLine(lineText, kanaLine) else emptyMap()
+        val offline = mutableMapOf<Int, String>()
         val wordAt = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
         val boundaries = mutableMapOf<Int, String>()
         val entries = onlineEntries.filter { it.surface.isNotEmpty() }.groupBy { it.surface.first() }
@@ -32,17 +34,42 @@ internal object JapaneseRubyPerKanjiResolver {
                 .sortedByDescending { it.surface.length }
             var advance = 1
             for (entry in matches) {
-                val exact = alignEntry(entry)
-                val parts = exact ?: partitionForDisplay(entry.surface, entry.reading) ?: continue
+                // Keep original UTF-16 offsets even when a normalized match spans spaces or punctuation.
+                if (onlineEntries is UtaTenPageReadings && entry.surface.any {
+                        !it.isLetterOrDigit() && !it.isSurrogate()
+                    }) continue
+                val indices = if (onlineEntries is UtaTenPageReadings) {
+                    (cursor until lineText.length).asSequence().filter {
+                        lineText[it].isLetterOrDigit() || lineText[it].isSurrogate()
+                    }.take(entry.surface.length).toList()
+                } else entry.surface.indices.map { cursor + it }
+                if (indices.size != entry.surface.length) continue
+                val exact = alignEntry(entry) ?: if (entry.surface.any { it in "ヶヵケ" }) {
+                    listOf('か', 'が', 'け').mapNotNull { marker ->
+                        alignEntry(entry.copy(surface = entry.surface.map { if (it in "ヶヵケ") marker else it }.joinToString("")))
+                    }.distinct().singleOrNull()
+                } else null
+                val parts = exact ?: partitionForDisplay(entry.surface, entry.reading) ?: run {
+                    indices.forEach { boundaries[it] = "${entry.surface}（${entry.reading}）" }
+                    null
+                } ?: continue
                 parts.forEachIndexed { offset, reading ->
-                    if (reading != null && JapaneseScript.isHan(entry.surface[offset])) {
-                        automaticByPosition[cursor + offset] = reading
-                        wordAt[cursor + offset] = cursor to entry
-                        if (exact == null) boundaries[cursor + offset] = "${entry.surface}（${entry.reading}）"
+                    val at = indices[offset]
+                    if (reading != null && JapaneseScript.isHan(lineText[at])) {
+                        automaticByPosition[at] = reading
+                        wordAt[at] = cursor to entry
+                        if (exact == null || lineText[at] != entry.surface[offset]) boundaries[at] = "${entry.surface}（${entry.reading}）"
                     }
                 }
-                advance = entry.surface.length
+                advance = indices.last() - cursor + 1
                 break
+            }
+            if (useOfflineLexicon && cursor !in automaticByPosition && cursor !in boundaries) {
+                JapaneseReadingLexicon.findLongestAt(lineText, cursor)?.let { word ->
+                    alignEntry(word)?.forEachIndexed { index, part ->
+                        if (part != null) offline[cursor + index] = part
+                    }
+                }
             }
             cursor += advance
         }
@@ -52,6 +79,33 @@ internal object JapaneseRubyPerKanjiResolver {
         leaves.forEachIndexed { leafIndex, leaf ->
             if (!JapaneseScript.containsHan(leaf.text)) return@forEachIndexed
             val leafId = "$lineKey:$leafIndex"
+            // Preserve an authoritative whole-word reading when the original timed leaf
+            // already spans the entire word. No invented per-character boundaries.
+            val grouped = leaf.text.indices.all { i ->
+                val ch = leaf.text[i]
+                JapaneseScript.isHan(ch) || JapaneseScript.isSupplementaryHan(leaf.text, i) ||
+                    ch.isLowSurrogate() && i > 0 && JapaneseScript.isSupplementaryHan(leaf.text, i - 1) ||
+                    ch in "ヶヵケカがか" && i > 0 && i < leaf.text.lastIndex &&
+                        JapaneseScript.isHan(leaf.text[i - 1]) && JapaneseScript.isHan(leaf.text[i + 1])
+            }
+            val whole = if (grouped) {
+                if (onlineEntries is UtaTenPageReadings) local[leaf.offset]?.takeIf { it.surface == leaf.text }
+                else onlineEntries.filter { it.surface == leaf.text }.distinctBy { it.reading }.singleOrNull()
+            } else null
+            val hasIndividualEdit = leaf.text.indices.any { "$leafId:k$it" in overrides }
+            if (whole != null && !hasIndividualEdit && JapaneseScript.isReading(whole.reading)) {
+                val id = "$leafId:word"
+                val override = overrides[id]?.trim()
+                val reading = override ?: whole.reading
+                val valid = JapaneseScript.isReading(reading)
+                candidates += TtmlReadingCandidate(id, lineKey, leafIndex, leaf.text,
+                    reading.takeIf { valid }, valid, manual = override != null && valid,
+                    sourceLeafId = leafId, position = leaf.offset, evidence = if (override != null) "人工指定" else source,
+                    review = override == null && (source != "UtaTen" || leaf.existingReading?.let { it != reading } == true),
+                    word = leaf.text, wordStart = leaf.offset)
+                if (valid) readingByLeaf[leafId] = reading
+                return@forEachIndexed
+            }
             val outputReading = StringBuilder()
             var complete = true
             val existingSegments = if (leaf.alreadyAnnotated && leaf.existingReading != null &&
@@ -62,7 +116,7 @@ internal object JapaneseRubyPerKanjiResolver {
 
             leaf.text.forEachIndexed { charIndex, ch ->
                 when {
-                    JapaneseScript.isHan(ch) -> {
+                    JapaneseScript.isHan(ch) || JapaneseScript.isSupplementaryHan(leaf.text, charIndex) -> {
                         val id = "$leafId:k$charIndex"
                         val pos = leaf.offset + charIndex
                         val online = automaticByPosition[pos]
@@ -70,7 +124,7 @@ internal object JapaneseRubyPerKanjiResolver {
                             ?: if (leaf.alreadyAnnotated && leaf.text.length == 1)
                                 leaf.existingReading?.takeIf(JapaneseScript::isReading) else null
                         val sidecar = reference[pos]
-                        val automatic = online ?: sidecar ?: original
+                        val automatic = online ?: original ?: sidecar ?: offline[pos]
                         val conflict = listOfNotNull(online, sidecar, original)
                             .map { it.map(JapaneseScript::hiragana) }.distinct().size > 1
                         val override = overrides[id]?.trim()
@@ -80,14 +134,16 @@ internal object JapaneseRubyPerKanjiResolver {
                             id = id,
                             lineKey = lineKey,
                             leafIndex = leafIndex,
-                            base = ch.toString(),
+                            base = String(Character.toChars(leaf.text.codePointAt(charIndex))),
                             reading = reading,
                             resolved = reading != null,
                             manual = manual != null,
-                            bestEffortGuess = false,
+                            bestEffortGuess = manual == null && online == null && original == null && automatic != null,
                             reason = when {
                                 override != null && manual == null -> "手动读音必须仅包含假名"
-                                reading == null -> "UtaTen 未提供此汉字的可分配读音，请单独填写"
+                                pos in boundaries -> "网页整词 ${boundaries[pos]} · 请核对逐字分配"
+                                reading == null -> (onlineEntries as? UtaTenPageReadings)?.evidenceAt(lineText, pos)
+                                    ?: "未能定位可靠读音，请核对来源或手动填写"
                                 else -> null
                             },
                             sourceLeafId = leafId,
@@ -95,12 +151,13 @@ internal object JapaneseRubyPerKanjiResolver {
                             originalReading = original,
                             wordStart = wordAt[pos]?.first ?: -1,
                             word = wordAt[pos]?.second?.surface,
-                            review = manual == null && (conflict || online == null && sidecar == null || pos in boundaries),
+                            review = manual == null && (conflict || online == null || pos in boundaries || source != "UtaTen"),
                             evidence = when {
                                 manual != null -> "人工指定"
                                 online != null && sidecar != null && !conflict -> "网页与音译一致"
-                                online != null -> "UtaTen"
-                                sidecar != null -> "文件音译"
+                                online != null -> source
+                                original == null && sidecar != null -> "文件音译 · 待核对"
+                                original == null && offline[pos] != null -> "离线词典 · 待核对"
                                 original != null -> "原有注音 · 未核对"
                                 else -> "缺少可靠读音"
                             } + if (manual == null && conflict) listOfNotNull(

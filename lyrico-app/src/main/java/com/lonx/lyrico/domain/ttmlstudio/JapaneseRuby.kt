@@ -15,8 +15,8 @@ data class JapaneseReadingEntry(
 )
 
 object JapaneseScript {
-    fun isHan(ch: Char): Boolean = ch.code in 0x3400..0x4DBF || ch.code in 0x4E00..0x9FFF ||
-        ch.code in 0xF900..0xFAFF || ch.code in 0x20000..0x2FA1F
+    fun isHan(ch: Char): Boolean = ch == '々' || ch.code in 0x3400..0x4DBF || ch.code in 0x4E00..0x9FFF ||
+        ch.code in 0xF900..0xFAFF
 
     fun isHiragana(ch: Char): Boolean = ch in '\u3041'..'\u3096' || ch == '\u309D' || ch == '\u309E'
 
@@ -24,7 +24,15 @@ object JapaneseScript {
 
     fun isKana(ch: Char): Boolean = isHiragana(ch) || isKatakana(ch) || ch == 'ー'
 
-    fun containsHan(text: String): Boolean = text.any(::isHan)
+    fun isSupplementaryHan(text: String, index: Int): Boolean {
+        if (!text[index].isHighSurrogate()) return false
+        val point = text.codePointAt(index)
+        return point in 0x20000..0x2FA1F || point in 0x30000..0x3347F
+    }
+
+    fun containsHan(text: String): Boolean = text.indices.any { isHan(text[it]) || isSupplementaryHan(text, it) }
+
+    fun hanCount(text: String): Int = text.indices.count { isHan(text[it]) || isSupplementaryHan(text, it) }
 
     fun containsKana(text: String): Boolean = text.any(::isKana)
 

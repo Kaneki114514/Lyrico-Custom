@@ -9,6 +9,8 @@ import java.io.FileDescriptor
 import java.io.IOException
 
 data class SyncLyrics(val keys: List<String>, val original: List<String>, val draft: List<String> = original) {
+    val includesPlain get() = keys.any { it.substringAfter('/').startsWith("USLT/") }
+
     val changed get() = original != draft
 
     fun saved(): SyncLyrics? {
@@ -17,7 +19,7 @@ data class SyncLyrics(val keys: List<String>, val original: List<String>, val dr
     }
 
     private fun checked(fd: FileDescriptor): SyltTag {
-        val tag = scan(fd)
+        val tag = scan(fd, includesPlain)
         check(tag != null && tag.keys() == keys && tag.texts() == original) {
             "文件中的同步歌词已变化，请重新打开后编辑"
         }
@@ -44,7 +46,7 @@ data class SyncLyrics(val keys: List<String>, val original: List<String>, val dr
         }
         try {
             write(next)
-            val actual = scan(fd)
+            val actual = scan(fd, includesPlain)
             val expected = saved()
             check(actual?.keys() == expected?.keys && actual?.texts() == expected?.original) {
                 "同步歌词回读校验失败"
@@ -56,7 +58,7 @@ data class SyncLyrics(val keys: List<String>, val original: List<String>, val dr
     }
 
     companion object {
-        private fun scan(fd: FileDescriptor): SyltTag? = SyltTag.find { offset, count ->
+        private fun scan(fd: FileDescriptor, plain: Boolean): SyltTag? = SyltTag.find({ offset, count ->
             val bytes = ByteArray(count)
             var p = 0
             while (p < count) {
@@ -65,16 +67,30 @@ data class SyncLyrics(val keys: List<String>, val original: List<String>, val dr
                 p += n
             }
             bytes
+        }, plain)
+
+        fun checkPlainTracks(fd: FileDescriptor, main: String?) {
+            val tag = scan(fd, true) ?: return
+            val plain = tag.keys().withIndex().filter { it.value.substringAfter('/').startsWith("USLT/") }
+            require(plain.isEmpty() || (plain.size == 1 && tag.texts()[plain.first().index] == main)) {
+                "检测到其他 USLT 歌词，请在内嵌轨中单独处理"
+            }
         }
 
-        fun read(context: Context, path: String): SyncLyrics? {
+        fun read(context: Context, path: String, main: String? = null): SyncLyrics? {
             val uri = path.toUri()
             val descriptor = when (uri.scheme) {
                 null, "file" -> ParcelFileDescriptor.open(File(uri.path ?: path), ParcelFileDescriptor.MODE_READ_ONLY)
                 else -> context.contentResolver.openFileDescriptor(uri, "r")
             }
             return descriptor?.use { pfd ->
-                scan(pfd.fileDescriptor)?.let { SyncLyrics(it.keys(), it.texts()) }
+                val all = scan(pfd.fileDescriptor, true) ?: return@use null
+                val keys = all.keys()
+                val values = all.texts()
+                val plain = keys.indices.filter { keys[it].substringAfter('/').startsWith("USLT/") }
+                val visible = if (plain.size == 1 && values[plain.first()] == main)
+                    keys.indices.filterNot { it == plain.first() } else keys.indices.toList()
+                if (visible.isEmpty()) null else SyncLyrics(visible.map { keys[it] }, visible.map { values[it] })
             }
         }
     }

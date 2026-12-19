@@ -84,7 +84,11 @@ class LibraryScanRepositoryImpl(
             val safFolderById = safFolders.associateBy { it.id }
             val safScanResult = mediaScanner.querySongsFromSafFolders(safFolders)
             val deviceSongs = safScanResult.songs
-            safScanResult.failedFolderIds.forEach { folderId ->
+            // A provider can temporarily report an unavailable volume as an empty tree.
+            val nonEmptyRoots = deviceSongs.mapTo(mutableSetOf()) { it.rootFolderId }
+            val emptyRoots = if (request.fullRescan) emptySet() else safScanResult.successfulFolderIds - nonEmptyRoots
+            val unavailable = if (request.removeMissingSafFolders) emptySet() else safScanResult.missingFolderIds
+            (safScanResult.failedFolderIds + unavailable).forEach { folderId ->
                 val folder = safFolderById.getValue(folderId)
                 failures.add(
                     LibraryScanFailure(
@@ -187,7 +191,7 @@ class LibraryScanRepositoryImpl(
                         )
                     )
                 } finally {
-                    onProgress(
+                    if (index % 12 == 0 || index == deviceSongs.lastIndex) onProgress(
                         LibraryScanProgress(
                             stage = LibraryScanStage.READING_METADATA,
                             current = index + 1,
@@ -198,9 +202,9 @@ class LibraryScanRepositoryImpl(
                 }
             }
 
-            val missingSafFolderIds = safScanResult.missingFolderIds
+            val missingSafFolderIds = if (request.removeMissingSafFolders) safScanResult.missingFolderIds else emptySet()
             val successfulScannedFolderIds = folderDao
-                .getFolderTreeIds(safScanResult.successfulFolderIds)
+                .getFolderTreeIds(safScanResult.successfulFolderIds - emptyRoots)
                 .toSet()
 
             val deletedUris = dbSyncInfos

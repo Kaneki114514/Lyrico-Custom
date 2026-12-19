@@ -61,7 +61,7 @@ class SongListViewModel(
 
     val hasFolders: StateFlow<Boolean> = folderRepository.observeFolders()
         .map { it.isNotEmpty() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+        .stateIn(viewModelScope, SharingStarted.Lazily, false)
 
     val scanState = libraryScanManager.state
 
@@ -82,9 +82,9 @@ class SongListViewModel(
         } else {
             songSearchRepository.searchSongs(query, type)
         }
-    }.onEach {
+    }.distinctUntilChanged().onEach {
         _uiState.update { it.copy(isSearching = false) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     fun clearSearch() {
         _uiState.update { it.copy(searchQuery = "") }

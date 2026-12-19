@@ -27,6 +27,9 @@ public final class SyltTag {
         return new String(b,p,4,StandardCharsets.ISO_8859_1);
     }
     public static SyltTag find(Reader r) throws IOException {
+        return find(r, false);
+    }
+    public static SyltTag find(Reader r, boolean includePlain) throws IOException {
         byte[] h=r.read(0,12);
         long p=0;
         if(id(h,0).equals("RIFF") && id(h,8).equals("WAVE")) {
@@ -49,13 +52,13 @@ public final class SyltTag {
         if(h[0]!='I'||h[1]!='D'||h[2]!='3'||(h[3]!=3&&h[3]!=4)||h[5]!=0) return null;
         int n=size(h,6,true);
         if(n>32*1024*1024) return null;
-        SyltTag tag=new SyltTag(p+10,r.read(p+10,n),h[3]);
+        SyltTag tag=new SyltTag(p+10,r.read(p+10,n),h[3],includePlain);
         return tag.frames.isEmpty()?null:tag;
     }
     private static long little(byte[] b) {
         return (b[4]&255L)|((b[5]&255L)<<8)|((b[6]&255L)<<16)|((b[7]&255L)<<24);
     }
-    private SyltTag(long offset,byte[] b,int v) throws IOException {
+    private SyltTag(long offset,byte[] b,int v,boolean includePlain) throws IOException {
         this.offset=offset; bytes=b; version=v;
         int p=0;
         while(p<b.length && b[p]!=0) {
@@ -64,7 +67,12 @@ public final class SyltTag {
             if(n>b.length-p-10) throw new IOException("ID3 frame");
             if(id(b,p).equals("SYLT") && n>=7 && b[p+8]==0 && b[p+9]==0 &&
                 b[p+15]==1 && (b[p+14]==1||b[p+14]==2))
-                frames.add(new Frame(b,p,p+10+n));
+                frames.add(new Frame(b,p,p+10+n,false));
+            if(includePlain && id(b,p).equals("USLT")) {
+                if(n<5 || b[p+8]!=0 || b[p+9]!=0) throw new IOException("Unsupported USLT frame");
+                Frame frame=new Frame(b,p,p+10+n,true);
+                if(!frame.text.isEmpty()) frames.add(frame);
+            }
             p+=10+n;
         }
         while(p<b.length) if(b[p++]!=0) throw new IOException("ID3 padding");
@@ -110,18 +118,27 @@ public final class SyltTag {
         final byte[] prefix;
         final Charset charset;
         final int width;
-        Frame(byte[] b,int s,int e) throws IOException {
+        final boolean plain;
+        Frame(byte[] b,int s,int e,boolean plain) throws IOException {
+            this.plain=plain;
             start=s;end=e;
             int enc=b[s+10]&255;
             if(enc>3) throw new IOException("SYLT encoding");
             width=(enc==1||enc==2)?2:1;
             charset=new Charset[]{StandardCharsets.ISO_8859_1,StandardCharsets.UTF_16,
                 StandardCharsets.UTF_16BE,StandardCharsets.UTF_8}[enc];
-            int p=s+16;
+            int p=s+(plain?14:16);
             int z=stop(b,p);
-            key=new String(b,s+11,3,StandardCharsets.ISO_8859_1)+"/"+b[s+14]+"/"+decode(b,p,z);
+            key=new String(b,s+11,3,StandardCharsets.ISO_8859_1)+"/"+(plain?"USLT":Byte.toString(b[s+14]))+"/"+decode(b,p,z);
             p=z+width;
             prefix=Arrays.copyOfRange(b,s+10,p);
+            if(plain) {
+                int endText=e;
+                while(endText-p>=width && b[endText-1]==0 && (width==1 || b[endText-2]==0)) endText-=width;
+                text=decode(b,p,endText);
+                if(text.indexOf(0)>=0) throw new IOException("USLT contains multiple values");
+                return;
+            }
             StringBuilder lines=new StringBuilder();
             while(p<e) {
                 z=stop(b,p);
@@ -147,6 +164,12 @@ public final class SyltTag {
         byte[] encode(String edit) throws IOException {
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             out.write(prefix);
+            if(plain) {
+                if(edit.indexOf(0)>=0 || !charset.newEncoder().canEncode(edit))
+                    throw new IOException("USLT 原编码不支持此文字");
+                out.write(edit.getBytes(charset));
+                return out.toByteArray();
+            }
             long prev=-1;
             for(String line:edit.split("\n",-1)) {
                 int close=line.indexOf(']');

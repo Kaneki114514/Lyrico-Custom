@@ -53,6 +53,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.platform.LocalUriHandler
+import com.lonx.lyrico.domain.ttmlstudio.StudioDraft
+import com.lonx.lyrico.domain.ttmlstudio.TtmlDomEditor
 import com.lonx.lyrico.domain.ttmlstudio.CoverImage
 import com.lonx.lyrico.domain.ttmlstudio.JapaneseScript
 import com.lonx.lyrico.domain.ttmlstudio.LyricColorPalette
@@ -140,6 +144,9 @@ internal fun TtmlStudioDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var decodedCover by remember { mutableStateOf<CoverImage?>(null) }
+    var coverRequested by remember { mutableStateOf(false) }
+    var searchTitle by remember(title) { mutableStateOf(title.orEmpty()) }
+    var searchArtist by remember(artist) { mutableStateOf(artist.orEmpty()) }
     var coverReady by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<TtmlStudioResult?>(null) }
     var busy by remember { mutableStateOf(true) }
@@ -158,17 +165,27 @@ internal fun TtmlStudioDialog(
     var tab by remember { mutableStateOf(1) }
     var networkAttempt by remember { mutableStateOf(0) }
 
-    val sourceKey = listOf(rawLyrics, title.orEmpty(), artist.orEmpty(), coverBytes?.contentHashCode() ?: 0).hashCode()
+    val uriHandler = LocalUriHandler.current
+    var offline by remember { mutableStateOf(false) }
+    var working by remember(rawLyrics) { mutableStateOf(rawLyrics) }
+    var historyField by remember { mutableStateOf<String?>(null) }
+    val undo = remember { androidx.compose.runtime.mutableStateListOf<Pair<String, Map<String, String>>>() }
+    val redo = remember { androidx.compose.runtime.mutableStateListOf<Pair<String, Map<String, String>>>() }
+    var draftOriginal by remember { mutableStateOf("") }
+    var draftTranslation by remember { mutableStateOf("") }
+    val sourceKey = remember(rawLyrics, title, artist, coverBytes) { Any() }
     LaunchedEffect(sourceKey, networkAttempt) {
         busy = true
         message = null
-        val cover = withContext(Dispatchers.Default) { decodeCoverForTtmlStudio(coverBytes) }
+        val cover = withContext(Dispatchers.Default) { if (coverRequested) decodeCoverForTtmlStudio(coverBytes) else null }
         decodedCover = cover
         coverReady = true
         val baseline = withContext(Dispatchers.Default) {
-            TtmlStudioEngine.convert(TtmlStudioRequest(rawLyrics, title, artist, cover))
+            TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, cover, applyColors = false))
         }
-        val lines = baseline.previewLines.map { it.original }
+        val lines = baseline.previewLines.map { it.original }.filterIndexed { i, text ->
+            !TtmlDomEditor.isNonSungLine(text, title, artist, i)
+        }
         if (networkAttempt == 0) {
             result = baseline
             readingDrafts = baseline.readings.associate { it.id to it.reading.orEmpty() }
@@ -184,13 +201,13 @@ internal fun TtmlStudioDialog(
             // Unit/preview compositions without Koin simply use the standalone HTTPS client.
             val configuredClient = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull()
             if (configuredClient != null) {
-                UtaTenFurigana.lookup(title.orEmpty(), artist.orEmpty(), configuredClient, lines)
+                UtaTenFurigana.lookup(searchTitle, searchArtist, configuredClient, lines)
             } else {
-                UtaTenFurigana.lookup(title.orEmpty(), artist.orEmpty(), lines = lines)
+                UtaTenFurigana.lookup(searchTitle, searchArtist, lines = lines)
             }
         }
-        if (!lookup.successful && !title.isNullOrBlank() && !artist.isNullOrBlank()) {
-            val browserLookup = lookupUtaTenWithWebView(context, title, artist, lines)
+        if (!lookup.successful && searchTitle.isNotBlank() && searchArtist.isNotBlank()) {
+            val browserLookup = lookupUtaTenWithWebView(context, searchTitle, searchArtist, lines)
             lookup = browserLookup ?: lookup.copy(error = (lookup.error ?: "联网获取失败") + "；WebView 回退也未取得")
         }
         val retry = networkAttempt > 0 && result != null
@@ -206,13 +223,14 @@ internal fun TtmlStudioDialog(
         val converted = withContext(Dispatchers.Default) {
             TtmlStudioEngine.convert(
                 TtmlStudioRequest(
-                    rawLyrics = rawLyrics,
+                    rawLyrics = working,
                     title = title,
                     artist = artist,
                     cover = cover,
+                    applyColors = coverRequested,
                     onlineReadings = lookup.entries,
                     bestEffortReadings = false,
-                    offlineReadingsEnabled = false,
+                    offlineReadingsEnabled = offline,
                 )
             )
         }
@@ -227,8 +245,9 @@ internal fun TtmlStudioDialog(
         val changedColors = foregroundDraft != converted.palette.foregroundHex || glowDraft != converted.palette.glowHex
         if (retry && (retained.isNotEmpty() || changedColors)) {
             result = withContext(Dispatchers.Default) {
-                TtmlStudioEngine.convert(TtmlStudioRequest(rawLyrics, title, artist, cover,
-                    readingOverrides = retained, onlineReadings = lookup.entries,
+                TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, cover,
+                    applyColors = coverRequested,
+                    offlineReadingsEnabled = offline, readingOverrides = retained, onlineReadings = lookup.entries,
                     manualForegroundHex = if (changedColors) normalizeHex(foregroundDraft) else null,
                     manualGlowHex = if (changedColors) normalizeHex(glowDraft) else null,
                 ))
@@ -254,7 +273,7 @@ internal fun TtmlStudioDialog(
             val item = result?.readings?.firstOrNull { it.id == invalid }
             message = "${item?.lineKey.orEmpty()}「${item?.base.orEmpty()}」请只填写假名，清空可恢复自动读音"
             tab = 0
-            selectedLine = item?.lineKey
+            selectedLine = null
             showAllReadings = true
             return
         }
@@ -264,20 +283,23 @@ internal fun TtmlStudioDialog(
             val converted = withContext(Dispatchers.Default) {
                 TtmlStudioEngine.convert(
                     TtmlStudioRequest(
-                        rawLyrics = rawLyrics,
+                        rawLyrics = working,
                         title = title,
                         artist = artist,
                         cover = decodedCover,
+                        applyColors = coverRequested,
                         readingOverrides = overrides,
                         manualForegroundHex = foreground,
                         manualGlowHex = glow,
                         onlineReadings = onlineLookup?.entries.orEmpty(),
                         bestEffortReadings = false,
-                        offlineReadingsEnabled = false,
+                        offlineReadingsEnabled = offline,
                     )
                 )
             }
+            historyField = null
             result = converted
+            automaticReadings = converted.readings.filterNot { it.manual }.associate { it.id to it.reading.orEmpty() }
             readingDrafts = converted.readings.associate { item ->
                 item.id to (if (item.manual) submittedDrafts[item.id].orEmpty().trim() else item.reading.orEmpty())
             }
@@ -315,6 +337,15 @@ internal fun TtmlStudioDialog(
      * explicitly press "regenerate" first. Re-run the deterministic engine, then perform the action
      * only if the freshly produced document still has no blocking check.
      */
+    fun restoreDraft(snapshot: Pair<String, Map<String, String>>) {
+        historyField = null
+        working = snapshot.first
+        automaticReadings = emptyMap()
+        readingDrafts = snapshot.second
+        selectedLine = null
+        recompute(false)
+    }
+
     fun withLatestEdits(onReady: (TtmlStudioResult) -> Unit) {
         if (busy || !coverReady) return
         val base = coverPalette
@@ -351,7 +382,7 @@ internal fun TtmlStudioDialog(
             if (lookup.successful) {
                 onlineLookup = lookup
                 val baseline = withContext(Dispatchers.Default) {
-                    TtmlStudioEngine.convert(TtmlStudioRequest(rawLyrics, title, artist, decodedCover, onlineReadings = lookup.entries))
+                    TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, decodedCover, onlineReadings = lookup.entries, applyColors = coverRequested))
                 }
                 val edits = currentOverrides()
                 automaticReadings = baseline.readings.associate { it.id to it.reading.orEmpty() }
@@ -366,6 +397,12 @@ internal fun TtmlStudioDialog(
     }
 
     val current = result
+    val active = current?.previewLines?.firstOrNull { it.lineKey == selectedLine }
+    val dirty = active != null && (draftOriginal != active.original || draftTranslation != active.translation.orEmpty())
+    val japanese = remember(current, title, artist) {
+        TtmlDomEditor.hasJapaneseVocals(current?.previewLines.orEmpty().map { it.original }, title, artist)
+    }
+    LaunchedEffect(japanese, tab) { if (!japanese && tab == 0) tab = 1 }
     val look = studioLook()
     val materialScheme = if (isDarkTheme) {
         darkColorScheme(
@@ -404,7 +441,11 @@ internal fun TtmlStudioDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         MaterialTheme(colorScheme = materialScheme) {
-            val paper = Color(0xFF191C22)
+            val paper by androidx.compose.animation.animateColorAsState(
+                androidx.compose.ui.graphics.lerp(Color(0xFF191C22), parseColorOr(
+                    current?.palette?.dominantHex ?: "#191C22", Color(0xFF191C22)), 0.18f),
+                label = "coverBackground"
+            )
             val lyrics = tab == 1
             val ink = if (lyrics) Color.White else look.text
             val secondary = if (lyrics) Color(0xFFB5C0CC) else look.muted
@@ -416,7 +457,7 @@ internal fun TtmlStudioDialog(
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(title?.takeIf { it.isNotBlank() } ?: "歌词编辑", color = ink,
-                            fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(artist?.takeIf { it.isNotBlank() } ?: "TTML Studio", color = secondary,
                             fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -439,20 +480,19 @@ internal fun TtmlStudioDialog(
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                         .clip(RoundedCornerShape(18.dp)).background(ink.copy(alpha = 0.075f)).padding(4.dp)) {
-                        listOf(1 to "歌词", 0 to "假名", 2 to "配色", 3 to "检查").forEach { (index, label) ->
+                        listOf(1 to "歌词", 0 to "假名", 2 to "配色", 3 to "检查").filter { japanese || it.first != 0 }.forEach { (index, label) ->
                             Box(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
                                 .background(if (tab == index) look.accent else Color.Transparent)
-                                .clickable(enabled = !busy) {
+                                .clickable(enabled = !busy && !dirty) {
                                     selectedLine = null
                                     tab = index
-                                    if (index == 1 || index == 3) recompute(false)
                                 }.heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
                                 Text(label, color = if (tab == index) look.onAccent else ink,
                                     fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { tab = 3 }
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy && !dirty) { tab = 3 }
                         .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(status, Modifier.weight(1f), color = if (missing + review > 0) warning else secondary, fontSize = 13.sp)
                         Text(onlineLookup?.matchedPercent?.let { "来源 $it% ›" } ?: "来源 ›", color = secondary, fontSize = 13.sp)
@@ -460,31 +500,104 @@ internal fun TtmlStudioDialog(
                     message?.let { InfoBanner(it, if (lyrics) warning else Blocking) }
                     exportMessage?.let { InfoBanner(it, if (lyrics) ink else Positive) }
                     val edit: (TtmlReadingCandidate, String) -> Unit = { item, value ->
-                        if (!busy) readingDrafts = readingDrafts + (item.id to value)
+                        if (!busy && readingDrafts[item.id] != value) {
+                            if (historyField != item.id) {
+                                if (undo.size >= 12) undo.removeAt(0)
+                                undo.add(working to currentOverrides())
+                                historyField = item.id
+                            }
+                            redo.clear()
+                            readingDrafts = readingDrafts + (item.id to value)
+                        }
+                    }
+                    if (lyrics && japanese && missing + review > 0) {
+                        val pendingLines = remember(current) {
+                            current.readings.filter { !it.resolved || it.review }
+                                .sortedBy { it.resolved }.map { it.lineKey }.distinct()
+                        }
+                        PillButton(if (selectedLine == null) "定位待校对歌词" else "下一处待校对", {
+                            val next = (pendingLines.indexOf(selectedLine.orEmpty()) + 1) % pendingLines.size
+                            val index = current.previewLines.indexOfFirst { it.lineKey == pendingLines[next] }
+                            if (index >= 0) {
+                                val line = current.previewLines[index]
+                                draftOriginal = line.original
+                                draftTranslation = line.translation.orEmpty()
+                                selectedLine = line.lineKey
+                                val offset = if (undo.isNotEmpty() || redo.isNotEmpty()) 2 else 1
+                                scope.launch { lists[1].animateScrollToItem(index + offset) }
+                            }
+                        }, enabled = !busy && !dirty && pendingLines.isNotEmpty())
                     }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = lists[tab],
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(if (lyrics) 2.dp else 10.dp)) {
                         if (lyrics) {
                             item("tip") {
-                                Text("点歌词修改注音   ·   橙色标记需核对", color = secondary, fontSize = 12.sp,
+                                Text("点按编辑原文、翻译和注音 · 橙色待核对", color = secondary, fontSize = 12.sp,
                                     modifier = Modifier.padding(start = 6.dp, bottom = 10.dp))
+                            }
+                            if (undo.isNotEmpty() || redo.isNotEmpty()) item("history") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PillButton("撤销", {
+                                        redo.add(working to currentOverrides())
+                                        restoreDraft(undo.removeAt(undo.lastIndex))
+                                    }, enabled = !busy && !dirty && undo.isNotEmpty())
+                                    PillButton("重做", {
+                                        undo.add(working to currentOverrides())
+                                        restoreDraft(redo.removeAt(redo.lastIndex))
+                                    }, enabled = !busy && !dirty && redo.isNotEmpty())
+                                }
                             }
                             items(current.previewLines, key = { "line-${it.lineKey}" }) { line ->
                                 val row = byLine[line.lineKey].orEmpty()
                                 val open = selectedLine == line.lineKey
-                                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                                Column(Modifier.fillMaxWidth().animateContentSize().clip(RoundedCornerShape(14.dp))
                                     .background(if (open) look.surface else Color.Transparent)) {
-                                    Box(Modifier.fillMaxWidth().clickable(enabled = !busy && row.isNotEmpty()) {
+                                    Box(Modifier.fillMaxWidth().clickable(enabled = !busy && !dirty) {
+                                        draftOriginal = line.original
+                                        draftTranslation = line.translation.orEmpty()
                                         selectedLine = if (open) null else line.lineKey
                                     }.background(if (open) Color(0xFF292D36) else Color.Transparent)) {
                                         RubyLine(line, row, readingDrafts, current.palette)
                                     }
                                     if (open) {
-                                        row.forEach { item ->
+                                        OutlinedTextField(draftOriginal, { draftOriginal = it }, Modifier.fillMaxWidth(),
+                                            label = { Text("歌词原文") }, enabled = !busy, singleLine = true)
+                                        OutlinedTextField(draftTranslation, { draftTranslation = it }, Modifier.fillMaxWidth(),
+                                            label = { Text("翻译") }, enabled = !busy)
+                                        if (dirty) PillButton("放弃本句文字更改", {
+                                            draftOriginal = line.original
+                                            draftTranslation = line.translation.orEmpty()
+                                        }, enabled = !busy)
+                                        if (draftOriginal == line.original) row.sortedBy { it.resolved }.forEach { item ->
                                             ReadingEditorRow(item, readingDrafts[item.id].orEmpty()) { edit(item, it) }
                                         }
-                                        PillButton("完成校对", { selectedLine = null; recompute(false) },
+                                        PillButton(if (dirty) "保存本句并更新注音" else "完成校对", {
+                                            if (!dirty) {
+                                                selectedLine = null
+                                                recompute(false)
+                                            } else {
+                                                busy = true
+                                                val edits = currentOverrides()
+                                                scope.launch {
+                                                    val saved = withContext(Dispatchers.Default) {
+                                                        runCatching {
+                                                            val base = TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, applyColors = false))
+                                                            require(base.report.canExport) { "原文件检查未通过" }
+                                                            StudioDraft.edit(base.outputTtml, line, draftOriginal, draftTranslation)
+                                                        }
+                                                    }
+                                                    busy = false
+                                                    saved.onSuccess { xml ->
+                                                        if (undo.size >= 12) undo.removeAt(0)
+                                                        undo.add(working to edits)
+                                                        redo.clear()
+                                                        restoreDraft(xml to if (line.original == draftOriginal) edits
+                                                            else edits.filterKeys { !it.startsWith(line.lineKey + ":") })
+                                                    }.onFailure { message = it.message ?: "无法保存本句" }
+                                                }
+                                            }
+                                        },
                                             Modifier.fillMaxWidth(), enabled = !busy, selected = true,
                                             style = PillButtonDefaults.style(PillButtonSize.Large))
                                     }
@@ -493,10 +606,22 @@ internal fun TtmlStudioDialog(
                         } else if (tab == 0) {
                             item("lookup") {
                                 StudioCard {
-                                    Text(title.orEmpty() + " · " + artist.orEmpty(), color = look.text)
+                                    OutlinedTextField(value = searchTitle, onValueChange = { searchTitle = it }, label = { Text("搜索歌名") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                                    OutlinedTextField(value = searchArtist, onValueChange = { searchArtist = it }, label = { Text("搜索歌手") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                                     PillButton("搜索 UtaTen 假名", { networkAttempt++ }, enabled = !busy,
                                         style = PillButtonDefaults.style(PillButtonSize.Large))
-                                    Text(onlineLookup?.sourceUrl ?: onlineLookup?.error ?: "尚未搜索", color = look.text)
+                                    PillButton(if (offline) "关闭离线补全" else "用离线词典补全空缺", {
+                                        offline = !offline
+                                        recompute(false)
+                                    }, enabled = !busy)
+                                    OutlinedTextField(value = manualUtaTenUrl, onValueChange = { manualUtaTenUrl = it },
+                                        label = { Text("UtaTen / 歌ロイド / marumaru 歌词链接") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    PillButton("核对并使用此页", ::parseManualUtaTenUrl, enabled = !busy && manualUtaTenUrl.isNotBlank())
+                                    val link = onlineLookup?.sourceUrl
+                                    if (link != null) PillButton("在浏览器核对来源原页", {
+                                        runCatching { uriHandler.openUri(link) }.onFailure { message = "没有可用的浏览器" }
+                                    })
+                                    Text(link ?: onlineLookup?.error ?: if (offline) "离线结果需复核" else "尚未搜索", color = look.text)
                                 }
                             }
                             item("filter") {
@@ -509,6 +634,7 @@ internal fun TtmlStudioDialog(
                                 }
                             }
                             val pending = current.readings.filter { showAllReadings || it.review || !it.resolved }
+                                .sortedBy { if (!it.resolved) 0 else if (it.review) 1 else 2 }
                             if (pending.isEmpty()) item("nothing") {
                                 Text("没有待处理的读音。可点展开全部检查原句。", color = look.text)
                             }
@@ -523,7 +649,7 @@ internal fun TtmlStudioDialog(
                             }
                         } else if (tab == 2) {
                             item("palette") {
-                                ColorEditor(current, foregroundDraft, glowDraft, { foregroundDraft = it }, { glowDraft = it })
+                                ColorEditor(current, foregroundDraft, glowDraft, { foregroundDraft = it; coverRequested = true }, { glowDraft = it; coverRequested = true })
                             }
                             item("sample") {
                                 val sample = current.previewLines.firstOrNull { byLine[it.lineKey]?.isNotEmpty() == true }
@@ -532,10 +658,22 @@ internal fun TtmlStudioDialog(
                                         current.palette.copy(foregroundHex = foregroundDraft, glowHex = glowDraft))
                                 }
                             }
-                            item("reset") { PillButton("恢复封面配色", { recompute(true) }, enabled = !busy,
+                            item("reset") { PillButton("提取封面配色", {
+                                coverRequested = true
+                                scope.launch {
+                                    busy = true
+                                    decodedCover = withContext(Dispatchers.Default) { decodeCoverForTtmlStudio(coverBytes) }
+                                    val palette = withContext(Dispatchers.Default) { TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, decodedCover)).palette }
+                                    coverPalette = palette
+                                    foregroundDraft = palette.foregroundHex
+                                    glowDraft = palette.glowHex
+                                    busy = false
+                                    recompute(true)
+                                }
+                            }, enabled = !busy,
                                 style = PillButtonDefaults.style(PillButtonSize.Large)) }
                         } else {
-                            item("source") {
+                            if (japanese) item("source") {
                                 StudioCard {
                                     SectionTitle("读音来源")
                                     Text(onlineLookup?.sourceUrl ?: onlineLookup?.error ?: "尚无网页来源", color = look.text, fontSize = 14.sp)
@@ -544,7 +682,7 @@ internal fun TtmlStudioDialog(
                                     PillButton("重新匹配歌曲", { networkAttempt++ }, enabled = !busy,
                                         style = PillButtonDefaults.style(PillButtonSize.Large))
                                     OutlinedTextField(value = manualUtaTenUrl, onValueChange = { manualUtaTenUrl = it },
-                                        label = { Text("指定 UtaTen 歌词页（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                        label = { Text("UtaTen / 歌ロイド / marumaru 歌词链接") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                     PillButton("核对并使用此页", ::parseManualUtaTenUrl, enabled = !busy && manualUtaTenUrl.isNotBlank(),
                                         style = PillButtonDefaults.style(PillButtonSize.Large))
                                 }
@@ -570,7 +708,7 @@ internal fun TtmlStudioDialog(
                                             }
                                         }
                                     },
-                                    enabled = !busy,
+                                    enabled = !busy && !dirty,
                                     modifier = Modifier.weight(1f),
                                     style = PillButtonDefaults.style(PillButtonSize.Large),
                                 )
@@ -586,7 +724,7 @@ internal fun TtmlStudioDialog(
                                             }
                                         }
                                     },
-                                    enabled = !busy,
+                                    enabled = !busy && !dirty,
                                     modifier = Modifier.weight(1f),
                                     selected = true,
                                     style = PillButtonDefaults.style(PillButtonSize.Large),
@@ -702,14 +840,15 @@ private fun glyphs(text: String, row: List<TtmlReadingCandidate>, drafts: Map<St
     while (i < text.length) {
         val first = indexed[i]
         if (first == null) {
-            val start = i++
+            val start = i
+            i += Character.charCount(text.codePointAt(i))
             if (text[start].isLetterOrDigit() && text[start].code < 128) {
                 while (i < text.length && text[i].code < 128 && text[i].isLetterOrDigit()) i++
             }
             out += Glyph(text.substring(start, i), null, false)
             continue
         }
-        var end = i + 1
+        var end = (i + first.base.length).coerceAtMost(text.length)
         if (first.wordStart == i && first.word?.all(JapaneseScript::isHan) == true) {
             while (end < text.length && indexed[end]?.wordStart == i) end++
         }
@@ -729,13 +868,13 @@ private fun RubyLine(line: TtmlPreviewLine, row: List<TtmlReadingCandidate>, dra
     val ink = parseColorOr(palette.foregroundHex, Color.White)
     val glow = parseColorOr(palette.glowHex, Color.White)
     val amber = Color(0xFFFFC77A)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
         FlowRow(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (unit in glyphs(line.original, row, drafts)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(unit.note ?: " ", color = if (unit.review) amber else glow,
                         fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
-                    Text(unit.base, color = ink, fontSize = 21.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
+                    Text(unit.base, color = ink, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

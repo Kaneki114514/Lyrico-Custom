@@ -227,7 +227,7 @@ class EditMetadataViewModel(
                 val song = songLibraryRepository.getSongByUri(uriString)
                 val audioTagData = readAudioTagsUseCase(uriString)
                 val sync = withContext(Dispatchers.IO) {
-                    try { appContext?.let { SyncLyrics.read(it, uriString) } }
+                    try { appContext?.let { SyncLyrics.read(it, uriString, audioTagData.lyrics) } }
                     catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         Log.w(TAG, "Cannot inspect SYLT", e)
@@ -480,15 +480,28 @@ class EditMetadataViewModel(
                     visibleFieldCodes = editFieldConfigRepository.configFlow.first()
                         .visibleFieldCodesForScene(EditFieldScene.SingleEdit),
                 )
-                when (
-                    val saveResult = saveAudioTagsUseCase.overwrite(
-                        uri = uriString,
-                        tagData = audioTagData,
-                        // 用户基于读取到的图片列表改过图（含删空）时，必须把这份列表写下去
+                val embedded = state.syncLyrics
+                val saveResult = when {
+                    embedded?.changed == true && editingTagData == state.originalTagData ->
+                        saveAudioTagsUseCase(uriString, com.lonx.lyrico.data.song.tag.AudioTagMutation(
+                            mode = com.lonx.lyrico.data.song.tag.AudioTagMutationMode.Patch, syncLyrics = embedded))
+                    embedded?.includesPlain == true -> {
+                        require(!embedded.changed && audioTagData.lyrics == state.originalTagData?.lyrics) {
+                            "存在独立 USLT 歌词，请在内嵌轨中单独修改并保存，避免覆盖其他轨道"
+                        }
+                        val mutation = com.lonx.lyrico.data.song.tag.AudioTagMutationFactory.fromAudioTagData(
+                            audioTagData, com.lonx.lyrico.data.song.tag.AudioTagMutationMode.Overwrite,
+                            audioTagData.pictures != state.originalTagData?.pictures)
+                        saveAudioTagsUseCase(uriString, mutation.copy(
+                            fields = mutation.fields - com.lonx.lyrico.data.song.tag.AudioTagFieldKey.Lyrics))
+                    }
+                    else -> saveAudioTagsUseCase.overwrite(
+                        uri = uriString, tagData = audioTagData,
                         picturesAuthored = audioTagData.pictures != state.originalTagData?.pictures,
-                        syncLyrics = state.syncLyrics?.takeIf { it.changed }
+                        syncLyrics = embedded?.takeIf { it.changed }
                     )
-                ) {
+                }
+                when (saveResult) {
                     is SaveAudioTagsResult.Success -> {
                         saveAttempt = 0
                         val savedTagData = saveResult.tagData
