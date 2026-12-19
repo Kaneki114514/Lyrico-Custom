@@ -94,6 +94,17 @@ class UtaTenFuriganaTest {
         assertTrue(entries.any { it.surface == "花" && it.reading == "はな" })
         assertTrue(entries.any { it.surface == "名前" && it.reading == "なまえ" })
         assertTrue(entries.any { it.surface == "地" && it.reading == "ち" })
+
+        // Verify extracted site readings are actually consumed by the per-kanji resolver.
+        val line = "踏まれた花の名前"
+        val resolved = JapaneseRubyPerKanjiResolver.resolve(
+            lineKey = "UTATEN",
+            lineText = line,
+            leaves = listOf(RubyLeaf("UTATEN:0", line, 0, false, null)),
+            overrides = emptyMap(),
+            onlineEntries = entries,
+        )
+        assertEquals("ふまれたはなのなまえ", resolved.readingById["UTATEN:0"])
     }
 
     @Test
