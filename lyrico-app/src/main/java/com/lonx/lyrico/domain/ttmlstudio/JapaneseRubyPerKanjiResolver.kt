@@ -25,18 +25,13 @@ internal object JapaneseRubyPerKanjiResolver {
                 cursor++
                 continue
             }
-            val pieces = entry.segments ?: if (entry.surface.all(JapaneseScript::isHan)) {
-                KanjiFallbackReading.segmentWord(entry.surface, entry.reading)
-            } else {
-                null
-            }
-            if (pieces != null && pieces.size == entry.surface.length &&
-                pieces.joinToString("") == entry.reading) {
-                pieces.forEachIndexed { offset, reading ->
-                    automaticByPosition[cursor + offset] = reading
+            val aligned = alignEntry(entry)
+            if (aligned != null) {
+                aligned.forEachIndexed { offset, reading ->
+                    if (reading != null && JapaneseScript.isHan(entry.surface[offset])) {
+                        automaticByPosition[cursor + offset] = reading
+                    }
                 }
-            } else if (entry.surface.length == 1 && JapaneseScript.isHan(entry.surface[0])) {
-                automaticByPosition[cursor] = entry.reading
             }
             cursor += entry.surface.length
         }
@@ -95,5 +90,65 @@ internal object JapaneseRubyPerKanjiResolver {
             }
         }
         return RubyResolution(candidates, readingByLeaf)
+    }
+}
+
+    private fun alignEntry(entry: JapaneseReadingEntry): List<String?>? {
+        val surface = entry.surface
+        val reading = entry.reading
+        if (surface.isEmpty() || !JapaneseScript.isReading(reading)) return null
+        entry.segments?.let { segments ->
+            if (segments.size == surface.length && segments.joinToString("") == reading &&
+                segments.all { JapaneseScript.isReading(it) }) return segments
+        }
+
+        val result = MutableList<String?>(surface.length) { null }
+        var readingOffset = 0
+        var index = 0
+        while (index < surface.length) {
+            if (JapaneseScript.isHan(surface[index])) {
+                val start = index
+                while (index < surface.length && JapaneseScript.isHan(surface[index])) index++
+                val end = index
+                val runSurface = surface.substring(start, end)
+                val runReading: String
+                if (index < surface.length && JapaneseScript.isKana(surface[index])) {
+                    val anchor = JapaneseScript.hiragana(surface[index])
+                    var found = -1
+                    for (j in readingOffset until reading.length) {
+                        if (JapaneseScript.hiragana(reading[j]) == anchor) {
+                            found = j
+                            break
+                        }
+                    }
+                    if (found < 0) return null
+                    runReading = reading.substring(readingOffset, found)
+                    readingOffset = found
+                } else {
+                    runReading = reading.substring(readingOffset)
+                    readingOffset = reading.length
+                }
+                if (runReading.isEmpty()) return null
+                val pieces = if (runSurface.length == 1) listOf(runReading)
+                    else KanjiFallbackReading.segmentWord(runSurface, runReading) ?: return null
+                if (pieces.size != runSurface.length) return null
+                pieces.forEachIndexed { offset, piece -> result[start + offset] = piece }
+            } else if (JapaneseScript.isKana(surface[index])) {
+                val anchor = JapaneseScript.hiragana(surface[index])
+                var found = -1
+                for (j in readingOffset until reading.length) {
+                    if (JapaneseScript.hiragana(reading[j]) == anchor) {
+                        found = j
+                        break
+                    }
+                }
+                if (found < 0) return null
+                readingOffset = found + 1
+                index++
+            } else {
+                return null
+            }
+        }
+        return result.takeIf { readingOffset == reading.length }
     }
 }
