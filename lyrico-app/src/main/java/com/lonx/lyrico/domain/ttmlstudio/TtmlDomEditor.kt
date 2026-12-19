@@ -96,7 +96,7 @@ internal object TtmlDomEditor {
                 return@forEachIndexed
             }
 
-            val resolution = JapaneseRubyResolver.resolve(
+            val resolution = JapaneseRubyPerKanjiResolver.resolve(
                 lineKey,
                 collected.surface,
                 leaves,
