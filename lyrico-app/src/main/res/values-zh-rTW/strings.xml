@@ -1014,4 +1014,5 @@
     <string name="storage_cache_clear_selected">清除所選</string>
     <string name="storage_cache_clear_confirmation">確定清除所選快取嗎？</string>
     <string name="storage_cache_clearing">正在清除快取…</string>
+    <string name="ttml_studio_entry">一鍵轉換為我的 TTML 樣式（TTML Studio）</string>
 </resources>

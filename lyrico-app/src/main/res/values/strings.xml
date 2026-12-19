@@ -1001,4 +1001,5 @@
     <string name="storage_cache_clear_selected">Clear selected</string>
     <string name="storage_cache_clear_confirmation">Clear the selected cache?</string>
     <string name="storage_cache_clearing">Clearing cache…</string>
+    <string name="ttml_studio_entry">One-tap TTML Studio: convert to my TTML style</string>
 </resources>

@@ -1,0 +1,169 @@
+package com.lonx.lyrico.domain.ttmlstudio
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TtmlStudioEngineTest {
+    private val sample = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+          <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><translations><translation type="subtitle">
+            <text for="L1" begin="00:00:00.000" end="00:00:00.800">测试标题</text>
+            <text for="L2" begin="00:00:01.000" end="00:00:03.000">你为什么要给我一颗心</text>
+            <text for="L3" begin="00:00:04.000" end="00:00:06.000">要为我画一双眼</text>
+            <text for="L4" begin="00:00:07.000" end="00:00:10.000">如同树荫一般</text>
+          </translation></translations></iTunesMetadata></metadata></head>
+          <body><div>
+            <p begin="00:00:00.000" end="00:00:00.800" itunes:key="L1"><span begin="00:00:00.000" end="00:00:00.800">テスト曲 - 歌手</span></p>
+            <p begin="00:00:01.000" end="00:00:03.000" itunes:key="L2"><span begin="00:00:01.000" end="00:00:01.400">貴方</span><span begin="00:00:01.400" end="00:00:01.600">は</span><span begin="00:00:01.600" end="00:00:02.000">僕</span><span begin="00:00:02.000" end="00:00:02.300">に</span><span begin="00:00:02.300" end="00:00:02.800">心</span><span begin="00:00:02.800" end="00:00:03.000">を</span></p>
+            <p begin="00:00:04.000" end="00:00:06.000" itunes:key="L3"><span begin="00:00:04.000" end="00:00:04.300">目</span><span begin="00:00:04.300" end="00:00:04.500">を</span><span begin="00:00:04.500" end="00:00:04.800">描</span><span begin="00:00:04.800" end="00:00:05.100">い</span><span begin="00:00:05.100" end="00:00:05.500">た</span><span begin="00:00:05.500" end="00:00:06.000">んだ</span></p>
+            <p begin="00:00:07.000" end="00:00:10.000" itunes:key="L4"><span begin="00:00:07.000" end="00:00:07.300">木</span><span begin="00:00:07.300" end="00:00:07.500">陰</span><span begin="00:00:07.500" end="00:00:10.000">のように</span></p>
+          </div></body>
+        </tt>
+    """.trimIndent()
+
+    private fun cover(): CoverImage {
+        val w = 64
+        val h = 64
+        return CoverImage(w, h, IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            if (x in 16..47 && y in 16..47) 0xFFD97989.toInt() else 0xFF303030.toInt()
+        })
+    }
+
+    @Test
+    fun fullWordTimedTtmlGetsFlatRubyExplicitColorAndPassingReport() {
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(sample, "テスト曲", "歌手", cover()))
+        assertTrue(result.report.canExport)
+        assertTrue("unexpected report: ${result.report.checks}", result.report.blockers.isEmpty())
+        assertEquals(TtmlTimePrecision.WORD_LEVEL, result.timePrecision)
+        assertEquals(0, result.unresolvedCount)
+        assertEquals(7, result.rubyCount)
+        assertTrue(result.readings.any { it.base == "貴方" && it.reading == "あなた" })
+        assertTrue(result.readings.any { it.base == "心" && it.reading == "こころ" })
+        assertTrue(result.readings.any { it.id == "L3:2" && it.base == "描" && it.reading == "か" })
+        assertTrue(result.readings.any { it.id == "L4:0" && it.base == "木" && it.reading == "こ" })
+        assertTrue(result.readings.any { it.id == "L4:1" && it.base == "陰" && it.reading == "かげ" })
+
+        val output = result.outputTtml
+        assertTrue(output.contains("xmlns:tts=\"http://www.w3.org/ns/ttml#styling\""))
+        assertTrue(output.contains("xml:id=\"amllFurigana\""))
+        val checked = com.lonx.lyrico.domain.lyrics.document.TtmlXml.parse(output)
+        val ruby = TtmlStudioValidator.run {
+            checked.allElements().single { it.isRuby("container") && it.textContent.contains("か") && it.parentNode is org.w3c.dom.Element && (it.parentNode as org.w3c.dom.Element).localName == "p" && it.textContent.startsWith("描") }
+        }
+        val base = TtmlStudioValidator.run { ruby.childElements()[0] }
+        val note = TtmlStudioValidator.run { ruby.childElements()[1] }
+        assertEquals("描", base.textContent)
+        assertEquals("00:00:04.500", base.getAttribute("begin"))
+        assertEquals("00:00:04.800", base.getAttribute("end"))
+        assertEquals("か", note.textContent)
+        assertEquals("", note.getAttribute("begin"))
+        assertEquals(result.palette.glowHex, TtmlStudioValidator.run { note.ttsColor() })
+        // The original title and credits are preserved verbatim and are explicitly coloured.
+        assertTrue(output.contains(">テスト曲 - 歌手</span>"))
+        // Every translation text node itself carries the primary colour.
+        assertEquals(4, Regex("<text[^>]*for=\"L[1-4]\"[^>]*tts:color=\"${result.palette.foregroundHex}\"").findAll(output).count())
+        assertTrue(result.report.checks.any { it.code == "COLOR_EXPLICIT_COVERAGE" && it.status == TtmlQaStatus.PASS })
+        assertTrue(result.report.checks.any { it.code == "SOURCE_PRESERVED" && it.status == TtmlQaStatus.PASS })
+        assertTrue(result.report.checks.any { it.code == "RUBY_STRUCTURE_VALID" && it.status == TtmlQaStatus.PASS })
+    }
+
+    @Test
+    fun unknownWordIsNeverGuessedAndManualReadingResolvesIt() {
+        val unknown = sample.replace("貴方", "眩").replace("テスト曲", "テスト曲")
+        val first = TtmlStudioEngine.convert(TtmlStudioRequest(unknown, "テスト曲", "歌手", cover()))
+        val unresolved = first.readings.single { !it.resolved }
+        assertEquals("眩", unresolved.base)
+        assertEquals("L2:0", unresolved.id)
+        assertTrue(first.report.canExport)
+        assertTrue(first.report.checks.any { it.code == "RUBY_UNRESOLVED" && it.status == TtmlQaStatus.REVIEW })
+        assertFalse(first.outputTtml.contains("tts:ruby=\"base\">眩"))
+
+        val fixed = TtmlStudioEngine.convert(
+            TtmlStudioRequest(unknown, "テスト曲", "歌手", cover(), readingOverrides = mapOf("L2:0" to "まぶ"))
+        )
+        assertEquals(0, fixed.unresolvedCount)
+        assertTrue(fixed.outputTtml.contains("眩") && fixed.outputTtml.contains(">まぶ</span>"))
+        assertTrue(fixed.readings.first { it.id == "L2:0" }.manual)
+    }
+
+    @Test
+    fun existingTextContainerRubyIsFlattenedWithoutLosingItsTimedBase() {
+        val withOldRuby = sample.replace(
+            "<span begin=\"00:00:02.300\" end=\"00:00:02.800\">心</span>",
+            "<span tts:ruby=\"container\"><span tts:ruby=\"base\">心</span><span tts:ruby=\"textContainer\"><span tts:ruby=\"text\" begin=\"00:00:02.300\" end=\"00:00:02.500\">こ</span><span tts:ruby=\"text\" begin=\"00:00:02.500\" end=\"00:00:02.800\">ころ</span></span></span>"
+        ).replace(
+            "xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\">",
+            "xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\" xmlns:tts=\"http://www.w3.org/ns/ttml#styling\">"
+        )
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(withOldRuby, "テスト曲", "歌手", cover()))
+        val output = result.outputTtml
+        assertTrue(result.report.canExport)
+        assertFalse(output.contains("textContainer"))
+        val checked = com.lonx.lyrico.domain.lyrics.document.TtmlXml.parse(output)
+        val heart = TtmlStudioValidator.run {
+            checked.allElements().single { it.isRuby("container") && it.textContent.contains("こころ") }
+        }
+        val base = TtmlStudioValidator.run { heart.childElements()[0] }
+        val note = TtmlStudioValidator.run { heart.childElements()[1] }
+        assertEquals("心", base.textContent)
+        assertEquals("00:00:02.300", base.getAttribute("begin"))
+        assertEquals("00:00:02.800", base.getAttribute("end"))
+        assertEquals("こころ", note.textContent)
+        assertTrue(result.report.checks.any { it.code == "SOURCE_PRESERVED" && it.status == TtmlQaStatus.PASS })
+        assertTrue(result.report.checks.any { it.code == "RUBY_STRUCTURE_VALID" && it.status == TtmlQaStatus.PASS })
+    }
+
+    @Test
+    fun tamperedTranslationOrTimelineFailsIndependentProtectionCheck() {
+        val original = com.lonx.lyrico.domain.lyrics.document.TtmlXml.parse(sample)
+        val edited = com.lonx.lyrico.domain.lyrics.document.TtmlXml.parse(sample)
+        val text = TtmlStudioValidator.run { edited.allElements().first { it.localName == "text" } }
+        text.textContent = "被改写"
+        val problems = TtmlStudioValidator.sourceProtection(original, edited)
+        assertTrue(problems.any { it.contains("翻译") })
+    }
+
+    @Test
+    fun plainLrcDoesNotInventWordTimestamps() {
+        val lrc = "[00:01.00]貴方はどうして\n[00:03.00]僕に心をくれたんでしょう"
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(lrc, cover = cover()))
+        assertTrue(result.report.canExport)
+        assertEquals(TtmlTimePrecision.LINE_LEVEL, result.timePrecision)
+        assertTrue(result.report.checks.any { it.code == "TIMELINE_LINE_ONLY" && it.status == TtmlQaStatus.REVIEW })
+        assertTrue(result.report.checks.any { it.code == "RUBY_NEEDS_WORD_TIMING" && it.status == TtmlQaStatus.REVIEW })
+        assertFalse(result.outputTtml.contains("tts:ruby=\"container\""))
+        assertFalse(result.outputTtml.contains("<span begin=\""))
+        assertTrue(result.outputTtml.contains("tts:color=\"${result.palette.foregroundHex}\""))
+    }
+
+    @Test
+    fun manualInvalidColorBlocksExportButValidManualPaletteIsUsed() {
+        val bad = TtmlStudioEngine.convert(TtmlStudioRequest(sample, "テスト曲", "歌手", cover(), manualForegroundHex = "red", manualGlowHex = "#FFFFFF"))
+        assertFalse(bad.report.canExport)
+        assertTrue(bad.report.blockers.any { it.code == "COLOR_MANUAL_INVALID" })
+
+        val good = TtmlStudioEngine.convert(TtmlStudioRequest(sample, "テスト曲", "歌手", cover(), manualForegroundHex = "#aabbcc", manualGlowHex = "#ddeeff"))
+        assertTrue(good.report.canExport)
+        assertEquals(TtmlColorSource.MANUAL, good.palette.source)
+        assertEquals("#AABBCC", good.palette.foregroundHex)
+        assertTrue(good.outputTtml.contains("tts:color=\"#AABBCC\""))
+    }
+
+    @Test
+    fun missingCoverAndUnknownFormatAreExplicitReviewOrFailure() {
+        val noCover = TtmlStudioEngine.convert(TtmlStudioRequest(sample, "テスト曲", "歌手", cover = null))
+        assertTrue(noCover.report.canExport)
+        assertEquals(TtmlColorSource.FALLBACK_NO_COVER, noCover.palette.source)
+        assertTrue(noCover.report.checks.any { it.code == "COLOR_NO_COVER" && it.status == TtmlQaStatus.REVIEW })
+
+        val bad = TtmlStudioEngine.convert(TtmlStudioRequest("just plain text", cover = cover()))
+        assertFalse(bad.report.canExport)
+        assertEquals("", bad.outputTtml)
+    }
+}

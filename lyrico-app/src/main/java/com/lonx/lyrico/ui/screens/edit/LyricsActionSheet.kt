@@ -31,6 +31,7 @@ internal fun LyricsActionSheet(
     onConvertFormat: () -> Unit,
     onOrganizeLyrics: (LyricsOperation) -> Unit,
     onViewPlainLyrics: () -> Unit,
+    onOpenTtmlStudio: () -> Unit,
 ) {
     EditorSheet(
         show = show,
@@ -44,6 +45,7 @@ internal fun LyricsActionSheet(
                     hasLyricsSearchSources, onSearchLyrics, onImportLyrics, hasLyrics,
                     onExportLyrics, onConvertSimplifiedToTraditional, onConvertTraditionalToSimplified,
                     onAdjustOffset, onConvertFormat, onOrganizeLyrics, onViewPlainLyrics,
+                    onOpenTtmlStudio,
                 )
             }
         }
@@ -63,6 +65,7 @@ internal fun LyricsActionItems(
     onConvertFormat: () -> Unit,
     onOrganizeLyrics: (LyricsOperation) -> Unit,
     onViewPlainLyrics: () -> Unit,
+    onOpenTtmlStudio: () -> Unit,
 ) {
     if (hasLyricsSearchSources) {
         ItemMenuAction(
@@ -75,6 +78,10 @@ internal fun LyricsActionItems(
         title = stringResource(R.string.action_import_lyrics), onClick = onImportLyrics,
     )
     if (hasLyrics) {
+        ItemMenuAction(
+            icon = LucideIcons.Convert, tone = PreferenceIconTone.Pink,
+            title = stringResource(R.string.ttml_studio_entry), onClick = onOpenTtmlStudio,
+        )
         ItemMenuAction(
             icon = LucideIcons.FileUp, tone = PreferenceIconTone.Library,
             title = stringResource(R.string.action_export_lyrics), onClick = onExportLyrics,

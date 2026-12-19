@@ -1006,4 +1006,5 @@
     <string name="storage_cache_clear_selected">清理所选</string>
     <string name="storage_cache_clear_confirmation">确定清理所选缓存吗？</string>
     <string name="storage_cache_clearing">正在清理缓存…</string>
+    <string name="ttml_studio_entry">一键转换为我的 TTML 样式（TTML Studio）</string>
 </resources>

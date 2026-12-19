@@ -37,6 +37,7 @@ import com.lonx.audiotag.model.AudioPicture
 import com.lonx.audiotag.model.AudioPictureType
 import com.lonx.audiotag.model.AudioTagData
 import com.lonx.audiotag.model.artistPictureTypes
+import com.lonx.audiotag.model.frontCoverOrFallback
 import com.lonx.audiotag.model.type
 import com.lonx.lyrico.ExternalAudioEditHost
 import com.lonx.lyrico.R
@@ -71,6 +72,7 @@ import com.lonx.lyrico.ui.components.lyrics.LyricsProcessingSheet
 import com.lonx.lyrico.ui.components.poster.ArtistPosterMenu
 import com.lonx.lyrico.ui.components.poster.rememberArtistPosterMenuState
 import com.lonx.lyrico.ui.components.sheet.ExportDestinationBottomSheet
+import com.lonx.lyrico.ui.screens.ttmlstudio.TtmlStudioDialog
 import com.lonx.lyrico.ui.theme.LocalUiEngine
 import com.ramcosta.composedestinations.annotation.Destination
 import com.ramcosta.composedestinations.annotation.RootGraph
@@ -189,6 +191,7 @@ fun EditMetadataScreen(
     var showAddCustomTagDialog by remember { mutableStateOf(false) }
     var lyricsOperation by remember { mutableStateOf(LyricsOperation.CONVERT) }
     var showLyricsProcessingSheet by remember { mutableStateOf(false) }
+    var showTtmlStudio by remember { mutableStateOf(false) }
     var bitmapToCrop by remember { mutableStateOf<Bitmap?>(null) }
     var cropRequest by remember { mutableStateOf<CropRequest>(CropRequest.Cover) }
     var cropTicket by remember { mutableStateOf<PictureEditSession.Ticket?>(null) }
@@ -1091,7 +1094,26 @@ fun EditMetadataScreen(
             showLyricsActionBottomSheet = false
             showPlainLyricsSheet = true
         },
+        onOpenTtmlStudio = {
+            showLyricsActionBottomSheet = false
+            showTtmlStudio = true
+        },
     )
+    if (showTtmlStudio) {
+        TtmlStudioDialog(
+            rawLyrics = editingTagData?.lyrics.orEmpty(),
+            title = editingTagData?.title,
+            artist = editingTagData?.artist,
+            coverBytes = editingTagData?.pictures?.frontCoverOrFallback()?.data,
+            onDismiss = { showTtmlStudio = false },
+            onApply = { transformed ->
+                // Studio writes only the editor's in-memory draft. The existing explicit Save
+                // remains the sole path that writes the user's original audio/lyrics.
+                viewModel.updateTag { copy(lyrics = transformed) }
+                showTtmlStudio = false
+            },
+        )
+    }
     // 歌词文本预览
     var plainLyricsShowRomanization by remember { mutableStateOf(true) }
     var plainLyricsShowTranslation by remember { mutableStateOf(true) }
