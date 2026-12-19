@@ -1,5 +1,6 @@
 package com.lonx.lyrico.domain.song.usecase
 
+import com.lonx.lyrico.data.song.tag.SyncLyrics
 import android.content.IntentSender
 import com.lonx.audiotag.model.AudioTagData
 import com.lonx.lyrico.data.db.entity.SongEntity
@@ -25,8 +26,8 @@ class SaveAudioTagsUseCase(
     )
 
     /** Explicitly authored picture lists may be empty; preserve that deletion intent. */
-    suspend fun overwrite(uri: String, tagData: AudioTagData, picturesAuthored: Boolean = false): SaveAudioTagsResult = invoke(
-        uri, AudioTagMutationFactory.fromAudioTagData(tagData, AudioTagMutationMode.Overwrite, picturesAuthored)
+    suspend fun overwrite(uri: String, tagData: AudioTagData, picturesAuthored: Boolean = false, syncLyrics: SyncLyrics? = null): SaveAudioTagsResult = invoke(
+        uri, AudioTagMutationFactory.fromAudioTagData(tagData, AudioTagMutationMode.Overwrite, picturesAuthored).copy(syncLyrics = syncLyrics)
     )
 
     suspend operator fun invoke(

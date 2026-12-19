@@ -1,6 +1,7 @@
 package com.lonx.lyrico.ui.screens.edit
 
 import android.app.RecoverableSecurityException
+import com.lonx.lyrico.data.song.tag.SyncLyrics
 import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
@@ -87,6 +88,7 @@ data class EditMetadataUiState(
 
     val replayGainCalculateProgress: Float? = null,
     val isEditing: Boolean = false,
+    val syncLyrics: SyncLyrics? = null,
     val fileName: String? = null,
     /**
      * 编辑态封面（只要不为 null，就代表用户替换过封面）
@@ -199,7 +201,17 @@ class EditMetadataViewModel(
                 initialValue = emptyList(),
             )
 
-    fun readMetadata(uriString: String) {
+    fun updateSyncLyrics(index: Int, value: String) {
+        _uiState.update { state ->
+            val sync = state.syncLyrics ?: return@update state
+            if (state.isSaving || index !in sync.draft.indices) return@update state
+            state.copy(isEditing = true, syncLyrics = sync.copy(
+                draft = sync.draft.toMutableList().apply { set(index, value) }
+            ))
+        }
+    }
+
+    fun readMetadata(uriString: String, appContext: Context? = null) {
         if (currentSongUri != uriString) pendingWritePermissionUri = null
         val changedSong = currentSongUri != uriString
         val hadLoadedSong = !changedSong && loadedSongUri == uriString
@@ -214,6 +226,14 @@ class EditMetadataViewModel(
             try {
                 val song = songLibraryRepository.getSongByUri(uriString)
                 val audioTagData = readAudioTagsUseCase(uriString)
+                val sync = withContext(Dispatchers.IO) {
+                    try { appContext?.let { SyncLyrics.read(it, uriString) } }
+                    catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Log.w(TAG, "Cannot inspect SYLT", e)
+                        null
+                    }
+                }
                 currentCoroutineContext().ensureActive()
                 if (!pictures.isCurrent(ticket)) return@launch
                 currentSong = song
@@ -226,6 +246,7 @@ class EditMetadataViewModel(
                     val keepDraft = hadLoadedSong && state.isEditing && state.songInfo?.uriString == uriString
                     state.copy(
                         isEditing = keepDraft,
+                        syncLyrics = if (keepDraft) state.syncLyrics else sync,
                         songInfo = SongInfo(
                             uriString = uriString,
                             tagData = audioTagData
@@ -464,7 +485,8 @@ class EditMetadataViewModel(
                         uri = uriString,
                         tagData = audioTagData,
                         // 用户基于读取到的图片列表改过图（含删空）时，必须把这份列表写下去
-                        picturesAuthored = audioTagData.pictures != state.originalTagData?.pictures
+                        picturesAuthored = audioTagData.pictures != state.originalTagData?.pictures,
+                        syncLyrics = state.syncLyrics?.takeIf { it.changed }
                     )
                 ) {
                     is SaveAudioTagsResult.Success -> {
@@ -479,6 +501,7 @@ class EditMetadataViewModel(
                                 saveSuccess = true,
                                 isEditing = false,
                                 originalTagData = savedTagData,
+                                syncLyrics = state.syncLyrics?.saved(),
                                 editingTagData = savedTagData,
                                 originalCover = savedDisplayCover,
                                 coverUri = savedDisplayCover,

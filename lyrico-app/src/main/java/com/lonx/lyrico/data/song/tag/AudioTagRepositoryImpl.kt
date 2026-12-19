@@ -103,6 +103,7 @@ class AudioTagRepositoryImpl(
                     )
 
                 writableDescriptor.use { descriptor ->
+                    mutation.syncLyrics?.validate(descriptor.fileDescriptor)
                     if (resolved.tags.isNotEmpty()) {
                         stage = "write-tags"
                         val tagsWritten = AudioTagWriter.writeTags(
@@ -131,6 +132,10 @@ class AudioTagRepositoryImpl(
                                 )
                             }
                         }
+                    }
+                    mutation.syncLyrics?.let {
+                        stage = "write-synchronized-lyrics"
+                        it.save(descriptor.fileDescriptor)
                     }
                 }
 

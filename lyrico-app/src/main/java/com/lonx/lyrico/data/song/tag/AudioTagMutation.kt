@@ -9,7 +9,8 @@ data class AudioTagMutation(
     val mode: AudioTagMutationMode,
     val fields: Map<AudioTagFieldKey, FieldMutation> = emptyMap(),
     val customFields: List<CustomTagFieldMutation> = emptyList(),
-    val pictureUpdate: PictureUpdate = PictureUpdate.Unchanged
+    val pictureUpdate: PictureUpdate = PictureUpdate.Unchanged,
+    val syncLyrics: SyncLyrics? = null
 )
 
 enum class AudioTagMutationMode {

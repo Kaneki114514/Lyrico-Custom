@@ -16,7 +16,12 @@ import com.lonx.lyrico.data.editfield.EditFieldRegistry
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
+import com.lonx.lyrico.ui.components.editor.rememberEditorTextFieldState
+import com.lonx.lyrico.ui.components.button.PillButton
+import com.lonx.lyrico.ui.components.button.PillButtonDefaults
+import com.lonx.lyrico.ui.components.button.PillButtonSize
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
@@ -59,6 +64,7 @@ internal class EditMetadataFieldsActions(
     val onDiscRevert: () -> Unit,
     val onSimpleRevert: (EditFieldDefinition, SimpleTextField) -> Unit,
     val onShowLyricsOptions: () -> Unit,
+    val onSyncEdit: (Int, String) -> Unit,
 )
 
 internal fun LazyListScope.editMetadataFieldItems(
@@ -120,7 +126,27 @@ private fun EditMetadataFieldBlock(
             rating = editingTagData?.rating,
             onRatingChange = actions.onRatingChange,
         )
-        definition.code == "lyrics" -> MetadataInputField(
+        definition.code == "lyrics" -> {
+            uiState.syncLyrics?.let { sync ->
+                sync.draft.forEachIndexed { index, text ->
+                    androidx.compose.runtime.key(uiState.songInfo?.uriString, sync.keys[index], index) {
+                        val expanded = remember { mutableStateOf(false) }
+                        val unit = if (sync.keys[index].substringAfter('/').startsWith("2/")) "毫秒" else "帧"
+                        val number = if (sync.draft.size > 1) " ${index + 1}" else ""
+                        MetadataInputField(
+                            label = "同步歌词$number · SYLT（$unit）",
+                            state = rememberEditorTextFieldState(value = text,
+                                onValueChange = { actions.onSyncEdit(index, it) }),
+                            expanded = expanded.value,
+                            onExpandedChange = { expanded.value = it },
+                            textStyle = TagEditorFieldDefaults.compactTextStyle(),
+                            isModified = text != sync.original[index],
+                            onRevert = { actions.onSyncEdit(index, sync.original[index]) },
+                        )
+                    }
+                }
+            }
+            MetadataInputField(
             expanded = definition.code !in state.collapsedFields,
             onExpandedChange = { actions.onFieldExpandedChange(definition.code, it) },
             label = stringResource(R.string.label_lyrics),
@@ -130,17 +156,28 @@ private fun EditMetadataFieldBlock(
             onRevert = actions.onLyricsRevert,
             onCancelUndo = state.fieldUndo.restoreAction(definition.code),
             actionButtons = {
-                val salt = LocalUiEngine.current == UiEngine.SALT
-                val fill = if (salt) SaltTheme.colors.highlight else MiuixTheme.colorScheme.primary
-                val ink = if (salt) SaltTheme.colors.onHighlight else MiuixTheme.colorScheme.onPrimary
-                Box(Modifier.clip(CircleShape).background(fill)
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = actions.onShowLyricsOptions)
-                    .heightIn(min = 48.dp).padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.Text("歌词编辑", color = ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                if (LocalUiEngine.current == UiEngine.SALT) {
+                    PillButton(
+                        text = "歌词编辑",
+                        onClick = actions.onShowLyricsOptions,
+                        colors = PillButtonDefaults.colors(
+                            containerColor = SaltTheme.colors.highlight,
+                            contentColor = SaltTheme.colors.onHighlight,
+                        ),
+                        style = PillButtonDefaults.style(PillButtonSize.Small),
+                    )
+                } else {
+                    Box(Modifier.clip(CircleShape).background(MiuixTheme.colorScheme.primary)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = actions.onShowLyricsOptions)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center) {
+                        top.yukonga.miuix.kmp.basic.Text("歌词编辑", color = MiuixTheme.colorScheme.onPrimary,
+                            fontWeight = FontWeight.Medium, fontSize = 11.sp)
+                    }
                 }
             },
         )
+        }
         definition.code == "track_number" -> MetadataInputField(
             expanded = definition.code !in state.collapsedFields,
             onExpandedChange = { actions.onFieldExpandedChange(definition.code, it) },

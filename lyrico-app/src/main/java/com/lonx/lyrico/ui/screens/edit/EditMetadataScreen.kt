@@ -493,7 +493,7 @@ fun EditMetadataScreen(
         }
     }
 
-    LaunchedEffect(songFileUri) { viewModel.readMetadata(songFileUri) }
+    LaunchedEffect(songFileUri) { viewModel.readMetadata(songFileUri, context.applicationContext) }
 
     LaunchedEffect(uiState.saveSuccess) {
         uiState.saveSuccess?.let { success ->
@@ -853,6 +853,7 @@ fun EditMetadataScreen(
             revertSimpleTextField(definition, field, originalTagData, editingTagData)
         },
         onShowLyricsOptions = { showLyricsActionBottomSheet = true },
+        onSyncEdit = viewModel::updateSyncLyrics,
     )
     val fields: LazyListScope.(@Composable () -> Unit) -> Unit = { replayGainHeader ->
         editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader)
