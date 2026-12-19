@@ -39,3 +39,13 @@
 - UtaTen 页面：<https://utaten.com/>（歌词内容归原权利人/站点；应用只请求用户歌曲对应页面用于读音参考，不内置歌词库、不绕过访问限制）。
 - KANJIDIC2：EDRDG，<https://www.edrdg.org/kanjidic/kanjidic2.xml.gz>；许可为 Creative Commons Attribution-ShareAlike 4.0，原文见 `LICENSES/KANJIDIC2-EDRDG-licence.html`。约 3000 个常用字的多候选读音派生表现在仅用于把已确认的整词读音（UtaTen/人工）分配到逐字时间片；文件头保留 SPDX 与来源，派生表同样按 CC-BY-SA-4.0 提供。
 - 联网失败/空页面不会编造“联网成功”；当前界面不启用自动兜底，手工输入仍是明确的人工来源。
+
+
+## 2026-12-19 实现更新（自动搜索与逐汉字编辑）
+
+- Studio 打开时先访问 UtaTen 歌词搜索页，按歌名/歌手组合检索候选歌词页；只有搜索结果未命中时才尝试旧的 slug URL。用户不再需要先复制具体歌词页 URL。
+- 搜索页结果从公开 HTML 的歌词链接中提取，并逐个尝试解析；单个结果页失效不会中断剩余候选。
+- 歌词 HTML 解析不再假设 Ruby span 的属性顺序固定，并使用嵌套 div 深度匹配完整 lyricBody，降低页面结构变化造成的漏读。
+- 校对列表改为**每个汉字一项**，而不是每个 timed span 一项。UtaTen 给出的整词读音仅在能可靠分配时才分配到单字；无法分配的汉字保持空白、独立显示输入框。
+- 对已由 UtaTen 提供的整词读音，KANJIDIC2 只负责分段对齐；不会作为无来源的单字读音自动填充。
+- 每个汉字的人工输入会合并回其原始 timed span 的 Ruby text；不改变原始歌词字符和 begin/end 时间。
