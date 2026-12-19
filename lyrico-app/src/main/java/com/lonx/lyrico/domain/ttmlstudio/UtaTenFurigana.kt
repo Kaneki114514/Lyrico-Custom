@@ -122,7 +122,7 @@ object UtaTenFurigana {
 
     private fun lyricUrlsFromSearchHtml(html: String, title: String, artist: String): List<String> {
         val anchor = Regex(
-            """<a\\b[^>]*href\\s*=\\s*["']([^"'#]+)["'][^>]*>(.*?)</a>""",
+            """<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>(.*?)</a>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         val candidates = anchor.findAll(html).mapNotNull { match ->
@@ -195,9 +195,9 @@ object UtaTenFurigana {
 
     /** Extract a balanced lyricBody div, including nested divs. */
     private fun lyricBody(html: String): String? {
-        val opening = Regex("""<div\\b[^>]*class\\s*=\\s*["'][^"']*\\blyricBody\\b[^"']*["'][^>]*>""", RegexOption.IGNORE_CASE)
+        val opening = Regex("""<div\b[^>]*class\s*=\s*["'][^"']*\blyricBody\b[^"']*["'][^>]*>""", RegexOption.IGNORE_CASE)
             .find(html) ?: return null
-        val token = Regex("""</?div\\b[^>]*>""", RegexOption.IGNORE_CASE)
+        val token = Regex("""</?div\b[^>]*>""", RegexOption.IGNORE_CASE)
         var depth = 0
         var bodyStart = opening.range.last + 1
         for (match in token.findAll(html, opening.range.first)) {
@@ -212,7 +212,7 @@ object UtaTenFurigana {
     fun entriesFromHtml(html: String): List<JapaneseReadingEntry> {
         val body = lyricBody(html) ?: return emptyList()
         val ruby = Regex(
-            """<span\\b[^>]*class\\s*=\\s*["'][^"']*\\bruby\\b[^"']*["'][^>]*>\\s*<span\\b[^>]*class\\s*=\\s*["'][^"']*\\brb\\b[^"']*["'][^>]*>(.*?)</span>\\s*<span\\b[^>]*class\\s*=\\s*["'][^"']*\\brt\\b[^"']*["'][^>]*>(.*?)</span>\\s*</span>""",
+            """<span\b[^>]*class\s*=\s*["'][^"']*\bruby\b[^"']*["'][^>]*>\s*<span\b[^>]*class\s*=\s*["'][^"']*\brb\b[^"']*["'][^>]*>(.*?)</span>\s*<span\b[^>]*class\s*=\s*["'][^"']*\brt\b[^"']*["'][^>]*>(.*?)</span>\s*</span>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         val counts = linkedMapOf<JapaneseReadingEntry, Int>()
@@ -220,7 +220,7 @@ object UtaTenFurigana {
             val surface = decodeHtml(match.groupValues[1]).trim()
             val reading = decodeHtml(match.groupValues[2]).trim().replace(" ", "").replace("　", "")
             if (surface.isNotEmpty() && JapaneseScript.containsHan(surface) &&
-                surface.none { it == '<' || it == '\\n' } && JapaneseScript.isReading(reading)) {
+                surface.none { it == '<' || it == '\n' } && JapaneseScript.isReading(reading)) {
                 val entry = JapaneseReadingEntry(surface, reading)
                 counts[entry] = (counts[entry] ?: 0) + 1
             }
