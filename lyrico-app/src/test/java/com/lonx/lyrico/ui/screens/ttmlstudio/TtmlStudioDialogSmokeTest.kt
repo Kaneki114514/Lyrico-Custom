@@ -2,9 +2,12 @@ package com.lonx.lyrico.ui.screens.ttmlstudio
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.hasText
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -53,6 +56,46 @@ class TtmlStudioDialogSmokeTest {
             assertTrue(output.contains("tts:color=\"#FFFFFF\""))
             assertFalse(output.contains("tts:ruby=\"container\""))
             assertFalse(output.contains("<span begin=\""))
+        }
+    }
+
+    @Test
+    fun manualColourInputRejectsInvalidHexThenRegeneratesAndAppliesSpecifiedPalette() {
+        var applied: String? = null
+        compose.setContent {
+            TtmlStudioDialog(
+                rawLyrics = "[00:01.00]貴方はどうして",
+                title = null,
+                artist = null,
+                coverBytes = null,
+                onDismiss = {},
+                onApply = { applied = it },
+            )
+        }
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("bad")
+        compose.onNodeWithText("重新生成并检查").performClick()
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodes(hasText("颜色必须填写为 #RRGGBB", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        // Invalid input kept the previous automatic result and did not emit an Apply document.
+        assertTrue(applied == null)
+
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("#AABBCC")
+        compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("#DDEEFF")
+        compose.onNodeWithText("重新生成并检查").performClick()
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("人工指定颜色")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("重新生成并检查").assertIsEnabled()
+        compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            val output = requireNotNull(applied)
+            assertTrue(output.contains("tts:color=\"#AABBCC\""))
+            assertTrue(output.contains("tts:color=\"#DDEEFF\""))
         }
     }
 }
