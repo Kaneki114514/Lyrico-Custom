@@ -402,7 +402,7 @@ internal fun TtmlStudioDialog(
                                             Column(Modifier.weight(1f)) {
                                                 SectionTitle("读音校对")
                                                 Text(
-                                                    "${current.readings.size} 个含汉字片段 · ${current.guessedCount} 处自动兜底 · ${current.readings.count { !it.resolved }} 处待确认",
+                                                    "${current.readings.size} 个汉字 · ${current.guessedCount} 处自动兜底 · ${current.readings.count { !it.resolved }} 处待确认",
                                                     color = MutedInk,
                                                     fontSize = 12.sp,
                                                 )
