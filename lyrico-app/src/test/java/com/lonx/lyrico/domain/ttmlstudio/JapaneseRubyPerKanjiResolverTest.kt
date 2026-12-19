@@ -48,6 +48,22 @@ class JapaneseRubyPerKanjiResolverTest {
     }
 
     @Test
+    fun alignsMixedKanjiAndKanaUsingKanaAnchors() {
+        val result = JapaneseRubyPerKanjiResolver.resolve(
+            lineKey = "L4",
+            lineText = "食べる",
+            leaves = listOf(RubyLeaf("L4:0", "食べる", 0, false, null)),
+            overrides = emptyMap(),
+            onlineEntries = listOf(JapaneseReadingEntry("食べる", "たべる")),
+            bestEffortFallback = false,
+            useOfflineLexicon = false,
+        )
+
+        assertEquals("た", result.readings.single().reading)
+        assertEquals("たべる", result.readingById["L4:0"])
+    }
+
+    @Test
     fun unmatchedKanjiAreExposedAsSeparateEmptyCandidates() {
         val result = JapaneseRubyPerKanjiResolver.resolve(
             lineKey = "L3",
