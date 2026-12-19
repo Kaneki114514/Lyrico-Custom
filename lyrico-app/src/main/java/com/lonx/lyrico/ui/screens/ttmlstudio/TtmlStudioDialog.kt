@@ -324,7 +324,7 @@ internal fun TtmlStudioDialog(
                                             }
                                             if (current.readings.isNotEmpty()) {
                                                 PillButton(
-                                                    text = if (showAllReadings) "只看待确认" else "展开全部",
+                                                    text = if (showAllReadings) "收起读音" else "展开全部",
                                                     onClick = { showAllReadings = !showAllReadings },
                                                     style = PillButtonDefaults.style(PillButtonSize.Large),
                                                 )
@@ -335,7 +335,17 @@ internal fun TtmlStudioDialog(
                                 }
                                 val editable = if (showAllReadings) current.readings else current.readings.filter { !it.resolved }
                                 if (editable.isEmpty()) {
-                                    item("reading-empty") { Text("全部读音已解析；点“展开全部”可逐项人工改写。", color = Positive, fontSize = 13.sp) }
+                                    item("reading-empty") {
+                                        Text(
+                                            if (current.guessedCount > 0) {
+                                                "已自动填入全部假名，其中 ${current.guessedCount} 处为单字兜底，可能有误；点“展开全部”逐项校对。"
+                                            } else {
+                                                "全部读音已自动填充；联网/词典结果仍可能不贴合实际演唱，点“展开全部”可逐项校对。"
+                                            },
+                                            color = if (current.guessedCount > 0) Caution else Positive,
+                                            fontSize = 13.sp,
+                                        )
+                                    }
                                 } else {
                                     items(editable, key = { "reading-${it.id}" }) { item ->
                                         ReadingEditorRow(item, readingDrafts[item.id].orEmpty()) { value ->
