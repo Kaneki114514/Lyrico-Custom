@@ -160,14 +160,14 @@ object TtmlStudioEngine {
         } else if (guessed.isNotEmpty()) {
             checks += TtmlQualityCheck(
                 TtmlQaCategory.RUBY, TtmlQaStatus.REVIEW, "RUBY_BEST_EFFORT_GUESSES",
-                "已填充 ${guessed.size} 处兜底读音，建议校对",
-                "联网词条 ${request.onlineReadings.size} 条与本地词条优先；未命中的汉字按单字音读/训读兜底，不代表实际演唱读音。可逐项修改后重新生成。",
+                "已填充 ${guessed.size} 处备用读音，建议校对",
+                "当前结果包含非 UtaTen 的备用读音；正式界面默认关闭此功能，建议逐项核对。",
             )
         } else {
             checks += TtmlQualityCheck(
                 TtmlQaCategory.RUBY, TtmlQaStatus.PASS, "RUBY_RESOLVED",
                 "读音已解析",
-                "${outcome.readings.size} 个含汉字的逐字片段均已由联网词条（${request.onlineReadings.size} 条）、离线词条或人工输入解析；歌词读音仍需以实际演唱为准",
+                "${outcome.readings.size} 个含汉字的逐字片段均已由 UtaTen 联网词条（${request.onlineReadings.size} 条）或人工输入解析；歌词读音仍需以实际演唱为准",
             )
         }
         if (precision == TtmlTimePrecision.LINE_LEVEL) {
