@@ -50,6 +50,7 @@ class UtaTenFuriganaTest {
     @Test
     fun automaticSearchBuildsUtaTenSearchUrlsWithoutManualLyricUrl() {
         val urls = UtaTenFurigana.searchUrls("正体", "Aimer")
+        assertTrue(urls.any { it.startsWith("https://utaten.com/searchresults.html?") })
         assertTrue(urls.any { it.startsWith("https://utaten.com/search?") })
         assertTrue(urls.any { it.contains("title=%E6%AD%A3%E4%BD%93") })
         assertTrue(urls.any { it.contains("artist=Aimer") })
@@ -70,6 +71,29 @@ class UtaTenFuriganaTest {
         """.trimIndent()
         val entries = UtaTenFurigana.entriesFromHtml(html)
         assertTrue(entries.any { it.surface == "深層" && it.reading == "しんそう" })
+    }
+
+    @Test
+    fun parsesCurrentUtaTenHiraganaContainerWithoutRubyClass() {
+        val html = """
+            <html><body>
+              <div class="medium">
+                <div class="hiragana">
+                  踏<span><span>踏</span><span>ふ</span></span>まれた
+                  <span><span class="rb">花</span><span class="rt" data-nosnippet>はな</span></span>の
+                  <span><span data-x="1">名前</span><span data-x="2">なまえ</span></span>
+                  <br />
+                  <span><span>地</span><span>ち</span></span>に
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val entries = UtaTenFurigana.entriesFromHtml(html)
+        assertTrue(entries.any { it.surface == "踏" && it.reading == "ふ" })
+        assertTrue(entries.any { it.surface == "花" && it.reading == "はな" })
+        assertTrue(entries.any { it.surface == "名前" && it.reading == "なまえ" })
+        assertTrue(entries.any { it.surface == "地" && it.reading == "ち" })
     }
 
     @Test
