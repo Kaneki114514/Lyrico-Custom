@@ -35,7 +35,7 @@ data class LyricColorPalette(
 }
 
 data class TtmlReadingCandidate(
-    /** Stable within one conversion: line key plus the original timed-leaf ordinal (zero based). */
+    /** Stable within one conversion: line key, timed-leaf ordinal, and kanji offset. */
     val id: String,
     val lineKey: String,
     val leafIndex: Int,
