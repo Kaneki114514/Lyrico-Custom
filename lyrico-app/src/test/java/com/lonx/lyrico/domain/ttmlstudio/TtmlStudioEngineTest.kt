@@ -37,7 +37,14 @@ class TtmlStudioEngineTest {
 
     @Test
     fun fullWordTimedTtmlGetsFlatRubyExplicitColorAndPassingReport() {
-        val result = TtmlStudioEngine.convert(TtmlStudioRequest(sample, "テスト曲", "歌手", cover()))
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(sample, "テスト曲", "歌手", cover(), onlineReadings = listOf(
+            JapaneseReadingEntry("貴方", "あなた", listOf("あな", "た")),
+            JapaneseReadingEntry("僕", "ぼく"),
+            JapaneseReadingEntry("心", "こころ"),
+            JapaneseReadingEntry("目を", "めを"),
+            JapaneseReadingEntry("描いた", "かいた"),
+            JapaneseReadingEntry("木陰", "こかげ", listOf("こ", "かげ")),
+        )))
         assertTrue(result.report.canExport)
         assertTrue("unexpected report: ${result.report.checks}", result.report.blockers.isEmpty())
         assertEquals(TtmlTimePrecision.WORD_LEVEL, result.timePrecision)
@@ -87,7 +94,7 @@ class TtmlStudioEngineTest {
         val fixed = TtmlStudioEngine.convert(
             TtmlStudioRequest(
                 unknown, "テスト曲", "歌手", cover(),
-                readingOverrides = mapOf("L2:0" to "まぶ"),
+                readingOverrides = mapOf("L2:0:k0" to "まぶ"),
                 bestEffortReadings = false,
             )
         )
@@ -97,7 +104,7 @@ class TtmlStudioEngineTest {
     }
 
     @Test
-    fun latestUserRequestedModeFillsUnknownKanjiWithEditableBestEffortReading() {
+    fun unknownKanjiStaysEmptyUntilUtaTenOrManualReadingIsProvided() {
         val unknown = sample.replace("貴方", "眩")
         val result = TtmlStudioEngine.convert(TtmlStudioRequest(unknown, "テスト曲", "歌手", cover()))
         assertEquals(0, result.unresolvedCount)
@@ -151,9 +158,9 @@ class TtmlStudioEngineTest {
         )
         val result = TtmlStudioEngine.convert(TtmlStudioRequest(raw, onlineReadings = pairs))
         assertTrue(result.report.canExport)
-        assertEquals("しょうたい", result.readings.single { it.base == "正体" }.reading)
-        assertEquals("しんそう", result.readings.single { it.base == "深層" }.reading)
-        assertEquals("しんり", result.readings.single { it.base == "心理" }.reading)
+        assertEquals("しょうたい", result.readings.filter { it.lineKey == "L1" && it.base in setOf("正", "体") }.joinToString("") { it.reading.orEmpty() })
+        assertEquals("しんそう", result.readings.filter { it.base in setOf("深", "層") }.joinToString("") { it.reading.orEmpty() })
+        assertEquals("しんり", result.readings.filter { it.base in setOf("心", "理") }.joinToString("") { it.reading.orEmpty() })
         assertEquals(0, result.guessedCount)
         assertEquals(5, result.rubyCount)
         assertTrue(result.outputTtml.contains(">しょうたい</span>"))
@@ -290,10 +297,14 @@ class TtmlStudioEngineTest {
     @Test
     fun enhancedLrcUsesRealWordSpansAndWordInsideOneLexiconEntryIsSplitReliably() {
         val enhanced = "[00:01.00]<00:01.00>貴方<00:01.40>は<00:01.60>僕<00:01.90>に<00:02.10>心<00:02.70>を"
-        val result = TtmlStudioEngine.convert(TtmlStudioRequest(enhanced, cover = cover()))
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(enhanced, cover = cover(), onlineReadings = listOf(
+            JapaneseReadingEntry("貴方", "あなた", listOf("あな", "た")),
+            JapaneseReadingEntry("僕", "ぼく"),
+            JapaneseReadingEntry("心", "こころ"),
+        )))
         assertTrue("unexpected blockers: ${result.report.blockers}", result.report.canExport)
         assertEquals(TtmlTimePrecision.WORD_LEVEL, result.timePrecision)
-        assertTrue(result.readings.any { it.base == "貴方" && it.reading == "あなた" })
+        assertEquals("あなた", result.readings.filter { it.base in setOf("貴", "方") }.joinToString("") { it.reading.orEmpty() })
         assertTrue(result.readings.any { it.base == "心" && it.reading == "こころ" })
         assertEquals(3, result.rubyCount)
         assertTrue(result.report.checks.any { it.code == "TIMELINE_WORD_LEVEL" && it.status == TtmlQaStatus.PASS })
@@ -305,7 +316,9 @@ class TtmlStudioEngineTest {
     @Test
     fun enhancedLrcWordSplitAcrossTwoTimedSpansUsesExplicitPerCharacterReading() {
         val enhanced = "[00:01.00]<00:01.00>迷<00:01.40>路<00:01.90>だ<00:02.30>け"
-        val result = TtmlStudioEngine.convert(TtmlStudioRequest(enhanced, cover = cover()))
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(enhanced, cover = cover(), onlineReadings = listOf(
+            JapaneseReadingEntry("迷路", "めいろ", listOf("めい", "ろ")),
+        )))
         assertTrue(result.report.canExport)
         assertEquals(TtmlTimePrecision.WORD_LEVEL, result.timePrecision)
         assertEquals(2, result.rubyCount)
@@ -359,7 +372,8 @@ class TtmlStudioEngineTest {
               </div></body>
             </tt>
         """.trimIndent()
-        val result = TtmlStudioEngine.convert(TtmlStudioRequest(raw, "アルジャーノン", "ヨルシカ", cover()))
+        val result = TtmlStudioEngine.convert(TtmlStudioRequest(raw, "アルジャーノン", "ヨルシカ", cover(),
+            onlineReadings = listOf(JapaneseReadingEntry("貴方", "あなた", listOf("あな", "た")))))
         assertTrue(result.report.canExport)
         assertEquals(setOf("L4"), result.readings.map { it.lineKey }.toSet())
         assertEquals(1, result.rubyCount)
