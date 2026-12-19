@@ -87,6 +87,7 @@ object TtmlStudioEngine {
             readingOverrides = request.readingOverrides,
             onlineReadings = request.onlineReadings,
             bestEffortReadings = request.bestEffortReadings,
+            offlineReadingsEnabled = request.offlineReadingsEnabled,
         )
         val output = TtmlXml.write(editedDocument)
         // Parse the exact bytes that the caller will export; never certify a detached DOM.

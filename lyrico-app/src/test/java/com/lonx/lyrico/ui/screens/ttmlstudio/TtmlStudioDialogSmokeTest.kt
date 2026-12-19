@@ -79,7 +79,7 @@ class TtmlStudioDialogSmokeTest {
             compose.onAllNodes(hasText("转换概览")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("前景色 #RRGGBB"))
-        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("bad")
+        compose.onAllNodes(hasSetTextAction() and hasText("#FFFFFF"))[0].performTextReplacement("bad")
         compose.onNodeWithText("重新生成并检查").performClick()
         compose.waitForIdle()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("颜色必须填写为 #RRGGBB", substring = true))
@@ -88,8 +88,8 @@ class TtmlStudioDialogSmokeTest {
         assertTrue(applied == null)
 
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("前景色 #RRGGBB"))
-        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("#AABBCC")
-        compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("#DDEEFF")
+        compose.onAllNodes(hasSetTextAction() and hasText("bad"))[0].performTextReplacement("#AABBCC")
+        compose.onAllNodes(hasSetTextAction() and hasText("#FFFFFF"))[0].performTextReplacement("#DDEEFF")
         compose.onNodeWithText("重新生成并检查").performClick()
         compose.waitUntil(timeoutMillis = 30_000) {
             compose.onAllNodes(hasText("人工指定颜色")).fetchSemanticsNodes().isNotEmpty()
@@ -104,7 +104,7 @@ class TtmlStudioDialogSmokeTest {
     }
 
     @Test
-    fun automaticFallbackReadingCanBeEditedInUiRegeneratedAndAppliedAsFlatRuby() {
+    fun unresolvedReadingCanBeEnteredInUiRegeneratedAndAppliedAsFlatRuby() {
         val ttml = """
             <?xml version="1.0" encoding="utf-8"?>
             <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
@@ -132,7 +132,7 @@ class TtmlStudioDialogSmokeTest {
         compose.onNodeWithText("展开全部").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0  眩"))
         compose.onNodeWithText("L1:0  眩").assertExists()
-        compose.onNodeWithText("自动兜底 · 建议校对").assertExists()
+        compose.onNodeWithText("UtaTen 未提供此词读音，请手动填写或粘贴正确网页").assertExists()
 
         // After scrolling, the reading editor is the last editable field visible in the lazy list.
         val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
@@ -182,7 +182,7 @@ class TtmlStudioDialogSmokeTest {
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
         compose.onNodeWithText("展开全部").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0  眩"))
-        compose.onNodeWithText("自动兜底 · 建议校对").assertExists()
+        compose.onNodeWithText("UtaTen 未提供此词读音，请手动填写或粘贴正确网页").assertExists()
         val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
         assertTrue(editableFields.isNotEmpty())
         compose.onAllNodes(hasSetTextAction())[editableFields.lastIndex].performTextReplacement("まぶ")

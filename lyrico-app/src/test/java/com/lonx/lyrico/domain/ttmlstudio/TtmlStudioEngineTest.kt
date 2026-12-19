@@ -147,6 +147,7 @@ class TtmlStudioEngineTest {
             JapaneseReadingEntry("不明", "ふめい"),
             JapaneseReadingEntry("深層", "しんそう"),
             JapaneseReadingEntry("心理", "しんり"),
+            JapaneseReadingEntry("正面", "しょうめん"),
         )
         val result = TtmlStudioEngine.convert(TtmlStudioRequest(raw, onlineReadings = pairs))
         assertTrue(result.report.canExport)
@@ -161,12 +162,54 @@ class TtmlStudioEngineTest {
         // The no-kana line got Ruby while its original visible text stayed intact.
         assertEquals("深層心理", result.previewLines.single { it.lineKey == "L2" }.original)
 
-        // Even if the phone cannot reach UtaTen, these common screenshot words keep its readings.
-        val offline = TtmlStudioEngine.convert(TtmlStudioRequest(raw))
-        assertEquals("しょうたい", offline.readings.single { it.base == "正体" }.reading)
-        assertEquals("しんそう", offline.readings.single { it.base == "深層" }.reading)
-        assertEquals("しんり", offline.readings.single { it.base == "心理" }.reading)
-        assertEquals(0, offline.guessedCount)
+        // Latest UI policy: no local/offline auto readings when online lookup failed.
+        val offline = TtmlStudioEngine.convert(
+            TtmlStudioRequest(raw, bestEffortReadings = false, offlineReadingsEnabled = false)
+        )
+        assertTrue(offline.readings.isNotEmpty())
+        assertTrue(offline.readings.none { it.resolved })
+        assertEquals(0, offline.rubyCount)
+        assertFalse(offline.outputTtml.contains("tts:ruby=\"container\""))
+    }
+
+    @Test
+    fun wordReadingIsPartitionedAcrossPerCharacterTimedSpansLikeOriginalAppleTtml() {
+        val raw = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal" /></metadata></head>
+              <body><div>
+                <p begin="00:00:01.000" end="00:00:02.000" itunes:key="L1"><span begin="00:00:01.000" end="00:00:01.100">焦</span><span begin="00:00:01.100" end="00:00:01.200">燥</span><span begin="00:00:01.200" end="00:00:01.300">の</span><span begin="00:00:01.300" end="00:00:01.400">正</span><span begin="00:00:01.400" end="00:00:01.500">体</span><span begin="00:00:01.500" end="00:00:01.600">は</span><span begin="00:00:01.600" end="00:00:01.700">不</span><span begin="00:00:01.700" end="00:00:02.000">明</span></p>
+                <p begin="00:00:03.000" end="00:00:04.000" itunes:key="L2"><span begin="00:00:03.000" end="00:00:03.250">深</span><span begin="00:00:03.250" end="00:00:03.500">層</span><span begin="00:00:03.500" end="00:00:03.750">心</span><span begin="00:00:03.750" end="00:00:04.000">理</span></p>
+                <p begin="00:00:05.000" end="00:00:06.000" itunes:key="L3"><span begin="00:00:05.000" end="00:00:05.250">正</span><span begin="00:00:05.250" end="00:00:05.500">面</span><span begin="00:00:05.500" end="00:00:06.000">は</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val pairs = listOf(
+            JapaneseReadingEntry("焦燥", "しょうそう"),
+            JapaneseReadingEntry("正体", "しょうたい"),
+            JapaneseReadingEntry("不明", "ふめい"),
+            JapaneseReadingEntry("深層", "しんそう"),
+            JapaneseReadingEntry("心理", "しんり"),
+            JapaneseReadingEntry("正面", "しょうめん"),
+        )
+        val online = TtmlStudioEngine.convert(TtmlStudioRequest(raw, onlineReadings = pairs))
+        assertTrue(online.report.canExport)
+        assertEquals("しょう", online.readings.single { it.base == "正" && it.lineKey == "L1" }.reading)
+        assertEquals("たい", online.readings.single { it.lineKey == "L1" && it.leafIndex == 4 }.reading)
+        assertEquals("しん", online.readings.single { it.lineKey == "L2" && it.leafIndex == 0 }.reading)
+        assertEquals("そう", online.readings.single { it.lineKey == "L2" && it.leafIndex == 1 }.reading)
+        assertEquals("しん", online.readings.single { it.lineKey == "L2" && it.leafIndex == 2 }.reading)
+        assertEquals("り", online.readings.single { it.lineKey == "L2" && it.leafIndex == 3 }.reading)
+        assertEquals("しょう", online.readings.single { it.lineKey == "L3" && it.leafIndex == 0 }.reading)
+        assertEquals("めん", online.readings.single { it.lineKey == "L3" && it.leafIndex == 1 }.reading)
+
+        val offline = TtmlStudioEngine.convert(
+            TtmlStudioRequest(raw, bestEffortReadings = false, offlineReadingsEnabled = false)
+        )
+        assertTrue(offline.readings.isNotEmpty())
+        assertTrue(offline.readings.none { it.resolved })
+        assertEquals(0, offline.rubyCount)
     }
 
     @Test

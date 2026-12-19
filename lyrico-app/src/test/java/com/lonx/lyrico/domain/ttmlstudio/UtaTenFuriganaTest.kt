@@ -46,4 +46,12 @@ class UtaTenFuriganaTest {
         assertTrue(cleaned.any { it.startsWith("https://utaten.com/lyric/%E8%8C%B6%E5%A4%AA/%E3%81%A0%E3%82%93%E3%81%94") })
         assertTrue(UtaTenFurigana.candidateUrls("1", " ").isEmpty())
     }
+
+    @Test
+    fun manualUrlAcceptsOnlyUtaTenLyricOrSearchPages() {
+        assertTrue(UtaTenFurigana.lookupUrl("https://evil.example/lyric/x").error!!.contains("仅支持"))
+        assertTrue(UtaTenFurigana.lookupUrl("http://utaten.com/lyric/x").error!!.contains("仅支持"))
+        assertTrue(UtaTenFurigana.lookupUrl("https://utaten.com/artist/123/").error!!.contains("歌词页或搜索结果页"))
+        assertTrue(UtaTenFurigana.lookupUrl("not a url").error!!.contains("格式不正确"))
+    }
 }

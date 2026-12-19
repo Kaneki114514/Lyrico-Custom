@@ -30,6 +30,12 @@ internal suspend fun lookupUtaTenWithWebView(
     return null
 }
 
+internal suspend fun lookupUtaTenFromUrlWithWebView(context: Context, url: String): UtaTenLookup? {
+    val html = withTimeoutOrNull(20_000) { loadPublicHtml(context, url) } ?: return null
+    val entries = UtaTenFurigana.entriesFromHtml(html)
+    return if (entries.isEmpty()) null else UtaTenLookup(entries, url, url)
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 private suspend fun loadPublicHtml(context: Context, url: String): String? =
     suspendCancellableCoroutine { continuation ->

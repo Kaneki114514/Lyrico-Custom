@@ -117,4 +117,5 @@ data class TtmlStudioRequest(
     val previewBackgroundHex: String = LyricColorPalette.DEFAULT_PREVIEW_BACKGROUND,
     val onlineReadings: List<JapaneseReadingEntry> = emptyList(),
     val bestEffortReadings: Boolean = true,
+    val offlineReadingsEnabled: Boolean = true,
 )

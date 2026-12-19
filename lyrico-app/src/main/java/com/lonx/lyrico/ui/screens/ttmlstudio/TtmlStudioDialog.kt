@@ -143,6 +143,7 @@ internal fun TtmlStudioDialog(
     var exportMessage by remember { mutableStateOf<String?>(null) }
     var pendingExportTtml by remember { mutableStateOf<String?>(null) }
     var onlineLookup by remember { mutableStateOf<UtaTenLookup?>(null) }
+    var manualUtaTenUrl by remember { mutableStateOf("") }
     var networkAttempt by remember { mutableStateOf(0) }
 
     val sourceKey = listOf(rawLyrics, title.orEmpty(), artist.orEmpty(), coverBytes?.contentHashCode() ?: 0).hashCode()
@@ -175,6 +176,8 @@ internal fun TtmlStudioDialog(
                     artist = artist,
                     cover = cover,
                     onlineReadings = lookup.entries,
+                    bestEffortReadings = false,
+                    offlineReadingsEnabled = false,
                 )
             )
         }
@@ -213,6 +216,8 @@ internal fun TtmlStudioDialog(
                         manualForegroundHex = foreground,
                         manualGlowHex = glow,
                         onlineReadings = onlineLookup?.entries.orEmpty(),
+                        bestEffortReadings = false,
+                        offlineReadingsEnabled = false,
                     )
                 )
             }
@@ -271,6 +276,31 @@ internal fun TtmlStudioDialog(
         )
     }
 
+    fun parseManualUtaTenUrl() {
+        val url = manualUtaTenUrl.trim()
+        if (busy || url.isBlank()) return
+        busy = true
+        message = null
+        scope.launch {
+            var lookup = withContext(Dispatchers.IO) {
+                val configured = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull()
+                if (configured != null) UtaTenFurigana.lookupUrl(url, configured) else UtaTenFurigana.lookupUrl(url)
+            }
+            if (!lookup.successful) {
+                lookupUtaTenFromUrlWithWebView(context, url)?.let { lookup = it }
+            }
+            if (lookup.successful) {
+                onlineLookup = lookup
+                busy = false
+                recompute(false)
+            } else {
+                onlineLookup = lookup
+                message = "手动网页解析失败：${lookup.error ?: "未找到假名"}"
+                busy = false
+            }
+        }
+    }
+
     val current = result
     val look = studioLook()
     val materialScheme = if (isDarkTheme) {
@@ -316,7 +346,7 @@ internal fun TtmlStudioDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("美化 TTML", color = look.text, fontWeight = FontWeight.Bold, fontSize = 23.sp)
+                            Text("编辑 TTML", color = look.text, fontWeight = FontWeight.Bold, fontSize = 23.sp)
                             Text("让歌词带上注音与配色", color = look.muted, fontSize = 13.sp)
                         }
                         PillButton(
@@ -349,7 +379,12 @@ internal fun TtmlStudioDialog(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 item("summary") {
-                                    StudioSummary(current, message, onlineLookup, busy) { networkAttempt++ }
+                                    StudioSummary(
+                                        current, message, onlineLookup, busy,
+                                        manualUrl = manualUtaTenUrl,
+                                        onManualUrlChange = { manualUtaTenUrl = it },
+                                        onParseManualUrl = ::parseManualUtaTenUrl,
+                                    ) { networkAttempt++ }
                                 }
                                 item("color-editor") {
                                     ColorEditor(current, foregroundDraft, glowDraft, onForeground = { foregroundDraft = it }, onGlow = { glowDraft = it })
@@ -380,7 +415,7 @@ internal fun TtmlStudioDialog(
                                                 )
                                             }
                                         }
-                                        Text("优先使用联网注音和本地词条；没命中的汉字会自动填单字读音，可能有误。点“展开全部”逐项改成你听到的读音，再点“重新生成并检查”。", color = MutedInk, fontSize = 12.sp)
+                                        Text("只采用 UtaTen 联网读音；未提供的汉字保持待确认，不再使用本地离线假名。可手动填写，或在上方粘贴 UtaTen 歌词页解析。改完可直接点“应用到歌词草稿”或导出。", color = MutedInk, fontSize = 12.sp)
                                     }
                                 }
                                 val editable = if (showAllReadings) current.readings else current.readings.filter { !it.resolved }
@@ -388,9 +423,9 @@ internal fun TtmlStudioDialog(
                                     item("reading-empty") {
                                         Text(
                                             if (current.guessedCount > 0) {
-                                                "已自动填入全部假名，其中 ${current.guessedCount} 处为单字兜底，可能有误；点“展开全部”逐项校对。"
+                                                "已从 UtaTen 填入全部读音；仍可点“展开全部”逐项校对。"
                                             } else {
-                                                "全部读音已自动填充；联网/词典结果仍可能不贴合实际演唱，点“展开全部”可逐项校对。"
+                                                "全部读音已由 UtaTen 填充；仍可能不贴合实际演唱，点“展开全部”可逐项校对。"
                                             },
                                             color = if (current.guessedCount > 0) Caution else Positive,
                                             fontSize = 13.sp,
@@ -474,6 +509,9 @@ private fun StudioSummary(
     message: String?,
     lookup: UtaTenLookup?,
     busy: Boolean,
+    manualUrl: String,
+    onManualUrlChange: (String) -> Unit,
+    onParseManualUrl: () -> Unit,
     onRetryOnline: () -> Unit,
 ) {
     val look = studioLook()
@@ -506,17 +544,37 @@ private fun StudioSummary(
         Text(
             when {
                 lookup?.successful == true -> "联网假名：UtaTen 获取 ${lookup.entries.size} 条读音（仍可能不贴合实际演唱）"
-                lookup?.error != null -> "未取得联网注音：${lookup.error}。已用本地词条/单字兜底填满；可点下方重试。"
+                lookup?.error != null -> "未取得联网注音：${lookup.error}。已停止自动注音，不再使用本地离线兜底；未确认汉字可在下方手动填写或粘贴网页解析。"
                 else -> "正在获取联网注音…"
             },
             color = if (lookup?.successful == true) Positive else Caution,
             fontSize = 12.sp,
         )
+        if (lookup?.successful == true && !lookup.sourceUrl.isNullOrBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text("使用网页：${lookup.sourceUrl}", color = MutedInk, fontSize = 11.sp)
+        }
         Spacer(Modifier.height(6.dp))
         PillButton(
             text = "重新联网获取假名",
             onClick = onRetryOnline,
             enabled = !busy,
+            style = PillButtonDefaults.style(PillButtonSize.Large),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text("也可以在浏览器中搜索歌曲，把 UtaTen 歌词页链接粘贴到这里：", color = MutedInk, fontSize = 12.sp)
+        OutlinedTextField(
+            value = manualUrl,
+            onValueChange = onManualUrlChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("https://utaten.com/lyric/…", fontSize = 12.sp) },
+        )
+        Spacer(Modifier.height(5.dp))
+        PillButton(
+            text = "解析网页假名",
+            onClick = onParseManualUrl,
+            enabled = !busy && manualUrl.isNotBlank(),
             style = PillButtonDefaults.style(PillButtonSize.Large),
         )
         if (message != null) {

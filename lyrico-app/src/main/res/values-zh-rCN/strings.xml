@@ -1006,7 +1006,7 @@
     <string name="storage_cache_clear_selected">清理所选</string>
     <string name="storage_cache_clear_confirmation">确定清理所选缓存吗？</string>
     <string name="storage_cache_clearing">正在清理缓存…</string>
-    <string name="ttml_studio_entry">美化 TTML</string>
+    <string name="ttml_studio_entry">编辑 TTML</string>
     <string name="action_batch_apply_ttml_lyrics">全部应用我的 TTML 歌词</string>
     <string name="batch_apply_ttml_confirmation">已读取一份 TTML 文件。接下来会把这份歌词写入所选的 %1$d 首歌并修改音频文件，其他标签保持不变。继续吗？</string>
 </resources>

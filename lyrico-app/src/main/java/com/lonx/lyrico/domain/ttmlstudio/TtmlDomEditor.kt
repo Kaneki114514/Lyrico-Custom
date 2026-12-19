@@ -47,6 +47,7 @@ internal object TtmlDomEditor {
         readingOverrides: Map<String, String>,
         onlineReadings: List<JapaneseReadingEntry> = emptyList(),
         bestEffortReadings: Boolean = true,
+        offlineReadingsEnabled: Boolean = true,
     ): DomEditOutcome {
         ensureNamespace(document.documentElement)
         ensureFuriganaStyle(document, palette)
@@ -102,6 +103,7 @@ internal object TtmlDomEditor {
                 readingOverrides,
                 onlineReadings,
                 bestEffortReadings,
+                offlineReadingsEnabled,
             )
             japaneseLineCount++
             readings += resolution.readings

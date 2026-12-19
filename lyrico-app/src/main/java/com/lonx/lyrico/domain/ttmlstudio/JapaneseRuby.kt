@@ -206,29 +206,13 @@ object JapaneseReadingLexicon {
         JapaneseReadingEntry("思う", "おもう"),
         JapaneseReadingEntry("言う", "いう"),
         JapaneseReadingEntry("呼ぶ", "よぶ"),
-        // Common lyric words confirmed against UtaTen's public ruby for MOB CHOIR "1".
-        // Keeping the full four-kanji compound handles adjacent-kanji boundaries even without net.
-        JapaneseReadingEntry("青春", "せいしゅん"),
-        JapaneseReadingEntry("焦燥", "しょうそう"),
-        JapaneseReadingEntry("正体", "しょうたい"),
-        JapaneseReadingEntry("不明", "ふめい"),
-        JapaneseReadingEntry("感情", "かんじょう"),
-        JapaneseReadingEntry("並走", "へいそう"),
-        JapaneseReadingEntry("足掻", "あが"),
-        JapaneseReadingEntry("深層心理", "しんそうしんり", listOf("しん", "そう", "しん", "り")),
-        JapaneseReadingEntry("深層", "しんそう"),
-        JapaneseReadingEntry("心理", "しんり"),
-        JapaneseReadingEntry("正面", "しょうめん"),
-        JapaneseReadingEntry("対峙", "たいじ"),
-        JapaneseReadingEntry("想念", "そうねん"),
-        JapaneseReadingEntry("誰", "だれ"),
-        JapaneseReadingEntry("憂い", "うれい"),
     ).sortedByDescending { it.surface.length }
 
     fun findLongestAt(
         surface: String,
         index: Int,
         onlineEntries: List<JapaneseReadingEntry> = emptyList(),
+        useOfflineLexicon: Boolean = true,
     ): JapaneseReadingEntry? {
         fun matches(entry: JapaneseReadingEntry, enforceBoundary: Boolean): Boolean {
             if (!surface.startsWith(entry.surface, index)) return false
@@ -244,8 +228,16 @@ object JapaneseReadingLexicon {
         // UtaTen's rb/rt spans are already word-segmented by the site, so adjacent pairs such as
         // 深層 + 心理 must be accepted even though the whole run is kanji.
         val online = onlineEntries.filter { matches(it, enforceBoundary = false) }.maxByOrNull { it.surface.length }
-        val offline = entries.firstOrNull { matches(it, enforceBoundary = true) }
-        return if (online != null && (offline == null || online.surface.length >= offline.surface.length)) online else offline
+        val offline = if (useOfflineLexicon) entries.firstOrNull { matches(it, enforceBoundary = true) } else null
+        return if (online != null && (offline == null || online.surface.length >= offline.surface.length)) {
+            // Same word/reading: keep manually curated per-character segments while the online
+            // source still wins for the reading itself.
+            if (online.segments == null && offline != null && offline.surface == online.surface &&
+                offline.reading == online.reading && offline.segments != null) online.copy(segments = offline.segments)
+            else online
+        } else {
+            offline
+        }
     }
 }
 
@@ -270,6 +262,7 @@ internal object JapaneseRubyResolver {
         overrides: Map<String, String>,
         onlineEntries: List<JapaneseReadingEntry> = emptyList(),
         bestEffortFallback: Boolean = true,
+        useOfflineLexicon: Boolean = true,
     ): RubyResolution {
         val candidates = mutableListOf<TtmlReadingCandidate>()
         val resolved = linkedMapOf<String, String>()
@@ -280,7 +273,7 @@ internal object JapaneseRubyResolver {
 
         var index = 0
         while (index < chars.size) {
-            val entry = JapaneseReadingLexicon.findLongestAt(lineText, index, onlineEntries)
+            val entry = JapaneseReadingLexicon.findLongestAt(lineText, index, onlineEntries, useOfflineLexicon)
             if (entry == null) {
                 index++
                 continue
@@ -299,11 +292,27 @@ internal object JapaneseRubyResolver {
                 }
             } else {
                 aligned.runs.forEach { run ->
-                    val value = run.reading to (index + run.start)
-                    for (pos in (index + run.start)..(index + run.endInclusive)) {
-                        if (!covered[pos]) {
-                            runAt[pos] = value
-                            covered[pos] = true
+                    val hanSurface = entry.surface.substring(run.start, run.endInclusive + 1)
+                    val pieces = if (hanSurface.all(JapaneseScript::isHan)) {
+                        KanjiFallbackReading.segmentWord(hanSurface, run.reading)
+                    } else {
+                        null
+                    }
+                    if (pieces != null) {
+                        pieces.forEachIndexed { offset, piece ->
+                            val pos = index + run.start + offset
+                            if (!covered[pos] && piece.isNotEmpty()) {
+                                segmentAt[pos] = piece
+                                covered[pos] = true
+                            }
+                        }
+                    } else {
+                        val value = run.reading to (index + run.start)
+                        for (pos in (index + run.start)..(index + run.endInclusive)) {
+                            if (!covered[pos]) {
+                                runAt[pos] = value
+                                covered[pos] = true
+                            }
                         }
                     }
                 }
@@ -355,7 +364,11 @@ internal object JapaneseRubyResolver {
                     base = leaf.text,
                     reading = null,
                     resolved = false,
-                    reason = if (override != null) "手动读音必须仅包含假名" else "离线词典未覆盖，需人工确认读音",
+                    reason = when {
+                        override != null -> "手动读音必须仅包含假名"
+                        !useOfflineLexicon -> "UtaTen 未提供此词读音，请手动填写或粘贴正确网页"
+                        else -> "离线词典未覆盖，需人工确认读音"
+                    },
                 )
             }
         }
