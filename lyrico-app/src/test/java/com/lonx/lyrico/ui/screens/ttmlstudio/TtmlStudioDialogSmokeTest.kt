@@ -130,9 +130,9 @@ class TtmlStudioDialogSmokeTest {
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
         compose.onNodeWithText("展开全部").performClick()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0  眩"))
-        compose.onNodeWithText("L1:0  眩").assertExists()
-        compose.onNodeWithText("UtaTen 未提供此词读音，请手动填写或粘贴正确网页").assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0:k0  眩"))
+        compose.onNodeWithText("L1:0:k0  眩").assertExists()
+        compose.onNodeWithText("UtaTen 未提供此汉字的可分配读音，请单独填写").assertExists()
 
         // After scrolling, the reading editor is the last editable field visible in the lazy list.
         val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
@@ -181,8 +181,8 @@ class TtmlStudioDialogSmokeTest {
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
         compose.onNodeWithText("展开全部").performClick()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0  眩"))
-        compose.onNodeWithText("UtaTen 未提供此词读音，请手动填写或粘贴正确网页").assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1:0:k0  眩"))
+        compose.onNodeWithText("UtaTen 未提供此汉字的可分配读音，请单独填写").assertExists()
         val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
         assertTrue(editableFields.isNotEmpty())
         compose.onAllNodes(hasSetTextAction())[editableFields.lastIndex].performTextReplacement("まぶ")
