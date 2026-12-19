@@ -45,6 +45,8 @@ data class TtmlReadingCandidate(
     val manual: Boolean = false,
     val bestEffortGuess: Boolean = false,
     val reason: String? = null,
+    /** Original timed leaf that receives the concatenated per-kanji Ruby reading. */
+    val sourceLeafId: String? = null,
 )
 
 data class TtmlPreviewRuby(
