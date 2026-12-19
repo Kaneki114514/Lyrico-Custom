@@ -48,6 +48,31 @@ class UtaTenFuriganaTest {
     }
 
     @Test
+    fun automaticSearchBuildsUtaTenSearchUrlsWithoutManualLyricUrl() {
+        val urls = UtaTenFurigana.searchUrls("正体", "Aimer")
+        assertTrue(urls.any { it.startsWith("https://utaten.com/search?") })
+        assertTrue(urls.any { it.contains("title=%E6%AD%A3%E4%BD%93") })
+        assertTrue(urls.any { it.contains("artist=Aimer") })
+    }
+
+    @Test
+    fun parsesRubyWhenAttributesAndNestedDivsVary() {
+        val html = """
+            <html><body>
+              <div id="outer">
+                <div class="layout lyricBody main">
+                  <div class="line">
+                    <span data-x="1" class="ruby"><span data-x="2" class="rb">深層</span><span class="rt" data-nosnippet>しんそう</span></span>
+                  </div>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val entries = UtaTenFurigana.entriesFromHtml(html)
+        assertTrue(entries.any { it.surface == "深層" && it.reading == "しんそう" })
+    }
+
+    @Test
     fun manualUrlAcceptsOnlyUtaTenLyricOrSearchPages() {
         assertTrue(UtaTenFurigana.lookupUrl("https://evil.example/lyric/x").error!!.contains("仅支持"))
         assertTrue(UtaTenFurigana.lookupUrl("http://utaten.com/lyric/x").error!!.contains("仅支持"))
