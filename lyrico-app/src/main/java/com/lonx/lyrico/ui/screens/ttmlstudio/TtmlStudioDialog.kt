@@ -169,10 +169,15 @@ internal fun TtmlStudioDialog(
             TtmlStudioEngine.convert(TtmlStudioRequest(rawLyrics, title, artist, cover))
         }
         val lines = baseline.previewLines.map { it.original }
-        if (networkAttempt == 0 && title?.isNotBlank() == true) {
+        if (networkAttempt == 0) {
             result = baseline
             readingDrafts = baseline.readings.associate { it.id to it.reading.orEmpty() }
             automaticReadings = readingDrafts
+            coverPalette = baseline.palette
+            foregroundDraft = baseline.palette.foregroundHex
+            glowDraft = baseline.palette.glowHex
+            busy = false
+            return@LaunchedEffect
         }
         var lookup = withContext(Dispatchers.IO) {
             // Reuse Lyrico's configured proxy/network client when the real app is running.
@@ -434,7 +439,7 @@ internal fun TtmlStudioDialog(
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                         .clip(RoundedCornerShape(18.dp)).background(ink.copy(alpha = 0.075f)).padding(4.dp)) {
-                        listOf(1 to "歌词", 0 to "校对", 2 to "配色", 3 to "检查").forEach { (index, label) ->
+                        listOf(1 to "歌词", 0 to "假名", 2 to "配色", 3 to "检查").forEach { (index, label) ->
                             Box(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
                                 .background(if (tab == index) look.accent else Color.Transparent)
                                 .clickable(enabled = !busy) {
@@ -486,6 +491,14 @@ internal fun TtmlStudioDialog(
                                 }
                             }
                         } else if (tab == 0) {
+                            item("lookup") {
+                                StudioCard {
+                                    Text(title.orEmpty() + " · " + artist.orEmpty(), color = look.text)
+                                    PillButton("搜索 UtaTen 假名", { networkAttempt++ }, enabled = !busy,
+                                        style = PillButtonDefaults.style(PillButtonSize.Large))
+                                    Text(onlineLookup?.sourceUrl ?: onlineLookup?.error ?: "尚未搜索", color = look.text)
+                                }
+                            }
                             item("filter") {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(if (showAllReadings) "全部汉字" else "待补与复核", Modifier.weight(1f), color = look.text,
