@@ -36,8 +36,7 @@ internal object StudioDraft {
             }.associate { it.getAttribute("for") to it.textContent.trim() }
             return paragraphs(doc).mapIndexed { i, p ->
                 val id = key(p, i)
-                TtmlPreviewLine(id, TtmlDomEditor.surfaceText(p).trim(),
-                    translations[id]?.takeIf(LyricFusion::isTranslation), emptyList())
+                DraftLineReader.read(p, id, translations[id]?.takeIf(LyricFusion::isTranslation))
             }.filter { it.original.isNotBlank() }
         }
         val stamp = Regex("""[<\[]\d{1,3}:\d{2}(?:[.:]\d+)?[>\]]|\[\d+,\d+\]|\(\d+,\d+(?:,\d+)?\)""")
@@ -50,6 +49,53 @@ internal object StudioDraft {
         val doc = TtmlXml.parse(xml)
         doc.elements("translations").filter { (it.parentNode as? Element)?.localName == "iTunesMetadata" }
             .forEach { it.parentNode.removeChild(it) }
+        return TtmlXml.write(doc)
+    }
+
+    // Some plugins send inline translations, others use iTunes sidecar tracks.
+    // Match explicit spans or a unique same-time paragraph; never infer by row number.
+    fun normalizeDonor(xml: String): String {
+        if (!xml.contains("x-translation")) return xml
+        val doc = TtmlXml.parse(xml)
+        fun role(e: Element) = with(TtmlDomEditor) { e.attributeLocal(StudioNames.TTM, "role") }.orEmpty()
+        val pp = paragraphs(doc)
+        val originals = pp.filter { role(it) != "x-translation" }
+        val rows = mutableMapOf<Int, String>()
+        val translations = (doc.elements("span") + pp).filter { role(it) == "x-translation" }
+        for (node in translations) {
+            val dest = if (node.localName == "span") {
+                generateSequence(node.parentNode) { it.parentNode }.filterIsInstance<Element>()
+                    .firstOrNull { it.localName == "p" }
+            } else {
+                val time = node.getAttribute("begin")
+                originals.singleOrNull { time.isNotBlank() && it.getAttribute("begin") == time && role(it) != "x-bg" }
+            }
+            val at = if (dest == null) -1 else originals.indexOf(dest)
+            val value = node.textContent.trim()
+            if (LyricFusion.isTranslation(value)) {
+                require(at >= 0) { "译文时间与原文无法唯一对应" }
+                rows[at] = listOfNotNull(rows[at], value).joinToString(" ")
+            }
+            node.parentNode.removeChild(node)
+        }
+        val existing = doc.elements("text").filter { (it.parentNode as? Element)?.localName == "translation" }
+            .associate { it.getAttribute("for") to it.textContent.trim() }
+        val newRows = rows.filter { (index, value) ->
+            val prev = existing[key(originals[index], index)]
+            require(prev == null || value == prev) { "存在冲突的翻译轨，请更换版本" }
+            prev == null
+        }
+        if (newRows.isNotEmpty() && existing.isNotEmpty()) {
+            val track = doc.elements("translation").singleOrNull() ?: error("存在多条译轨，请更换版本")
+            newRows.forEach { (index, value) ->
+                val id = key(originals[index], index)
+                originals[index].setAttributeNS(StudioNames.ITUNES, "itunes:key", id)
+                val t = doc.createElementNS(StudioNames.ITUNES, "text")
+                t.setAttribute("for", id)
+                t.textContent = value
+                track.appendChild(t)
+            }
+        } else appendTranslations(doc, newRows)
         return TtmlXml.write(doc)
     }
 

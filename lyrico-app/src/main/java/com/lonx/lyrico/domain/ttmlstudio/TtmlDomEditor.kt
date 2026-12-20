@@ -75,6 +75,12 @@ internal object TtmlDomEditor {
         var japaneseLineCount = 0
         val previewLines = mutableListOf<TtmlPreviewLine>()
 
+        val sourceOffsets = (onlineReadings as? UtaTenPageReadings)?.locateLines(
+            paragraphs.mapIndexed { i, p ->
+                val line = surfaceText(p)
+                if (isNonSungLine(line, title, artist, i)) "" else line
+            }
+        ).orEmpty()
         paragraphs.forEachIndexed { paragraphIndex, paragraph ->
             val lineKey = paragraph.attributeLocal(StudioNames.ITUNES, StudioNames.KEY)
                 ?.takeIf { it.isNotBlank() } ?: "L${paragraphIndex + 1}"
@@ -128,6 +134,7 @@ internal object TtmlDomEditor {
                 onlineReadings,
                 bestEffortReadings,
                 offlineReadingsEnabled,
+                sourceStart = sourceOffsets[paragraphIndex],
                 kanaLine = if (offlineReadingsEnabled || onlineReadings.isNotEmpty()) kanaLines[lineKey] else null,
             )
             val unbound = JapaneseScript.hanCount(collected.surface) - resolution.readings.sumOf { JapaneseScript.hanCount(it.base) }

@@ -200,6 +200,7 @@ fun EditMetadataScreen(
     var tagSummary by remember(songFileUri) { mutableStateOf("") }
     var lyricSummary by remember(songFileUri) { mutableStateOf("") }
     var embedded by remember(songFileUri) { mutableStateOf(false) }
+    var focusLyricKey by remember(songFileUri) { mutableStateOf<String?>(null) }
     var showTtmlStudio by remember { mutableStateOf(false) }
     var bitmapToCrop by remember { mutableStateOf<Bitmap?>(null) }
     var cropRequest by remember { mutableStateOf<CropRequest>(CropRequest.Cover) }
@@ -1029,13 +1030,17 @@ fun EditMetadataScreen(
             showTtmlStudio = true
         },
     )
+    val renderConfig by viewModel.lyricRenderConfig.collectAsState()
+    val tracks = renderConfig?.let { com.lonx.lyrico.domain.ttmlstudio.StudioTracks.from(it) }
     searchSection?.let { section ->
         FusionSearch(
             editingTagData?.title?.takeIf { it.isNotBlank() }
                 ?: uiState.songInfo?.tagData?.fileName?.substringBeforeLast(".").orEmpty(),
             editingTagData?.artist.orEmpty(), raw, mainSearchSources, lyricsSearchSources,
+            tracks = tracks ?: return@let, coverBytes = editingTagData?.pictures?.frontCoverOrFallback()?.data,
             tagsOnly = section == 0, dismiss = { searchSection = null },
-            apply = { song, xml, openStudio, summary ->
+            apply = { song, xml, openStudio, summary, focus ->
+                focusLyricKey = focus
                 if (section == 0) tagSummary = summary else {
                     lyricSummary = summary
                     embedded = false
@@ -1053,13 +1058,14 @@ fun EditMetadataScreen(
             }
         )
     }
-    if (showTtmlStudio) {
+    if (showTtmlStudio && tracks != null) {
         TtmlStudioDialog(
+            tracks = tracks, initialLineKey = focusLyricKey,
             rawLyrics = editingTagData?.lyrics.orEmpty(),
             title = editingTagData?.title,
             artist = editingTagData?.artist,
             coverBytes = editingTagData?.pictures?.frontCoverOrFallback()?.data,
-            onDismiss = { showTtmlStudio = false },
+            onDismiss = { focusLyricKey = null; showTtmlStudio = false },
             onApply = { transformed ->
                 // Studio writes only the editor's in-memory draft. The existing explicit Save
                 // remains the sole path that writes the user's original audio/lyrics.

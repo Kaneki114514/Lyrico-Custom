@@ -15,12 +15,13 @@ internal object LyricFusion {
     fun isTranslation(text: String) = text.isNotBlank() && !filler.matches(text)
     const val SKIP = -2
 
-    fun render(result: LyricsResult, includeTranslation: Boolean): String {
+    fun render(result: LyricsResult, includeTranslation: Boolean, roman: Boolean = false): String {
         if (result.rawTtml.isNotBlank()) {
-            return if (includeTranslation) result.rawTtml else StudioDraft.originalOnly(result.rawTtml)
+            val selected = StudioTracks(roman, includeTranslation, false).output(result.rawTtml)
+            return if (includeTranslation) StudioDraft.normalizeDonor(selected) else selected
         }
         val xml = LyricsRenderer.render(result, LyricsRenderConfig(
-            format = LyricsFormat.TTML, showRomanization = true, showTranslation = includeTranslation,
+            format = LyricsFormat.TTML, showRomanization = roman, showTranslation = includeTranslation,
             onlyTranslationIfAvailable = false, removeEmptyLines = false,
         ))
         if (includeTranslation && !result.translated.isNullOrEmpty()) {
@@ -39,7 +40,7 @@ internal object LyricFusion {
 
     data class Plan(val xml: String, val lines: List<TtmlPreviewLine>, val rows: List<TtmlPreviewLine>,
                     val vocals: List<String>, val mapping: IntArray) {
-        fun applyEdits(assigned: Map<Int, Int>) = merge(this, assigned)
+        fun applyEdits(assigned: Map<Int, Int>, edits: Map<Int, String> = emptyMap()) = merge(this, assigned, edits)
     }
 
     fun prepare(base: String, donor: String?, title: String?, artist: String?): Plan {
@@ -78,7 +79,7 @@ internal object LyricFusion {
         return parts.indices.associate { hit + it to parts[it] }
     }
 
-    private fun merge(plan: Plan, assigned: Map<Int, Int>): Preview {
+    private fun merge(plan: Plan, assigned: Map<Int, Int>, edits: Map<Int, String>): Preview {
         val (xml, target, rows, vocals, mapping) = plan
         if (rows.isEmpty()) return Preview(xml, target, emptyList())
         val normalized = target.map { normalize(it.original) }
@@ -87,7 +88,7 @@ internal object LyricFusion {
         val issues = mutableListOf<Unmatched>()
         rows.forEachIndexed { index, row ->
             if (vocals[index].isBlank() || assigned[index] == SKIP) return@forEachIndexed
-            val text = row.translation?.takeIf(::isTranslation) ?: return@forEachIndexed
+            val text = (edits[index] ?: row.translation)?.takeIf(::isTranslation) ?: return@forEachIndexed
             val dest = assigned[index] ?: mapping[index]
             if (dest in target.indices) {
                 additions.getOrPut(dest) { mutableListOf() }.add(text)

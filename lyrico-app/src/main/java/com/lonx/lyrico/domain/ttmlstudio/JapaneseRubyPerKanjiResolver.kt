@@ -14,17 +14,19 @@ internal object JapaneseRubyPerKanjiResolver {
         bestEffortFallback: Boolean = false,
         useOfflineLexicon: Boolean = false,
         kanaLine: String? = null,
+        sourceStart: Int? = null,
     ): RubyResolution {
         val source = (onlineEntries as? UtaTenPageReadings)?.sourceName ?: "UtaTen"
         val automaticByPosition = mutableMapOf<Int, String>()
         val reference = if (kanaLine != null) alignKanaLine(lineText, kanaLine) else emptyMap()
         val offline = mutableMapOf<Int, String>()
         val wordAt = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
+        val silentKana = mutableSetOf<Int>()
         val boundaries = mutableMapOf<Int, String>()
         val spellingDifferences = mutableMapOf<Int, String>()
         val flat = if (onlineEntries is UtaTenPageReadings) emptyList() else onlineEntries
         val entries = flat.filter { it.surface.isNotEmpty() }.groupBy { it.surface.first() }
-        val local = (onlineEntries as? UtaTenPageReadings)?.lineMatches(lineText).orEmpty()
+        val local = (onlineEntries as? UtaTenPageReadings)?.lineMatches(lineText, sourceStart).orEmpty()
         val ambiguous = flat.groupBy { it.surface }
             .filterValues { options -> options.map { it.reading }.distinct().size > 1 }.keys
         if (useOfflineLexicon) {
@@ -60,7 +62,11 @@ internal object JapaneseRubyPerKanjiResolver {
                 val alternate = (onlineEntries as? UtaTenPageReadings)?.alternateSpelling(lineText, cursor)
                 if (alternate != null) indices.forEach { spellingDifferences[it] =
                     "网页写作 ${alternate.surface}（${alternate.reading}），本地写作 ${entry.surface} · 请核对整词" }
-                val parts = exact ?: partitionForDisplay(entry.surface, entry.reading) ?: run {
+                val mixed = if (exact == null) SongReadingAlignment.mixedParts(entry) else null
+                if (mixed != null) indices.forEachIndexed { k, at ->
+                    if (mixed[k] == null) silentKana += at
+                }
+                val parts = exact ?: mixed ?: partitionForDisplay(entry.surface, entry.reading) ?: run {
                     indices.forEach { boundaries[it] = "${entry.surface}（${entry.reading}）" }
                     null
                 } ?: continue
@@ -188,7 +194,7 @@ internal object JapaneseRubyPerKanjiResolver {
                         )
                         if (reading == null) complete = false else outputReading.append(reading)
                     }
-                    JapaneseScript.isKana(ch) -> outputReading.append(JapaneseScript.hiragana(ch))
+                    JapaneseScript.isKana(ch) && leaf.offset + charIndex !in silentKana -> outputReading.append(JapaneseScript.hiragana(ch))
                     else -> Unit
                 }
             }

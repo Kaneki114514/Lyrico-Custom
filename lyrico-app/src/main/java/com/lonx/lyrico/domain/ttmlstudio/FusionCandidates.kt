@@ -1,0 +1,76 @@
+package com.lonx.lyrico.domain.ttmlstudio
+
+import com.lonx.lyrico.data.lyrics.LyricsResult
+import com.lonx.lyrico.data.song.search.SearchSource
+import com.lonx.lyrico.data.song.search.SongSearchResult
+import com.lonx.lyrico.plugin.source.findVersions
+import kotlinx.coroutines.*
+import java.text.Normalizer
+
+internal data class FusionHit(val song: SongSearchResult, val payload: LyricsResult? = null)
+
+/** Stateless query planner. Keep explicit edits, retry title-only and shorter forms, never
+ * automatically adopt a fuzzy match. Plugin selection remains the user's choice. */
+internal object FusionCandidates {
+    fun queries(keyword: String, title: String, artist: String): List<String> {
+        val q = keyword.trim()
+        val name = title.trim()
+        val singer = artist.trim()
+        if (q.isBlank()) return emptyList()
+        if (q != name && q != "$name $singer".trim()) return listOf(q)
+        val plain = Normalizer.normalize(name, Normalizer.Form.NFKC)
+            .replace(Regex("""\s*[（(][^()（）]*[）)]\s*$"""), "").trim()
+        return listOf(q, name, "$name $singer", plain, plain.take(8), "$singer ${plain.take(6)}")
+            .map(String::trim).filter(String::isNotBlank).distinct()
+    }
+
+    fun sameSong(song: SongSearchResult, title: String, artist: String) =
+        title.isNotBlank() && artist.isNotBlank() &&
+            UtaTenFurigana.sameArtist(artist, song.artist) &&
+            songKey(title).isNotEmpty() && songKey(title) == songKey(song.title)
+
+    suspend fun search(source: SearchSource, keyword: String, title: String, artist: String,
+        region: String?, page: Int, bySong: Boolean, translation: Boolean): List<FusionHit> {
+        val variants = if (translation && page == 1) queries(keyword, title, artist) else listOf(keyword)
+        val found = linkedMapOf<List<String>, FusionHit>()
+        var failed: Exception? = null
+        for (query in variants) {
+            currentCoroutineContext().ensureActive()
+            val hits = try {
+                withTimeoutOrNull(if (translation && variants.size > 1) 6000L else 25000L) {
+                    if (bySong) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
+                    else {
+                        val combined = "$title $artist".trim()
+                        val seed = SongSearchResult("", source.id, source.name,
+                            if (query == combined) title else query,
+                            if (query == title && query != combined && translation) "" else artist)
+                        source.getLyricsCandidates(seed, page = page).map { FusionHit(it.song, it.lyrics) }
+                    }
+                } ?: run { failed = IllegalStateException("搜索超时"); emptyList() }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                failed = e
+                continue
+            }
+            for (hit in hits) {
+                val song = hit.song
+                if (translation && hit.payload != null && !hasTranslation(hit.payload)) continue
+                found.putIfAbsent(listOf(song.id, song.title, song.artist, song.album, song.duration.toString()), hit)
+            }
+            if (found.values.any { sameSong(it.song, title, artist) }) break
+        }
+        if (found.isEmpty()) failed?.let { throw it }
+        return found.values.sortedByDescending { sameSong(it.song, title, artist) }
+    }
+
+    fun hasTranslation(payload: LyricsResult): Boolean {
+        if (payload.rawTtml.isNotBlank()) return runCatching {
+            StudioDraft.translationTexts(LyricFusion.render(payload, true)).any(LyricFusion::isTranslation)
+        }.getOrDefault(false)
+        if (payload.translated.orEmpty().any { row ->
+                LyricFusion.isTranslation(row.words.joinToString("") { it.text })
+            }) return true
+        return runCatching { StudioDraft.translationTexts(LyricFusion.render(payload, true)).any(LyricFusion::isTranslation) }
+            .getOrDefault(false)
+    }
+}

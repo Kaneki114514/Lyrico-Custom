@@ -457,11 +457,14 @@ internal class UtaTenPageReadings(
     }
 
     /** Resolve by position, never by the first occurrence of a character in the song. */
-    fun lineMatches(line: String): Map<Int, JapaneseReadingEntry> {
+    fun locateLines(lines: List<String>) = SongReadingAlignment.locate(text, lines)
+
+    fun lineMatches(line: String, sourceStart: Int? = null): Map<Int, JapaneseReadingEntry> {
         val offsets = line.indices.filter { line[it].isLetterOrDigit() || line[it].isSurrogate() }
         val key = songKey(line)
         if (key.isEmpty() || key.length != offsets.size) return emptyMap()
-        val starts = generateSequence(text.indexOf(key)) { text.indexOf(key, it + 1) }
+        val starts = if (sourceStart != null && text.startsWith(key, sourceStart)) listOf(sourceStart)
+            else generateSequence(text.indexOf(key)) { text.indexOf(key, it + 1) }
             .takeWhile { it >= 0 }.toList()
         val result = mutableMapOf<Int, JapaneseReadingEntry>()
         for ((i, offset) in offsets.withIndex()) {

@@ -132,7 +132,7 @@ class EditMetadataViewModel(
 ) : ViewModel() {
 
     private val TAG = "EditMetadataVM"
-    private val lyricRenderConfig = settingsRepository.lyricRenderConfigFlow.stateIn(
+    internal val lyricRenderConfig = settingsRepository.lyricRenderConfigFlow.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
         null

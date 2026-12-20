@@ -141,6 +141,8 @@ internal fun TtmlStudioDialog(
     artist: String?,
     coverBytes: ByteArray?,
     onDismiss: () -> Unit,
+    initialLineKey: String? = null,
+    tracks: com.lonx.lyrico.domain.ttmlstudio.StudioTracks? = null,
     lookupOverride: (suspend (List<String>) -> UtaTenLookup)? = null,
     onApply: (String) -> Unit,
 ) {
@@ -337,8 +339,14 @@ internal fun TtmlStudioDialog(
             readingDrafts = converted.readings.associate { item ->
                 item.id to (if (item.manual) submittedDrafts[item.id].orEmpty().trim() else item.reading.orEmpty())
             }
-            busy = false
-            onDone?.invoke(converted)
+            if (onDone != null && converted.report.canExport && tracks != null) {
+                val output = withContext(Dispatchers.Default) {
+                    runCatching { tracks.output(converted.outputTtml) }
+                }
+                busy = false
+                output.onSuccess { onDone(converted.copy(outputTtml = it)) }
+                    .onFailure { message = "无法应用歌词设置，已保留草稿" }
+            } else { busy = false; onDone?.invoke(converted) }
         }
     }
 
@@ -486,6 +494,20 @@ internal fun TtmlStudioDialog(
             val secondary = if (lyrics) Color(0xFFB5C0CC) else look.muted
             val warning = if (lyrics) Color(0xFFFFD08C) else Caution
             val lists = listOf(rememberLazyListState(), rememberLazyListState(), rememberLazyListState(), rememberLazyListState())
+            var focusPending by remember(initialLineKey) { mutableStateOf(initialLineKey) }
+            LaunchedEffect(current, focusPending) {
+                val key = focusPending ?: return@LaunchedEffect
+                val rows = current?.previewLines ?: return@LaunchedEffect
+                val index = rows.indexOfFirst { it.lineKey == key }
+                if (index >= 0) {
+                    tab = 1
+                    selectedLine = key
+                    draftOriginal = rows[index].original
+                    draftTranslation = rows[index].translation.orEmpty()
+                    lists[1].scrollToItem(index + 1)
+                }
+                focusPending = null
+            }
             Column(Modifier.fillMaxSize().background(if (lyrics) paper else look.background)
                 .statusBarsPadding().navigationBarsPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
@@ -945,7 +967,7 @@ private fun glyphs(text: String, row: List<TtmlReadingCandidate>, drafts: Map<St
             continue
         }
         var end = (i + first.base.length).coerceAtMost(text.length)
-        if (first.wordStart == i && first.word?.all(JapaneseScript::isRubyBase) == true) {
+        if (first.wordStart == i && first.word != null) {
             while (end < text.length && indexed[end]?.wordStart == i) end++
         }
         val members = (i until end).mapNotNull { indexed[it] }
