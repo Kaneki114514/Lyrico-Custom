@@ -32,6 +32,8 @@ internal data class DomEditOutcome(
 
 /** Minimal DOM edits: only Ruby wrappers, the Ruby style, and explicit colour attributes change. */
 internal object TtmlDomEditor {
+    const val SKIP_RUBY = ":skipRuby"
+
     private data class CanonicalRuby(val container: Element, val note: Element, var leaf: RubyLeaf)
     private data class CollectedLeaves(
         val surface: String,
@@ -78,7 +80,9 @@ internal object TtmlDomEditor {
 
         val vocalLines = paragraphs.mapIndexed { i, p ->
             val line = surfaceText(p)
-            if (isNonSungLine(line, title, artist, i)) "" else line
+            val key = p.attributeLocal(StudioNames.ITUNES, StudioNames.KEY)?.takeIf { it.isNotBlank() } ?: "L${i + 1}"
+            if (key.startsWith("QQCredit") || key + SKIP_RUBY in readingOverrides ||
+                isNonSungLine(line, title, artist, i)) "" else line
         }
         val cache = memo ?: StudioMemo()
         val (page, sourceOffsets) = cache.begin(onlineReadings, vocalLines, readingOverrides)
@@ -88,8 +92,7 @@ internal object TtmlDomEditor {
             val lineKey = paragraph.attributeLocal(StudioNames.ITUNES, StudioNames.KEY)
                 ?.takeIf { it.isNotBlank() } ?: "L${paragraphIndex + 1}"
             lineKeys.add(lineKey)
-            val header = isNonSungLine(surfaceText(paragraph), title, artist, paragraphIndex) ||
-                lineKey.startsWith("QQCredit")
+            val header = vocalLines[paragraphIndex].isBlank()
             if (!header) prepareRubyBases(document, paragraph, lineTimed)
             // Existing Ruby is canonicalised first (textContainer/timed annotations are
             // flattened to exactly base + text; the timed base is kept).
@@ -104,7 +107,7 @@ internal object TtmlDomEditor {
             }
 
             val canonicalByContainer = canonicalRubies.associateBy { it.container }
-            if (lineTimed && page != null && !isNonSungLine(vocalLines[paragraphIndex], title, artist, paragraphIndex)
+            if (lineTimed && page != null && !header
                 && paragraph.childElements().isEmpty() && JapaneseScript.hasRubyBase(paragraph.textContent)) {
                 val value = paragraph.textContent
                 val matches = page.lineMatches(value, sourceOffsets[paragraphIndex])

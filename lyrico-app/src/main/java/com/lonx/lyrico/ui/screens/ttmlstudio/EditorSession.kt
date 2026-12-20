@@ -90,6 +90,33 @@ internal class EditorSession(
         drafts.filter { (id, text) -> text.isNotBlank() && text.trim() != automatic[id].orEmpty() }
             .mapValues { it.value.trim() }
 
+    // Only propagate committed input. A line may have different timed leaf IDs on each repeat.
+    fun fillRepeats(result: TtmlStudioResult?, edits: Map<String, String>): Map<String, String> {
+        if (result == null || edits.isEmpty()) return edits
+        data class Slot(val sentence: String, val offset: Int, val base: String)
+        val lines = result.previewLines.associate { it.lineKey to it.original }
+        val groups = mutableMapOf<Slot, MutableList<TtmlReadingCandidate>>()
+        for (item in result.readings) {
+            if (item.lineKey + TtmlDomEditor.SKIP_RUBY in edits) continue
+            val text = lines[item.lineKey] ?: continue
+            if (item.position < 0 || !text.startsWith(item.base, item.position)) continue
+            val slot = Slot(text.filterNot(Char::isWhitespace),
+                text.take(item.position).count { !it.isWhitespace() }, item.base)
+            groups.getOrPut(slot) { mutableListOf() }.add(item)
+        }
+        val expanded = edits.toMutableMap()
+        for (matches in groups.values) {
+            if (matches.size < 2 || matches.distinctBy { it.lineKey }.size != matches.size) continue
+            if (matches.none { it.id in edits && (!it.manual || it.reading != edits[it.id]) }) continue
+            val value = matches.mapNotNull { edits[it.id] ?: it.reading }.distinct().singleOrNull() ?: continue
+            if (!JapaneseScript.isReading(value)) continue
+            for (item in matches) {
+                if (!item.resolved && !item.manual && item.id !in edits) expanded[item.id] = value
+            }
+        }
+        return expanded
+    }
+
     suspend fun output(result: TtmlStudioResult, tracks: StudioTracks) =
         StudioWork.compute { result.copy(outputTtml = tracks.output(result.outputTtml)) }
 }
