@@ -373,6 +373,12 @@ internal object TtmlDomEditor {
                 line.any { JapaneseScript.isHiragana(it) || JapaneseScript.isKatakana(it) || it in 'ｦ'..'ﾝ' }
         }
 
+    private val aliases = Regex("""[(（【\[][^()（）【】\[\]]{1,100}[)）】\]]""")
+    private val separator = Regex("""\s+[-–—－|｜]\s+|(?<=[)）】])\s*[-–—－|｜]\s*""")
+
+    private fun headerKey(value: String) = songKey(aliases.replace(
+        java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC), ""))
+
     private val credits = Regex(
         """^(?:[©℗]|(?:制作人|製作人|制作统筹|制作統括|制作|監製|监制|混音|母带|录音|吉他|贝斯|和声|出品|发行|企划|编写|翻译|翻訳|原唱|歌手|歌名|专辑|作詞作曲|作词作曲|プロデュース|プロデューサー|編曲者|作曲者|作詞者|produced|written|mixed|mastered|arranged|composed|lyrics|music|producer|artist|title|album|copyright|vocal|作詞|作曲|編曲|作词|编曲)(?:\s*[:：／/・|｜-]|\s+by\s+|\s{2,}))""",
         RegexOption.IGNORE_CASE,
@@ -389,6 +395,15 @@ internal object TtmlDomEditor {
         val t = title?.trim().orEmpty()
         val a = artist?.trim().orEmpty()
         if (paragraphIndex <= 2 && (normalized.equals(t, true) || normalized.equals(a, true))) return true
+        if (paragraphIndex <= 2) {
+            val parts = normalized.split(separator, limit = 2)
+            if (parts.size == 2) {
+                val keys = parts.map(::headerKey).filter(String::isNotBlank)
+                if (headerKey(t) in keys || headerKey(a) in keys ||
+                    (paragraphIndex == 0 && parts.all { aliases.containsMatchIn(it) })) return true
+            } else if (aliases.containsMatchIn(normalized) && headerKey(normalized).isNotEmpty() &&
+                headerKey(normalized) in listOf(headerKey(t), headerKey(a))) return true
+        }
         // Opening title/artist credit line, e.g. "アルジャーノン - ヨルシカ (Yorushika)".
         if (paragraphIndex <= 2 && t.isNotEmpty() && normalized.startsWith(t, ignoreCase = true) &&
             normalized.drop(t.length).trimStart().firstOrNull() in listOf('-', '–', '—', '|')) {

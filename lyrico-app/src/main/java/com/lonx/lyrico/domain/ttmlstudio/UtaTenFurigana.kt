@@ -417,6 +417,31 @@ internal class UtaTenPageReadings(
                 val score = left + right + size
                 scores[entry] = maxOf(score, scores[entry] ?: 0)
             }
+            // A page may print kana where the timed file uses kanji. Require a unique
+            // kana interval anchored on both sides, never a reading from another 何.
+            if (starts.isEmpty() && (i == 0 || !JapaneseScript.isRubyBase(key[i - 1]))) {
+                var end = i
+                while (end < key.length && JapaneseScript.isRubyBase(key[end])) end++
+                val leftKey = key.substring(maxOf(0, i - 5), i)
+                val rightKey = key.substring(end, minOf(key.length, end + 5))
+                if (end - i in 2..6 && leftKey.length >= 3 && rightKey.length >= 3 &&
+                    offsets[end] - offset == end - i && scores.keys.none { it.surface.length >= end - i }) {
+                    val readings = mutableSetOf<String>()
+                    var hit = text.indexOf(leftKey)
+                    while (hit >= 0) {
+                        val begin = hit + leftKey.length
+                        for (stop in begin + 1..minOf(text.length, begin + (end - i) * 5)) {
+                            if (!JapaneseScript.isKana(text[stop - 1])) break
+                            if (text.startsWith(rightKey, stop)) readings += text.substring(begin, stop)
+                        }
+                        hit = text.indexOf(leftKey, hit + 1)
+                    }
+                    if (readings.size == 1) {
+                        result[offset] = JapaneseReadingEntry(line.substring(offset, offsets[end]), readings.single())
+                        continue
+                    }
+                }
+            }
             val top = scores.values.maxOrNull() ?: continue
             scores.filterValues { it == top }.keys.singleOrNull()?.let { result[offset] = it }
         }

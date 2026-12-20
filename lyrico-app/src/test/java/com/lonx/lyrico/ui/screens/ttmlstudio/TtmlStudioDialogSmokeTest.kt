@@ -202,4 +202,20 @@ class TtmlStudioDialogSmokeTest {
             assertTrue(output.contains("style=\"amllFurigana\""))
         }
     }
+
+    @Test fun oneTapEnglishDoesNotRequireOpeningOtherTabs() {
+        var applied: String? = null
+        compose.setContent {
+            TtmlStudioDialog(rawLyrics = "[00:01.00]Walk with me 2", title = "Walk", artist = "Test",
+                coverBytes = null, onDismiss = {}, onApply = { applied = it })
+        }
+        compose.waitUntil(30000) { compose.onAllNodes(hasText("一键编辑 TTML")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("一键编辑 TTML").performClick()
+        compose.waitUntil(30000) { compose.onAllNodes(hasText("没有可用封面，保留原配色")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("假名").assertDoesNotExist()
+        assertTrue(applied == null)
+        compose.onNodeWithText("应用到歌词草稿").performClick()
+        compose.waitUntil(30000) { applied != null }
+        assertFalse(requireNotNull(applied).contains("tts:ruby="))
+    }
 }

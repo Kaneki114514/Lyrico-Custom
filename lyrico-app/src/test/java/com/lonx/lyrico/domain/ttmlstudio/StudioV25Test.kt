@@ -37,4 +37,31 @@ class StudioV25Test {
         assertNull(split("春天，秋天。", target + target))
         assertArrayEquals(intArrayOf(0, 0), LyricFusion.align(listOf("春と秋"), target))
     }
+
+    @Test fun aliasesInOpeningCreditsAreNotVocals() {
+        val header = "灼け落ちない翼 (燃烧未落的羽翼) - 多田葵 (ただ あおい)"
+        assertTrue(TtmlDomEditor.isNonSungLine(header, "灼け落ちない翼", null, 0))
+        assertFalse(TtmlDomEditor.isNonSungLine("翼を広げて", "灼け落ちない翼", null, 0))
+        assertFalse(TtmlDomEditor.hasJapaneseVocals(listOf("Barricades - 澤野弘之", "Walk with me 2"), "Barricades", null))
+    }
+
+    @Test fun kanaSpellingRequiresUniqueContextAndKeepsBothTimedLeaves() {
+        val line = "時代に何処で息を"
+        val other = JapaneseReadingEntry("何", "なに")
+        fun page(text: String) = UtaTenPageReadings(listOf(other), text, mapOf(0 to other))
+        val source = page("何か時代にどこで息を")
+        assertEquals("どこ", source.lineMatches(line)[3]?.reading)
+        assertNull(page("何か時代にどこで息を時代にそこで息を").lineMatches(line)[3])
+        val result = JapaneseRubyPerKanjiResolver.resolve("L8", line, listOf(
+            RubyLeaf("L8:0", "何", 3, false, null), RubyLeaf("L8:1", "処", 4, false, null)
+        ), emptyMap(), source)
+        assertEquals(listOf("ど", "こ"), result.readingById.values.toList())
+    }
+
+    @Test fun manualWholeWordNeedsNoOnlineEntry() {
+        val r = JapaneseRubyPerKanjiResolver.resolve("L1", "何処", listOf(
+            RubyLeaf("L1:0", "何処", 0, false, null)), mapOf("L1:0:word" to "どこ"))
+        assertEquals("どこ", r.readingById["L1:0"])
+        assertTrue(r.readings.single().manual)
+    }
 }

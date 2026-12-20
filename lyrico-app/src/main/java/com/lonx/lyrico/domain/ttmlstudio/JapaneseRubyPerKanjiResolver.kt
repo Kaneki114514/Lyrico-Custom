@@ -95,14 +95,16 @@ internal object JapaneseRubyPerKanjiResolver {
                     ch in "ヶヵケカがか" && i > 0 && i < leaf.text.lastIndex &&
                         JapaneseScript.isRubyBase(leaf.text[i - 1]) && JapaneseScript.isRubyBase(leaf.text[i + 1])
             }
-            val whole = if (grouped) {
+            val whole = if (grouped && leaf.text.length > 1 && leaf.text.all(JapaneseScript::isRubyBase) &&
+                "$leafId:word" in overrides) JapaneseReadingEntry(leaf.text, overrides.getValue("$leafId:word"))
+            else if (grouped) {
                 if (onlineEntries is UtaTenPageReadings) local[leaf.offset]?.takeIf { it.surface.length == leaf.text.length }
                 else onlineEntries.filter { it.surface == leaf.text }.distinctBy { it.reading }.singleOrNull()
             } else null
             val hasIndividualEdit = leaf.text.indices.any { "$leafId:k$it" in overrides }
             // Preserve per-character editing when the parts reconstruct the supplied word.
             // A word without a reliable split still has one timed base and one complete note.
-            val needsWhole = whole != null && (leaf.text.any { it in "々ヶヵケ〇" || it.isDigit() } ||
+            val needsWhole = whole != null && ("$leafId:word" in overrides || leaf.text.any { it in "々ヶヵケ〇" || it.isDigit() } ||
                 leaf.text.indices.joinToString("") { automaticByPosition[leaf.offset + it].orEmpty() } != whole.reading)
             if (whole != null && needsWhole && !hasIndividualEdit && JapaneseScript.isReading(whole.reading)) {
                 val id = "$leafId:word"
@@ -158,6 +160,7 @@ internal object JapaneseRubyPerKanjiResolver {
                                 else -> null
                             },
                             sourceLeafId = leafId,
+                            coversWholeLeaf = leaf.text.all(JapaneseScript::isRubyBase),
                             position = pos,
                             originalReading = original,
                             wordStart = wordAt[pos]?.first ?: -1,
@@ -279,7 +282,7 @@ internal object JapaneseRubyPerKanjiResolver {
 
     // A jukujikun has no authoritative per-character split. Only distribute the supplied
     // kana for timed display. Never synthesize, drop or repeat a sound.
-    private fun partitionForDisplay(surface: String, reading: String): List<String>? {
+    internal fun partitionForDisplay(surface: String, reading: String): List<String>? {
         if (surface.length < 2 || !surface.all(JapaneseScript::isRubyBase) ||
             !JapaneseScript.isReading(reading)) return null
         val cuts = reading.indices.filter { it == 0 || reading[it] !in "ゃゅょぁぃぅぇぉゎャュョァィゥェォヮー" }

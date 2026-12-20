@@ -24,7 +24,7 @@ internal object ReadingSources {
             val url = link.absUrl("href").substringBefore('?').substringBefore('#')
             if (!url.matches(Regex("""https://(?:www\.)?marumaru-x\.com/(?:en/|ja/)?japanese-song/play-[a-zA-Z0-9-]+"""))) return@mapNotNull null
             val label = listOf(link.text(), link.attr("title"), link.select("img").attr("alt"),
-                link.parent()?.text().orEmpty().take(180)).joinToString(" ")
+                link.parent()?.takeIf { it.select("a[href]").size == 1 }?.ownText().orEmpty().take(180)).joinToString(" ")
             url.takeIf { songKey(label).contains(needle) }
         }.distinct().take(3)
     }

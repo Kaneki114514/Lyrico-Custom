@@ -54,6 +54,7 @@ data class TtmlReadingCandidate(
     val originalReading: String? = null,
     val word: String? = null,
     val wordStart: Int = -1,
+    val coversWholeLeaf: Boolean = false,
 
 )
 
