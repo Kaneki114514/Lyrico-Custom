@@ -545,7 +545,7 @@ internal fun TtmlStudioDialog(
                     Row(Modifier.fillMaxWidth().clickable(enabled = !busy && !dirty) { tab = 3 }
                         .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(status, Modifier.weight(1f), color = if (missing + review > 0) warning else secondary, fontSize = 13.sp)
-                        Text(onlineLookup?.matchedPercent?.let { "来源 $it% ›" } ?: "结果 ›", color = secondary, fontSize = 13.sp)
+                        Text(onlineLookup?.takeIf { it.successful }?.matchedPercent?.let { "来源 $it% ›" } ?: "结果 ›", color = secondary, fontSize = 13.sp)
                     }
                     message?.let { InfoBanner(it, if (lyrics) warning else Blocking) }
                     exportMessage?.let { InfoBanner(it, if (lyrics) ink else Positive) }
@@ -675,11 +675,11 @@ internal fun TtmlStudioDialog(
                                     OutlinedTextField(value = manualUtaTenUrl, onValueChange = { manualUtaTenUrl = it },
                                         label = { Text("UtaTen / 歌ロイド / marumaru 歌词链接") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                     PillButton("核对并使用此页", ::parseManualUtaTenUrl, enabled = !busy && manualUtaTenUrl.isNotBlank())
-                                    val link = onlineLookup?.sourceUrl
-                                    if (link != null) PillButton("在浏览器核对来源原页", {
+                                    val link = onlineLookup?.sourceUrl ?: onlineLookup?.attemptedUrl
+                                    if (link != null) PillButton(if (onlineLookup?.successful == true) "在浏览器核对来源原页" else "查看未匹配的候选网页", {
                                         runCatching { uriHandler.openUri(link) }.onFailure { message = "没有可用的浏览器" }
                                     })
-                                    Text(link ?: onlineLookup?.error ?: if (offline) "离线结果需复核" else "尚未搜索", color = look.text)
+                                    Text(onlineLookup?.error ?: link ?: if (offline) "离线结果需复核" else "尚未搜索", color = look.text)
                                 }
                             }
                             item("filter") {

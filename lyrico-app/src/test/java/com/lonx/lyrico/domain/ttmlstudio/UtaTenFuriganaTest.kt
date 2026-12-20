@@ -183,4 +183,28 @@ class UtaTenFuriganaTest {
         assertTrue(TtmlDomEditor.isNonSungLine("词：常田大希", "AIZO", "King Gnu", 1))
         assertEquals("普通歌词", StudioDraft.displayLines("[00:01.00]普通歌词").single().original)
     }
+
+    @Test fun ellipsisTitleVariantsAndVerifiedKnownPage() {
+        val pairs = UtaTenFurigana.searchQueries("Believe in...", "結城アイラ")
+        assertTrue(("Believe in…" to "結城アイラ") in pairs)
+        assertTrue(("Believe in" to "結城アイラ") in pairs)
+        assertEquals(listOf("https://utaten.com/lyric/mi18032601/"),
+            UtaTenFurigana.firstPages("Believe in…", "結城アイラ"))
+    }
+
+    @Test fun nestedMobileWrappersDoNotConsumeOriginalLyricsOrRuby() {
+        val page = """<div class="lyricBody"><div class="hiragana">
+            <span class="line"><span><span class="rb">青空</span><span class="rt">あおぞら</span></span>へ
+            <span class="phrase"><span><span>飛</span><span>と</span></span>んで</span></span><br>
+            <ruby><rb>明日</rb><rp>(</rp><rt>あした</rt><rp>)</rp></ruby>を待つ
+            </div></div>"""
+        val entries = UtaTenFurigana.entriesFromHtml(page)
+        assertEquals(listOf("青空", "明日", "飛"), entries.map { it.surface })
+        assertEquals(100, UtaTenFurigana.verify(UtaTenLookup(entries), listOf("青空へ飛んで", "明日を待つ")).matchedPercent)
+        val rejected = UtaTenFurigana.verify(UtaTenLookup(entries, sourceUrl = "https://utaten.com/lyric/test/"),
+            listOf("星が夜を照らす"))
+        assertEquals(0, rejected.matchedPercent)
+        assertTrue(!rejected.successful)
+        assertEquals("https://utaten.com/lyric/test/", rejected.attemptedUrl)
+    }
 }

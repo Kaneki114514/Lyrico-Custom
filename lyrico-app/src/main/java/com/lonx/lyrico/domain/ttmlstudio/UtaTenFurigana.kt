@@ -6,6 +6,10 @@ import java.util.concurrent.TimeUnit
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
 
 data class UtaTenLookup(
     val entries: List<JapaneseReadingEntry> = emptyList(),
@@ -38,6 +42,7 @@ object UtaTenFurigana {
         val slug = when (key) {
             "mobchoir/1" -> "mi25011022"
             "羊文学/1999" -> "qk19115025"
+            "結城アイラ/believein" -> "mi18032601"
             else -> return emptyList()
         }
         return listOf("https://utaten.com/lyric/$slug/")
@@ -48,7 +53,7 @@ object UtaTenFurigana {
         val page = lookup.entries as? UtaTenPageReadings
         val percent = page?.coverage(lines) ?: 0
         return if (percent >= 60) lookup.copy(matchedPercent = percent)
-        else UtaTenLookup(error = "歌词匹配度仅 $percent%，已跳过该网页", attemptedUrl = lookup.sourceUrl)
+        else UtaTenLookup(error = "候选网页歌词匹配度 $percent%，未采用", attemptedUrl = lookup.sourceUrl, matchedPercent = percent)
     }
 
     fun lookup(title: String, artist: String, client: OkHttpClient = http,
@@ -58,7 +63,8 @@ object UtaTenFurigana {
         if (t.isEmpty() && a.isEmpty()) return UtaTenLookup(error = "缺少歌名和歌手")
         val visited = mutableSetOf<String>()
         var best: UtaTenLookup? = null
-        var failure = "未找到与这首歌匹配的注音"
+        var rejected: UtaTenLookup? = null
+        val failure = "未找到与这首歌匹配的注音"
         val reader = client.newBuilder().callTimeout(7, TimeUnit.SECONDS).build()
         val start = System.nanoTime()
         fun expired() = System.nanoTime() - start > 24_000_000_000L
@@ -68,15 +74,18 @@ object UtaTenFurigana {
                 ?.takeIf { it.isNotEmpty() } ?: return false
             val candidate = verify(UtaTenLookup(entries, url, from), lines)
             if (!candidate.successful) {
-                failure = candidate.error ?: failure
+                if (rejected == null || (candidate.matchedPercent ?: 0) > (rejected?.matchedPercent ?: 0)) rejected = candidate
                 return false
             }
             if (best == null || (candidate.matchedPercent ?: 0) > (best?.matchedPercent ?: 0)) best = candidate
             return (candidate.matchedPercent ?: 100) >= 90
         }
         for (url in firstPages(t, a)) if (consider(url, url)) return requireNotNull(best)
-        for ((queryTitle, queryArtist) in searchQueries(t, a)) {
-          for (search in searchUrls(queryTitle, queryArtist).take(2)) {
+        // Try the actual results endpoint for each spelling before legacy routes.
+        val queries = searchQueries(t, a)
+        for (endpoint in 0..1) {
+          for ((queryTitle, queryArtist) in queries) {
+            val search = searchUrls(queryTitle, queryArtist).getOrNull(endpoint) ?: continue
             if (expired()) break
             val html = runCatching { fetchHtml(reader, search) }.getOrNull() ?: continue
             for (url in lyricUrlsFromSearchHtml(html, queryTitle, queryArtist).take(5)) {
@@ -100,7 +109,7 @@ object UtaTenFurigana {
         if (best == null) for (url in candidateUrls(t, a)) {
             if (consider(url, url)) break
         }
-        return best ?: UtaTenLookup(error = failure)
+        return best ?: rejected ?: UtaTenLookup(error = failure)
     }
 
     internal fun searchQueries(title: String, artist: String): List<Pair<String, String>> {
@@ -110,7 +119,10 @@ object UtaTenFurigana {
             .replace(Regex("""(?i)\s+[-–—~]\s*[^-–—]*(mix|ver\.?|version|remaster|edit|live|acoustic)\s*[-~]?$"""), "")
             .trim().ifEmpty { title }
         val primary = artist.split(Regex("""(?i)\s+(?:feat\.?|ft\.?|with|&)\s+|[,、;；]""")).first().trim()
-        return listOf(title to artist, normalized to artist, normalized to "", normalized to primary, canonical to artist, title to "", "" to artist)
+        val ellipsis = normalized.replace(Regex("""\.{3,}"""), "…")
+        val bare = normalized.replace(Regex("""[.…⋯]+$"""), "").trim()
+        return listOf(title to artist, ellipsis to artist, bare to artist, normalized to artist,
+            normalized to "", bare to "", normalized to primary, canonical to artist, title to "", "" to artist)
             .filter { (t, a) -> t.isNotBlank() || a.isNotBlank() }.distinct()
     }
 
@@ -268,68 +280,67 @@ object UtaTenFurigana {
         }
     }
 
-    /** Extract a balanced div by class. UtaTen's live lyrics are inside .hiragana. */
-    private fun divContent(html: String, className: String): String? {
-        val opening = Regex(
-            """<div\b[^>]*class\s*=\s*["'][^"']*\b${Regex.escape(className)}\b[^"']*["'][^>]*>""",
-            RegexOption.IGNORE_CASE,
-        ).find(html) ?: return null
-        val token = Regex("""</?div\b[^>]*>""", RegexOption.IGNORE_CASE)
-        var depth = 0
-        val bodyStart = opening.range.last + 1
-        for (match in token.findAll(html, opening.range.first)) {
-            if (match.value.startsWith("</", true)) depth-- else depth++
-            if (depth == 0) return html.substring(bodyStart, match.range.first)
-        }
-        return null
-    }
-
-    private fun lyricBody(html: String): String? =
-        divContent(html, "hiragana") ?: divContent(html, "lyricBody")
-
-    /** Pure HTML → (surface, reading) parser. Exposed for deterministic unit tests. */
+    /** Read DOM nodes instead of pairing arbitrary nested spans with regex.
+     * Preserve the base text once, even with mobile wrapper markup or invalid notes.
+     */
     fun entriesFromHtml(html: String): List<JapaneseReadingEntry> {
-        val body = lyricBody(html)?.replace(Regex("""(?is)<rp\b[^>]*>.*?</rp>"""), "")?.replace(
-            Regex("""(?is)<ruby\b[^>]*>\s*(?:<rb[^>]*>)?([^<>]+)(?:</rb>)?\s*<rt[^>]*>([^<>]+)</rt>\s*</ruby>""")
-        ) { "<span><span>${it.groupValues[1]}</span><span>${it.groupValues[2]}</span></span>" } ?: return emptyList()
-
-        // On UtaTen's current page, .hiragana contains direct outer spans whose first
-        // child is the base (rb) and second child is the reading (rt). The outer span
-        // does not reliably carry a "ruby" class, so do not require one.
-        val pairedSpans = Regex(
-            """<span\b([^>]*)>\s*<span\b([^>]*)>(.*?)</span>\s*<span\b([^>]*)>(.*?)</span>\s*</span>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        )
+        val doc = Jsoup.parse(html)
+        val body = doc.selectFirst(".lyricBody .hiragana") ?: doc.selectFirst(".lyricBody")
+            ?: doc.selectFirst(".hiragana") ?: return emptyList()
         val counts = linkedMapOf<JapaneseReadingEntry, Int>()
         val plain = StringBuilder()
         val positions = mutableMapOf<Int, JapaneseReadingEntry>()
-        var previous = 0
-        pairedSpans.findAll(body).forEach { match ->
-            plain.append(songKey(decodeHtml(body.substring(previous, match.range.first))))
-            previous = match.range.last + 1
-            val firstAttrs = match.groupValues[2]
-            val firstText = match.groupValues[3]
-            val secondAttrs = match.groupValues[4]
-            val secondText = match.groupValues[5]
-            val firstIsRt = Regex("""\brt\b""", RegexOption.IGNORE_CASE).containsMatchIn(firstAttrs)
-            val secondIsRb = Regex("""\brb\b""", RegexOption.IGNORE_CASE).containsMatchIn(secondAttrs)
-            val (rawSurface, rawReading) = if (firstIsRt && secondIsRb) {
-                secondText to firstText
-            } else {
-                firstText to secondText
-            }
-            val surface = decodeHtml(rawSurface).filterNot { it.isWhitespace() || it == '\u200B' }
-            val reading = java.text.Normalizer.normalize(decodeHtml(rawReading), java.text.Normalizer.Form.NFKC)
+        fun record(rawSurface: String, rawReading: String) {
+            val surface = rawSurface.filterNot { it.isWhitespace() || it == '\u200B' }
+            val reading = java.text.Normalizer.normalize(rawReading, java.text.Normalizer.Form.NFKC)
                 .filterNot { it.isWhitespace() || it == '\u200B' }
-            if (surface.isNotEmpty() && JapaneseScript.hasRubyBase(surface) &&
-                surface.none { it == '<' || it == '\n' } && JapaneseScript.isReading(reading)) {
+            val key = songKey(surface)
+            if (key.isNotEmpty() && JapaneseScript.hasRubyBase(surface) && JapaneseScript.isReading(reading)) {
                 val entry = JapaneseReadingEntry(surface, reading)
                 positions[plain.length] = entry
                 counts[entry] = (counts[entry] ?: 0) + 1
             }
-            plain.append(songKey(surface))
+            plain.append(key)
         }
-        plain.append(songKey(decodeHtml(body.substring(previous))))
+        fun walk(node: Node) {
+            if (node is TextNode) {
+                plain.append(songKey(node.wholeText))
+                return
+            }
+            if (node !is Element) return
+            if (node.tagName() in setOf("script", "style", "rp", "rt") || node.hasClass("rt")) return
+            if (node.tagName() == "ruby") {
+                val note = node.selectFirst("rt")
+                if (note != null) {
+                    val base = node.clone()
+                    base.select("rt,rp").remove()
+                    record(base.text(), note.text())
+                    return
+                }
+            }
+            if (node.tagName() == "span") {
+                val children = node.children()
+                if (children.size == 2 && children.all { it.tagName() == "span" } && node.ownText().isBlank()) {
+                    val first = children[0]
+                    val second = children[1]
+                    val rb = children.singleOrNull { it.hasClass("rb") }
+                    val rt = children.singleOrNull { it.hasClass("rt") }
+                    if (rb != null && rt != null && rb != rt) {
+                        record(rb.text(), rt.text())
+                        return
+                    }
+                    // Current mobile markup can omit class names. Only accept a
+                    // direct pair of leaf spans, never a wrapper around other Ruby.
+                    if (first.children().isEmpty() && second.children().isEmpty() &&
+                        JapaneseScript.hasRubyBase(first.text()) && JapaneseScript.isReading(second.text().trim())) {
+                        record(first.text(), second.text())
+                        return
+                    }
+                }
+            }
+            node.childNodes().forEach(::walk)
+        }
+        walk(body)
         val unique = counts.entries.sortedWith(
             compareByDescending<Map.Entry<JapaneseReadingEntry, Int>> { it.key.surface.length }
                 .thenByDescending { it.value }
