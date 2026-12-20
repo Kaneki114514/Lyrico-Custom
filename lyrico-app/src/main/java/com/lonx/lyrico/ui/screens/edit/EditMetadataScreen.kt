@@ -1049,7 +1049,11 @@ fun EditMetadataScreen(
                 song?.let {
                     viewModel.updateMetadataFromSearchResult(LyricsSearchResult(
                         it.title, it.artist, it.album, null, it.date, it.trackNumber, null,
-                        it.pluginId, it.pluginName, fields = it.normalizedFields() - "lyrics" - "cover_url"
+                        it.pluginId, it.pluginName,
+                        applyTargets = it.normalizedFields().keys.mapNotNull { field ->
+                            com.lonx.lyrico.data.metadata.StandardPluginField.fromKey(field)?.target
+                        }.toSet(),
+                        fields = it.normalizedFields() - "lyrics"
                     ))
                 }
                 if (xml != null && xml != raw) viewModel.updateTag { copy(lyrics = xml) }

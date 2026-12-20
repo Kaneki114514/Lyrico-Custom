@@ -34,8 +34,16 @@ internal object SongReadingAlignment {
             !surface.all { JapaneseScript.isKana(it) || JapaneseScript.isHan(it) }) return null
         val han = surface.filter(JapaneseScript::isHan)
         if (han.isEmpty() || !JapaneseScript.isReading(entry.reading)) return null
-        val parts = if (han.length == 1) listOf(entry.reading)
-            else JapaneseRubyPerKanjiResolver.partitionForDisplay(han, entry.reading) ?: return null
+        val start = surface.indexOfFirst(JapaneseScript::isHan)
+        val end = surface.indexOfLast(JapaneseScript::isHan) + 1
+        val before = LyricAlignment.foldKana(surface.take(start))
+        val after = LyricAlignment.foldKana(surface.drop(end))
+        val sound = LyricAlignment.foldKana(entry.reading)
+        val reading = if (sound.startsWith(before) && sound.endsWith(after) &&
+            before.length + after.length < sound.length)
+            entry.reading.substring(before.length, sound.length - after.length) else entry.reading
+        val parts = if (han.length == 1) listOf(reading)
+            else JapaneseRubyPerKanjiResolver.partitionForDisplay(han, reading) ?: return null
         var next = 0
         return surface.map { if (JapaneseScript.isHan(it)) parts[next++] else null }
     }

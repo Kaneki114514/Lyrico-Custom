@@ -86,6 +86,46 @@ internal object LyricFusion {
         return hit
     }
 
+    // Only infer a boundary when the two sides supply matching phrase evidence.
+    private fun splitPair(first: String, second: String, text: String): List<String>? {
+        clauses(text, 2)?.let { return it }
+        val a = normalize(first)
+        val b = normalize(second)
+        if (a.isBlank() || b.isBlank()) return null
+        val cue = when {
+            (a.endsWith("ずっと") || a.endsWith("いつまでも") || a.endsWith("いつも")) &&
+                (b.startsWith("愛し") || b.startsWith("好き")) ->
+                Regex("""(?:永远|一直|始终|永遠)(?=(?:深|深爱|愛|爱|喜欢|喜歡))""")
+            else -> return null
+        }
+        val edge = cue.findAll(text).singleOrNull()?.range?.last?.plus(1) ?: return null
+        return listOf(text.take(edge), text.drop(edge))
+    }
+
+    private val lead = Regex("""(?i)^\s*(oh+|ah+|hey|yeah)[,，!！\s]+""")
+    private val translatedLead = Regex("""^\s*(?:噢|喔|哦|啊|嘿|耶)[，,！!\s]*""")
+
+    private fun fillRepeats(target: List<TtmlPreviewLine>, merged: MutableMap<Int, String>, excluded: Set<Int>) {
+        val forms = target.map { normalize(it.original.replaceFirst(lead, "")) }
+        var start = 0
+        while (start < forms.size) {
+            var end = start + 1
+            while (end < forms.size && forms[end] == forms[start]) end++
+            if (end - start > 1 && forms[start].isNotBlank()) {
+                val known = (start until end).mapNotNull { i ->
+                    val translation = merged[i] ?: target[i].translation ?: return@mapNotNull null
+                    if (lead.containsMatchIn(target[i].original)) translation.replaceFirst(translatedLead, "")
+                    else translation
+                }.map { it.trim() }.filter(::isTranslation).distinct().singleOrNull()
+                if (known != null) for (i in start until end) {
+                    if (i !in excluded && i !in merged && target[i].translation.isNullOrBlank() &&
+                        !lead.containsMatchIn(target[i].original)) merged[i] = known
+                }
+            }
+            start = end
+        }
+    }
+
     private fun merge(plan: Plan, assigned: Map<Int, Int>, edits: Map<Int, String>): Preview {
         val (xml, target, rows, vocals, mapping) = plan
         if (rows.isEmpty()) return Preview(xml, target, emptyList())
@@ -104,7 +144,8 @@ internal object LyricFusion {
                 if ((start until start + count).any { it in occupied }) {
                     issues += Unmatched(index, "${row.original}\n$text")
                 } else {
-                    val pieces = clauses(text, count)
+                    val pieces = if (count == 2) splitPair(target[start].original, target[start+1].original, text)
+                        else clauses(text, count)
                     if (pieces != null)
                         pieces.forEachIndexed { k, part -> additions.getOrPut(start + k) { mutableListOf() }.add(part) }
                     else additions.getOrPut(start) { mutableListOf() }.add(text)
@@ -127,7 +168,8 @@ internal object LyricFusion {
                     normalize(vocals[index]) == normalized[dest] && normalize(vocals[next]) == normalized[dest+1] &&
                     mapping.getOrNull(next+1) != dest+1 && dest+1 !in assigned.values &&
                     dest+1 !in additions && dest !in additions && JapaneseScript.containsHan(text) &&
-                    phraseSpace.containsMatchIn(text.trim())) clauses(text, 2) else null
+                    (phraseSpace.containsMatchIn(text.trim()) || normalized[dest].endsWith("ずっと")))
+                    splitPair(target[dest].original, target[dest+1].original, text) else null
                 if (pair == null) additions.getOrPut(dest) { mutableListOf() }.add(text)
                 else pair.forEachIndexed { k, part -> additions.getOrPut(dest + k) { mutableListOf() }.add(part) }
             } else {
@@ -145,10 +187,12 @@ internal object LyricFusion {
             val previous = target[i].translation?.trim()?.takeIf(::isTranslation)
             (listOfNotNull(previous) + incoming.map { it.trim() }).joinToString(" ")
         }
+        val output = merged.toMutableMap()
+        fillRepeats(target, output, assigned.filterValues { it == SKIP }.keys.mapNotNull { mapping.getOrNull(it) }.toSet())
         val lines = target.mapIndexed { i, line ->
-            merged[i]?.let { line.copy(translation = it) } ?: line
+            output[i]?.let { line.copy(translation = it) } ?: line
         }
-        return Preview(if (merged.isEmpty()) xml else StudioDraft.merge(xml, merged), lines, issues)
+        return Preview(if (output.isEmpty()) xml else StudioDraft.merge(xml, output), lines, issues)
     }
 
     fun align(target: List<String>, donor: List<String>, ta: List<Long?> = emptyList(),

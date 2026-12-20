@@ -85,7 +85,11 @@ internal object TtmlStudioValidator {
             if (note.getAttribute("begin").isNotBlank() || note.getAttribute("end").isNotBlank()) {
                 problems += "$locator：注音不得携带独立 begin/end"
             }
-            if (requireTimedBase && (base.getAttribute("begin").isBlank() || base.getAttribute("end").isBlank())) {
+            val clock = container.parentNode as? Element
+            val inherited = clock != null && clock.localName == "span" && beginEnd(clock) != null &&
+                !base.hasAttribute("begin") && !base.hasAttribute("end") &&
+                !container.hasAttribute("begin") && !container.hasAttribute("end")
+            if (requireTimedBase && !inherited && beginEnd(base) == null) {
                 problems += "$locator：逐字原文 base 缺少原始 begin/end"
             }
             if (!JapaneseScript.isReading(note.textContent.orEmpty())) problems += "$locator：注音不是有效假名"
@@ -153,7 +157,7 @@ internal object TtmlStudioValidator {
                     child.getAttribute("end").isNotBlank() && child.descendants().none {
                         it.localName == "span" && it.getAttribute("begin").isNotBlank()
                     }) {
-                    result += Leaf(TtmlDomEditor.visibleText(child), child.getAttribute("begin"), child.getAttribute("end"))
+                    result += Leaf(TtmlDomEditor.visibleText(child, skipRubyText = true), child.getAttribute("begin"), child.getAttribute("end"))
                 } else {
                     visit(child)
                 }

@@ -60,23 +60,26 @@ internal object FusionDocument {
 
     fun withCredits(base: String, donor: String, title: String, artist: String): String {
         val source = StudioDraft.displayLines(donor)
-        val credits = source.take(16).withIndex().takeWhile { (index, line) ->
+        val header = source.take(16).withIndex().takeWhile { (index, line) ->
             TtmlDomEditor.isNonSungLine(line.original, title, artist, index)
         }.map { it.value }.distinctBy { songKey(it.original) }
-        if (credits.isEmpty() || credits.size == source.size) return base
-        if (credits.size == 1 && songKey(credits.first().original) in setOf(songKey(title), songKey(artist))) return base
+        if (header.isEmpty() || header.size == source.size) return base
         val doc = TtmlXml.parse(base)
         val body = doc.documentElement.nodes("body").firstOrNull() ?: return base
         val rows = body.nodes("p")
         val first = rows.firstOrNull() ?: return base
         if (rows.any { it.getAttribute("begin").isNotBlank() &&
                 TtmlTime.parseMsOrNull(it.getAttribute("begin")) == null }) return base
-        val firstText = TtmlDomEditor.surfaceText(first).trim()
-        if (TtmlDomEditor.isNonSungLine(firstText, title, artist, 0) && firstText != title) return base
+        val existing = rows.take(16).map { TtmlDomEditor.surfaceText(it).trim() }
+            .withIndex().takeWhile { (i, line) -> TtmlDomEditor.isNonSungLine(line, title, artist, i) }
+            .map { songKey(it.value) }.toSet()
+        val credits = header.filterNot { songKey(it.original) in existing }
+        if (credits.isEmpty()) return base
         val end = (listOf(first) + first.nodes("span")).mapNotNull {
             TtmlTime.parseMsOrNull(it.getAttribute("begin"))
         }.minOrNull() ?: return base
-        val begin = TtmlTime.parseMsOrNull(body.getAttribute("begin")) ?: 0L
+        val bodyStart = TtmlTime.parseMsOrNull(body.getAttribute("begin")) ?: 0L
+        val begin = if (end - bodyStart >= credits.size * 200L) bodyStart else 0L
         if (rows.drop(1).any { (TtmlTime.parseMsOrNull(it.getAttribute("begin")) ?: end) < end }) return base
         if (end - begin < credits.size.toLong()) return base
         bindImplicitIds(rows)
@@ -97,6 +100,7 @@ internal object FusionDocument {
             p.textContent = row.original
             intro.appendChild(p)
         }
+        if (begin < bodyStart) body.setAttribute("begin", LyricsTimestamp.formatTtml(begin))
         body.insertBefore(intro, body.firstChild)
         return TtmlXml.write(doc)
     }

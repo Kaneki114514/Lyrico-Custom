@@ -9,6 +9,11 @@ import com.lonx.lyrico.domain.ttmlstudio.StudioAssembly.Track
 
 /** Per-song cache. A successful original lookup does not prove this version includes a translation. */
 internal class FusionSession(sources: List<SearchSource>) {
+    private fun artistAliases(value: String): Set<String> {
+        val parts = value.split(Regex("""(?i)\s+from\s+|[（(）)]"""))
+        return (listOf(value) + parts.take(1) + Regex("""[（(]([^）)]+)[）)]""").findAll(value)
+            .map { it.groupValues[1] }.toList()).map(::songKey).filter { it.isNotBlank() }.toSet()
+    }
     private val plugins = sources.associateBy { it.id }
     private val candidates = StudioCache<SongSearchResult, List<LyricsCandidateResult>>(16)
 
@@ -96,7 +101,10 @@ internal class FusionSession(sources: List<SearchSource>) {
                 StudioDraft.normalizeDonor(StudioTracks(tracks.roman, true, false).output(base)) else base
             try {
                 val credits = keepCredits && original != null && translation != null &&
-                    FusionCandidates.sameSong(translation.song, original.song.title, original.song.artist)
+                    (FusionCandidates.sameSong(translation.song, original.song.title, original.song.artist) ||
+                        (songKey(original.song.title).isNotEmpty() &&
+                        songKey(original.song.title) == songKey(translation.song.title) &&
+                        (artistAliases(original.song.artist) intersect artistAliases(translation.song.artist)).isNotEmpty()))
                 StudioAssembly.plan(track, donor, input, title, artist, credits, notes)
             } catch (e: Exception) {
                 if (donor == null || e is CancellationException) throw e

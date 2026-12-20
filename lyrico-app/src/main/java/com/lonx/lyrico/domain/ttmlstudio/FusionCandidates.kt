@@ -53,16 +53,23 @@ internal object FusionCandidates {
         // Search QQ exactly as for originals. Fetch full lyrics only after version selection.
         val probe = translation && source.id != QQ
         val variants = if (page == 1) queries(keyword, title, artist) else listOf(keyword)
+        val jp = source.id == com.lonx.lyrico.plugin.source.APPLE && region == "jp"
+        val requests = if (jp && page == 1) (listOf(keyword, title, artist) + variants + title.replace(" ", ""))
+            .map { Normalizer.normalize(it, Normalizer.Form.NFKC).trim() }.filter(String::isNotEmpty).distinct()
+            else variants
         val found = linkedMapOf<List<String>, FusionHit>()
         var failed: Exception? = null
         val checked = mutableSetOf<SongSearchResult>()
         val session = FusionSession(listOf(source))
-        for (query in variants) {
+        val began = System.nanoTime()
+        for (query in requests) {
             currentCoroutineContext().ensureActive()
+            val left = 23500L - (System.nanoTime() - began) / 1000000L
+            if (left < 500L) break
             val hits = try {
-                withTimeoutOrNull(if (probe && variants.size > 1) 6000L else 25000L) {
+                withTimeoutOrNull(minOf(left, if (probe && variants.size > 1) 6000L else 25000L)) {
                     StudioWork.request {
-                        if (bySong) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
+                        if (bySong || jp) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
                         else {
                             val combined = "$title $artist".trim()
                             val seed = SongSearchResult("", source.id, source.name,
@@ -96,7 +103,8 @@ internal object FusionCandidates {
                 } else hit
                 found.putIfAbsent(listOf(song.id, song.title, song.artist, song.album, song.duration.toString()), candidate)
             }
-            if (found.values.any { sameSong(it.song, title, artist) }) break
+            if (found.values.any { sameSong(it.song, title, artist) } ||
+                (title.isBlank() || artist.isBlank()) && found.isNotEmpty()) break
         }
         if (found.isEmpty()) failed?.let { throw it }
         return found.values.sortedByDescending { sameSong(it.song, title, artist) }

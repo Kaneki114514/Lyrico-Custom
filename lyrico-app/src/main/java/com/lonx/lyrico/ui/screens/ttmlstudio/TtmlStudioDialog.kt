@@ -510,15 +510,6 @@ internal fun TtmlStudioDialog(
                         current.readings.isEmpty() -> if (current.timePrecision == TtmlTimePrecision.LINE_LEVEL) "仅有逐行时间" else "无可编辑汉字"
                         else -> "已填 ${current.readings.size - missing} / ${current.readings.size} 项    待补 $missing    复核 $review"
                     }
-                    if (lyrics) Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(18.dp)).background(look.accent)
-                        .clickable(enabled = !busy && !dirty) {
-                            selectedLine = null
-                            oneTap = true
-                            networkAttempt++
-                        }.heightIn(min = 46.dp), contentAlignment = Alignment.Center) {
-                        Text(if (busy) "正在处理…" else "一键编辑 TTML", color = look.onAccent, fontWeight = FontWeight.Bold)
-                    }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                         .clip(RoundedCornerShape(18.dp)).background(ink.copy(alpha = 0.075f)).padding(4.dp)) {
                         listOf(1 to "预览", 0 to "假名", 2 to "配色", 3 to "结果").filter { japanese || it.first != 0 }.forEach { (index, label) ->
@@ -747,6 +738,15 @@ internal fun TtmlStudioDialog(
                         }
                     }
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        if (lyrics) Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(18.dp)).background(look.accent)
+                            .clickable(enabled = !busy && !dirty) {
+                                selectedLine = null
+                                oneTap = true
+                                networkAttempt++
+                            }.heightIn(min = 46.dp), contentAlignment = Alignment.Center) {
+                            Text(if (busy) "正在处理…" else "一键编辑 TTML", color = look.onAccent, fontWeight = FontWeight.Bold)
+                        }
                         if (tab == 0 || tab == 2) PillButton("重新生成并检查", { recompute(false) },
                             Modifier.fillMaxWidth().padding(bottom = 6.dp), enabled = !busy,
                             style = PillButtonDefaults.style(PillButtonSize.Large))
@@ -877,11 +877,11 @@ private fun WordEditor(row: List<TtmlReadingCandidate>, drafts: Map<String, Stri
         val single = group.map { it.sourceLeafId }.distinct().size == 1 && group.first().id.endsWith(":k0") &&
             group.all { it.coversWholeLeaf }
         PillButton("应用整词读音", {
-            if (single) apply(mapOf(group.first().sourceLeafId + ":word" to input.trim()))
-            else if (pieces != null) apply(group.mapIndexed { i, c -> c.id to pieces[i] }.toMap())
+            if (pieces != null) apply(group.mapIndexed { i, c -> c.id to pieces[i] }.toMap())
+            else if (single) apply(mapOf(group.first().sourceLeafId + ":word" to input.trim()))
         }, enabled = enabled && (pieces != null || single && JapaneseScript.isReading(input.trim())))
-        if (!single && pieces != null) Text("逐字时间对应 " + pieces.joinToString(" · "), color = Color.White)
-        else if (!single && input.isNotEmpty()) Text("读音不足以分配到各时间段，请逐字校对", color = Color.White)
+        if (pieces != null) Text("分字读音 " + pieces.joinToString(" · "), color = MutedInk)
+        else if (!single && input.isNotEmpty()) Text("读音不足以分配到各时间段，请逐字校对", color = MutedInk)
     }
 }
 

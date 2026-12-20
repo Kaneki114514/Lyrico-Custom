@@ -88,6 +88,9 @@ internal object TtmlDomEditor {
             val lineKey = paragraph.attributeLocal(StudioNames.ITUNES, StudioNames.KEY)
                 ?.takeIf { it.isNotBlank() } ?: "L${paragraphIndex + 1}"
             lineKeys.add(lineKey)
+            val header = isNonSungLine(surfaceText(paragraph), title, artist, paragraphIndex) ||
+                lineKey.startsWith("QQCredit")
+            if (!header) prepareRubyBases(document, paragraph, lineTimed)
             // Existing Ruby is canonicalised first (textContainer/timed annotations are
             // flattened to exactly base + text; the timed base is kept).
             val originalRubyContainers = paragraph.descendants().filter { it.isRuby("container") }
@@ -125,7 +128,7 @@ internal object TtmlDomEditor {
             val collected = collectLeaves(paragraph, lineKey, canonicalByContainer, lineTimed)
             val leaves = collected.leaves
             val plainNodes = collected.plainNodes
-            val metadata = isNonSungLine(collected.surface, title, artist, paragraphIndex)
+            val metadata = header || isNonSungLine(collected.surface, title, artist, paragraphIndex)
             if (metadata) {
                 // Remove stale timed header annotations left by older Studio exports.
                 // Keep the styled outer span and its original timed child.
@@ -167,8 +170,21 @@ internal object TtmlDomEditor {
             }
             timedLeafCount += leaves.size
 
+            val byLeaf = resolution.readings.groupBy { it.sourceLeafId }
             for (leaf in leaves) {
                 val reading = resolution.readingById[leaf.id]
+                val pieces = byLeaf[leaf.id].orEmpty()
+                if (pieces.size > 1 && pieces.any { it.manual } &&
+                    pieces.joinToString("") { it.base } == leaf.text) {
+                    val existing = canonicalRubies.firstOrNull { it.leaf.id == leaf.id }
+                    val node = existing?.container ?: plainNodes[leaf.id]
+                    if (node != null && node.parentNode != null) {
+                        writeManualBases(document, node, existing, pieces)
+                        if (existing != null) normalizedCount--
+                        addedCount += pieces.count { it.resolved }
+                        continue
+                    }
+                }
                 if (leaf.alreadyAnnotated) {
                     val canonical = canonicalRubies.firstOrNull { it.leaf.id == leaf.id }
                     if (canonical != null && reading != null) {
@@ -268,7 +284,10 @@ internal object TtmlDomEditor {
                         addLeaf(text, null, null, alreadyAnnotated = true, existingReading = null)
                         continue
                     }
-                    if (child.isTimedLeaf() || lineTimed && child.localName == "span" && child.childElements().isEmpty() && child.textContent.all(JapaneseScript::isRubyBase)) {
+                    val inheritsClock = child.localName == "span" && child.childElements().isEmpty() &&
+                        (lineTimed || (node as? Element)?.isTimedLeaf() == true) &&
+                        child.textContent.all(JapaneseScript::isRubyBase)
+                    if (child.isTimedLeaf() && child.childElements().isEmpty() || inheritsClock) {
                         addLeaf(visibleText(child), child, null, alreadyAnnotated = false, existingReading = null)
                     } else {
                         visit(child)
@@ -284,6 +303,90 @@ internal object TtmlDomEditor {
         visit(paragraph)
         return CollectedLeaves(surface.toString(), leaves, plainNodes)
     }
+
+    private fun writeManualBases(document: Document, node: Element, existing: CanonicalRuby?,
+                                 parts: List<TtmlReadingCandidate>) {
+        val base = existing?.container?.childElements()?.firstOrNull { it.isRuby("base") } ?: node
+        val timed = beginEnd(base) != null || beginEnd(node) != null
+        val wrapper = document.createElementNS(StudioNames.TTML, "span")
+        if (timed) {
+            copyAttributes(node, wrapper, skipTtsRuby = true)
+            if (base !== node) copyAttributes(base, wrapper, skipTtsRuby = true)
+        }
+        val fragment = document.createDocumentFragment()
+        for (part in parts) {
+            val child = document.createElementNS(StudioNames.TTML, "span")
+            if (!timed) base.attributeLocal(StudioNames.TTS, "color")?.let { child.setTts("color", it) }
+            child.textContent = part.base
+            val element = part.reading?.takeIf(JapaneseScript::isReading)?.let { note ->
+                wrapFlatRuby(document, child, note).also { container ->
+                    existing?.note?.attributeLocal(StudioNames.TTS, "color")?.let {
+                        container.childElements().last().setTts("color", it)
+                    }
+                }
+            } ?: child
+            fragment.appendChild(element)
+        }
+        if (timed) {
+            wrapper.appendChild(fragment)
+            node.parentNode.replaceChild(wrapper, node)
+        } else node.parentNode.replaceChild(fragment, node)
+    }
+
+    // A sung time interval is not necessarily a ruby base. Keep its original
+    // clock on the outer span. Only the Han runs inside it receive ruby.
+    private fun prepareRubyBases(document: Document, paragraph: Element, lineTimed: Boolean) {
+        val spans = paragraph.descendants().filter { it.localName == "span" }
+        for (span in spans) {
+            if (span.isInsideRubyContainer(paragraph) || span.isRuby("base") || span.isRuby("text")) continue
+            val ruby = span.isRuby("container")
+            val base = if (ruby) {
+                span.childElements().singleOrNull { it.isRuby("base") } ?: continue
+            } else span
+            if (base.childElements().isNotEmpty()) continue
+            if (!ruby && !span.isTimedLeaf() && !lineTimed) continue
+            val value = base.textContent
+            if (value.none(JapaneseScript::isRubyBase) || value.all(JapaneseScript::isRubyBase)) continue
+            val notes = if (ruby) span.descendants().filter { it.isRuby("text") } else emptyList()
+            val old = notes.joinToString("") { normalizeAnnotation(it.textContent) }
+            val chunks = baseRuns.findAll(value).toList()
+            if (chunks.isEmpty()) continue
+            val stored = JapaneseRubyPerKanjiResolver.savedRuns(value, old, chunks)
+            val outer = if (ruby) {
+                val wrapper = document.createElementNS(StudioNames.TTML, "span")
+                copyAttributes(span, wrapper, skipTtsRuby = true)
+                copyAttributes(base, wrapper, skipTtsRuby = true)
+                val bounds = beginEnd(base) ?: beginEnd(span) ?: timedBoundsFromAnnotations(notes)
+                if (bounds != null) {
+                    wrapper.setAttribute("begin", bounds.first)
+                    wrapper.setAttribute("end", bounds.second)
+                }
+                span.parentNode.replaceChild(wrapper, span)
+                wrapper
+            } else span
+            outer.textContent = ""
+            var at = 0
+            for ((index, chunk) in chunks.withIndex()) {
+                if (at < chunk.range.first)
+                    outer.appendChild(document.createTextNode(value.substring(at, chunk.range.first)))
+                val child = document.createElementNS(StudioNames.TTML, "span")
+                child.textContent = chunk.value
+                val reading = stored.getOrNull(index)
+                if (reading == null) outer.appendChild(child)
+                else {
+                    val container = wrapFlatRuby(document, child, reading)
+                    notes.firstOrNull()?.attributeLocal(StudioNames.TTS, "color")?.let {
+                        container.childElements().last().setTts("color", it)
+                    }
+                    outer.appendChild(container)
+                }
+                at = chunk.range.last + 1
+            }
+            if (at < value.length) outer.appendChild(document.createTextNode(value.substring(at)))
+        }
+    }
+
+    private val baseRuns = Regex("""[々〇0-9０-９㐀-䶿一-鿿豈-﫿]+""")
 
     private fun canonicalizeExistingRuby(document: Document, old: Element): CanonicalRuby? {
         val direct = old.childElements().filter { it.localName == "span" }
@@ -429,6 +532,13 @@ internal object TtmlDomEditor {
         paragraphIndex: Int = 0,
     ): Boolean {
         val normalized = line.trim().trimStart('\uFEFF', '\u200B').trimStart()
+        val creditText = java.text.Normalizer.normalize(normalized, java.text.Normalizer.Form.NFKC)
+            .filterNot { Character.getType(it) == Character.FORMAT.toInt() || it in '\uFE00'..'\uFE0F' }
+            .trimStart('【', '[', '(', ' ', '·', '•')
+            .replace('∶', ':').replace('꞉', ':').replace('︰', ':')
+        val compact = creditText.filterNot(Char::isWhitespace)
+        if (shortCredits.containsMatchIn(compact) || credits.containsMatchIn(compact) ||
+            paragraphIndex < 16 && openingRole.containsMatchIn(creditText)) return true
         if (normalized.isEmpty() || credits.containsMatchIn(normalized.trimStart('【', '[', '(', '（', ' '))) return true
         val t = title?.trim().orEmpty()
         val a = artist?.trim().orEmpty()
@@ -453,6 +563,7 @@ internal object TtmlDomEditor {
         return shortCredits.containsMatchIn(normalized)
     }
 
+    private val openingRole = Regex("""^(?:作?[词詞曲]|[编編]曲|作[词詞]作曲|作曲作[词詞]|[词詞]曲|作[词詞]・作曲)[\s\p{Z}]*[】\]：:／/|｜·・=—-]+""")
     private val shortCredits = Regex(
             "^(?:作词|作詞|作曲|編曲|编曲|作編曲|词曲|詞曲|词|詞|曲|演唱|歌唱|歌|唄|歌詞|歌词|lyricist|lyrics?|words|composer|music|arranger(?:ed)?|producer|vocals?(?:\\s+by)?)" +
                 "(?:\\s*[・•/／,，&＆]\\s*(?:作词|作詞|作曲|編曲|编曲|词曲|詞曲|词|詞|曲|music|lyrics?|arranger(?:ed)?|composer))*\\s*[:：]",

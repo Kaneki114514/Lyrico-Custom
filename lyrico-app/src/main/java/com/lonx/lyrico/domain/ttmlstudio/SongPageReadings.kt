@@ -6,12 +6,21 @@ internal class UtaTenPageReadings(
     private val text: String,
     private val positions: Map<Int, JapaneseReadingEntry>,
     val sourceName: String = "UtaTen",
+    private val pageWords: Collection<JapaneseReadingEntry> = positions.values,
 ) : AbstractList<JapaneseReadingEntry>() {
-    fun fromSource(name: String) = UtaTenPageReadings(unique, text, positions, name)
+    fun fromSource(name: String) = UtaTenPageReadings(unique, text, positions, name, pageWords)
     override val size get() = unique.size
     override fun get(index: Int) = unique[index]
 
     private val byStart by lazy { positions.entries.groupBy { text[it.key] } }
+
+    // Keep every occurrence from the unprojected page. Dropping an ambiguous
+    // occurrence during projection must never turn a homograph into a unique hit.
+    private val readingsByWord by lazy {
+        pageWords.groupBy { it.surface }.mapValues { (_, words) ->
+            words.distinctBy { LyricAlignment.foldKana(it.reading) }
+        }
+    }
 
     fun evidenceAt(line: String, offset: Int): String? {
         val ch = songKey(line.substring(offset, offset + Character.charCount(line.codePointAt(offset)))).firstOrNull()
@@ -96,7 +105,7 @@ internal class UtaTenPageReadings(
                 ?: continue
             if (JapaneseScript.isReading(note)) result[start] = JapaneseReadingEntry(word, note)
         }
-        return UtaTenPageReadings(unique, target, result, sourceName)
+        return UtaTenPageReadings(unique, target, result, sourceName, pageWords)
     }
 
     /** Resolve by position, never by the first occurrence of a character in the song. */
@@ -173,6 +182,44 @@ internal class UtaTenPageReadings(
             }
             val top = scores.values.maxOrNull() ?: continue
             scores.filterValues { it == top }.keys.singleOrNull()?.let { result[offset] = it }
+        }
+        // Carry an anchored word through adjacent repeats omitted by the page.
+        // A conflicting reading elsewhere on the page disables propagation.
+        for ((at, entry) in result.toMap()) {
+            val word = songKey(entry.surface)
+            if (word.isEmpty() || !word.all(JapaneseScript::isRubyBase)) continue
+            val start = offsets.binarySearch(at)
+            if (start < 0 || !key.startsWith(word, start)) continue
+            if (readingsByWord[entry.surface]?.size != 1) continue
+            for (step in listOf(-word.length, word.length)) {
+                var pos = start + step
+                while (pos >= 0 && key.startsWith(word, pos)) {
+                    if ((pos until pos + word.length).any { offsets[it] in result }) break
+                    result[offsets[pos]] = entry
+                    pos += step
+                }
+            }
+        }
+        // An isolated, independently annotated character can survive punctuation
+        // or line-break differences. Never extract one character from a compound.
+        if (sourceName == "UtaTen") {
+            val covered = BooleanArray(key.length)
+            for ((offset, entry) in result) {
+                val at = offsets.binarySearch(offset)
+                if (at >= 0) for (k in at until minOf(key.length, at + songKey(entry.surface).length))
+                    covered[k] = true
+            }
+            for ((i, offset) in offsets.withIndex()) {
+                val ch = line[offset]
+                if (covered[i] || !JapaneseScript.isHan(ch) || ch == '々') continue
+                val word = readingsByWord[ch.toString()]?.singleOrNull() ?: continue
+                if (!JapaneseScript.isReading(word.reading)) continue
+                val adjacent = listOf(i-1, i+1).any { other ->
+                    other in offsets.indices && !covered[other] &&
+                        kotlin.math.abs(offset - offsets[other]) == 1 && JapaneseScript.isHan(line[offsets[other]])
+                }
+                if (!adjacent) result[offset] = word
+            }
         }
         return result
     }

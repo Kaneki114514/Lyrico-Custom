@@ -22,7 +22,6 @@ internal object JapaneseRubyPerKanjiResolver {
         val offline = mutableMapOf<Int, String>()
         val wordAt = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
         val timedWords = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
-        val silentKana = mutableSetOf<Int>()
         val boundaries = mutableMapOf<Int, String>()
         val spellingDifferences = mutableMapOf<Int, String>()
         val flat = if (onlineEntries is UtaTenPageReadings) emptyList() else onlineEntries
@@ -64,9 +63,6 @@ internal object JapaneseRubyPerKanjiResolver {
                 if (alternate != null) indices.forEach { spellingDifferences[it] =
                     "网页写作 ${alternate.surface}（${alternate.reading}），本地写作 ${entry.surface} · 请核对整词" }
                 val mixed = if (exact == null) SongReadingAlignment.mixedParts(entry) else null
-                if (mixed != null) indices.forEachIndexed { k, at ->
-                    if (mixed[k] == null) silentKana += at
-                }
                 val parts = exact ?: mixed ?: partitionForDisplay(entry.surface, entry.reading) ?: run {
                     // A reading may have fewer morae than characters but still align
                     // to the actual timed leaves. Never rewrite a timestamp or repeat kana.
@@ -148,8 +144,9 @@ internal object JapaneseRubyPerKanjiResolver {
             val hasIndividualEdit = leaf.text.indices.any { "$leafId:k$it" in overrides }
             // Preserve per-character editing when the parts reconstruct the supplied word.
             // A word without a reliable split still has one timed base and one complete note.
-            val needsWhole = whole != null && (leaf.text.length > 1 && leaf.text.all(JapaneseScript::isRubyBase) || "$leafId:word" in overrides || leaf.offset in spellingDifferences || leaf.text.any { it in "々ヶヵケ〇" || it.isDigit() } ||
-                leaf.text.indices.joinToString("") { automaticByPosition[leaf.offset + it].orEmpty() } != whole.reading)
+            val needsWhole = whole != null && ("$leafId:word" in overrides ||
+                leaf.text.length > 1 && partitionForDisplay(leaf.text, whole.reading) == null &&
+                leaf.text.indices.any { leaf.offset + it !in automaticByPosition })
             if (whole != null && needsWhole && !hasIndividualEdit && JapaneseScript.isReading(whole.reading)) {
                 val id = "$leafId:word"
                 val override = overrides[id]?.trim()
@@ -171,10 +168,7 @@ internal object JapaneseRubyPerKanjiResolver {
             val savedEntry = stored?.let { JapaneseReadingEntry(leaf.text, it) }
             val existingSegments = savedEntry?.let { entry ->
                 alignEntry(entry) ?: partitionForDisplay(entry.surface, entry.reading)
-                    ?: SongReadingAlignment.mixedParts(entry)?.also {
-                        if (!mapped) leaf.text.indices.filter { k -> JapaneseScript.isKana(leaf.text[k]) }
-                            .forEach { k -> silentKana += leaf.offset + k }
-                    }
+                    ?: SongReadingAlignment.mixedParts(entry)
             }
 
             leaf.text.forEachIndexed { charIndex, ch ->
@@ -215,8 +209,8 @@ internal object JapaneseRubyPerKanjiResolver {
                             coversWholeLeaf = leaf.text.all(JapaneseScript::isRubyBase),
                             position = pos,
                             originalReading = original,
-                            wordStart = wordAt[pos]?.first ?: -1,
-                            word = wordAt[pos]?.second?.surface,
+                            wordStart = if (hasIndividualEdit) -1 else wordAt[pos]?.first ?: -1,
+                            word = if (hasIndividualEdit) null else wordAt[pos]?.second?.surface,
                             review = manual == null && (conflict || pos in spellingDifferences ||
                                 !authoritative && (original == null || online != null || onlineEntries.isNotEmpty())),
                             evidence = when {
@@ -235,7 +229,7 @@ internal object JapaneseRubyPerKanjiResolver {
                         )
                         if (reading == null) complete = false else outputReading.append(reading)
                     }
-                    JapaneseScript.isKana(ch) && leaf.offset + charIndex !in silentKana -> outputReading.append(JapaneseScript.hiragana(ch))
+                    JapaneseScript.isKana(ch) -> Unit
                     else -> Unit
                 }
             }
@@ -246,6 +240,27 @@ internal object JapaneseRubyPerKanjiResolver {
             }
         }
         return RubyResolution(candidates, readingByLeaf)
+    }
+
+    // Recover an annotation produced by older exports without assigning
+    // literal kana (e.g. うのだ) to the last kanji of a timed phrase.
+    internal fun savedRuns(surface: String, note: String, runs: List<MatchResult>): List<String> {
+        if (runs.isEmpty() || !JapaneseScript.isReading(note)) return emptyList()
+        val folded = LyricAlignment.foldKana(note)
+        if (runs.size == 1) {
+            val run = runs.single()
+            val prefix = LyricAlignment.foldKana(surface.take(run.range.first).filter(JapaneseScript::isKana))
+            val suffix = LyricAlignment.foldKana(surface.drop(run.range.last + 1).filter(JapaneseScript::isKana))
+            if (folded.startsWith(prefix) && folded.endsWith(suffix)) {
+                if (folded.length <= prefix.length + suffix.length) return emptyList()
+                return listOf(note.substring(prefix.length, note.length - suffix.length))
+            }
+            // A pre-existing note may already contain only the kanji reading.
+            return listOf(note)
+        }
+        val parts = alignEntry(JapaneseReadingEntry(surface, note)) ?: return emptyList()
+        return runs.map { run -> run.range.joinToString("") { parts[it].orEmpty() } }
+            .takeIf { values -> values.all(JapaneseScript::isReading) }.orEmpty()
     }
 
     // Only trust a kana sidecar when it can be aligned to the entire original line
@@ -320,7 +335,8 @@ internal object JapaneseRubyPerKanjiResolver {
                 val pieces = if (runSurface.length == 1) listOf(runReading)
                     else if (runSurface in setOf("2人", "２人", "二人") && runReading == "ふたり") listOf("ふた", "り")
                     else if (runSurface in setOf("1人", "１人", "一人") && runReading == "ひとり") listOf("ひと", "り")
-                    else KanjiFallbackReading.segmentWord(runSurface, runReading) ?: return null
+                    else KanjiFallbackReading.segmentWord(runSurface, runReading)
+                        ?: partitionForDisplay(runSurface, runReading) ?: return null
                 if (pieces.size != runSurface.length) return null
                 pieces.forEachIndexed { offset, piece -> result[start + offset] = piece }
             } else if (JapaneseScript.isKana(surface[index])) {
