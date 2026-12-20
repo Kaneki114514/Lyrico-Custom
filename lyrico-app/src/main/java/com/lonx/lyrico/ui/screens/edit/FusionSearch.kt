@@ -285,8 +285,9 @@ internal fun FusionSearch(
     val selection = remember(session, original, translation, useLocal, credits, local, tracks) { Any() }
     var assigned by remember(selection) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var edits by remember(selection) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var corrected by remember(selection) { mutableStateOf<Map<String, LyricFusion.Correction>>(emptyMap()) }
     var pendingLine by remember(selection) { mutableStateOf<Int?>(null) }
-    var gaps by remember(selection) { mutableStateOf(false) }
+    var gaps by remember(selection) { mutableStateOf(true) }
     var editIndex by remember(selection) { mutableStateOf<Int?>(null) }
     var versions by remember(slots) { mutableStateOf<Slot?>(null) }
     val primary = left.version
@@ -306,7 +307,7 @@ internal fun FusionSearch(
         try {
             val plan = if (onlyTranslation) StudioWork.compute { requireNotNull(rightVersion).translation }
                 else session.combine(requireNotNull(primary), requireNotNull(rightVersion), title, artist, credits)
-            val prepared = StudioWork.compute { plan.applyEdits(assigned, edits) }
+            val prepared = StudioWork.compute { plan.applyEdits(assigned, edits, corrected) }
             currentCoroutineContext().ensureActive()
             problem = plan.notice
             preview = prepared
@@ -349,10 +350,13 @@ internal fun FusionSearch(
                 (JapaneseScript.containsHan(line.original) || JapaneseScript.containsKana(line.original))
         }
     }
+    val showingGaps = showReview && gaps && missing.isNotEmpty()
     val repair = result?.review?.firstOrNull { it.index == pendingLine }
     if (result != null && repair != null) TranslationRepair(repair, result.lines, primaryName, donorName, { pendingLine = null }) { dest, text ->
         assigned = assigned + (repair.index to dest)
-        if (dest != LyricFusion.SKIP) edits = edits + (repair.index to text)
+        if (dest != LyricFusion.SKIP) {
+            edits = edits + (repair.index to text)
+        }
         pendingLine = null
     }
     val dark = isDarkTheme
@@ -442,7 +446,7 @@ internal fun FusionSearch(
                                             { choose(source.id) }, { Text(source.name) })
                                     }
                                     if (!tagsOnly && (slot !== main || local.isNotBlank())) item {
-                                        FilterChip(!slot.enabled, { choose(null) },
+                                        FilterChip(!slot.enabled && (slot !== main || main.local), { choose(null) },
                                             { Text(if (slot === main) "本地原文" else "不翻译") })
                                     }
                                 }
@@ -523,35 +527,60 @@ internal fun FusionSearch(
                                 }
                             }
                             if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                            if (warning.isNotBlank()) item { Text(warning, style = MaterialTheme.typography.bodySmall) }
+                            if (warning.isNotBlank()) item {
+                                Text(warning, style = MaterialTheme.typography.bodySmall)
+                                if (!loading && !tagsOnly && !same) {
+                                    if (primary != null && (failed || noTranslation || other.error != null)) {
+                                        TextButton({ right.reset(); right.enabled = false; active = main }) {
+                                            Text("仅使用原文")
+                                        }
+                                    }
+                                    if (rightVersion?.translated == true && (failed || left.error != null)) {
+                                        TextButton({
+                                            main.reset()
+                                            main.local = false
+                                            main.enabled = false
+                                            active = right
+                                        }) { Text("仅使用译文") }
+                                    }
+                                }
+                            }
                             if (result != null) {
                                 if (result.review.isNotEmpty()) {
                                     item { Text("待匹配 · ${result.review.size}", style = MaterialTheme.typography.titleSmall) }
-                                    item {
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            items(result.review) { issue ->
-                                                OutlinedButton({ pendingLine = issue.index }, enabled = !loading,
-                                                    modifier = Modifier.widthIn(max = 250.dp)) {
-                                                    Text(issue.description, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                }
+                                    items(result.review, key = { "issue-${it.index}" }) { issue ->
+                                        Surface(
+                                            onClick = { pendingLine = issue.index }, enabled = !loading,
+                                            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant
+                                        ) {
+                                            Column(Modifier.padding(12.dp)) {
+                                                Text(issue.description.substringBefore("\n"))
+                                                Text(issue.description.substringAfter("\n"),
+                                                    color = MaterialTheme.colorScheme.primary)
                                             }
                                         }
                                     }
                                 }
                                 if (assigned.isNotEmpty()) item {
-                                    TextButton({ assigned = emptyMap(); edits = emptyMap(); pendingLine = null }) { Text("撤销手动匹配") }
+                                    TextButton({
+                                        assigned = emptyMap()
+                                        edits = emptyMap()
+                                        corrected = corrected.mapValues { it.value.copy(included = emptySet()) }
+                                        pendingLine = null
+                                    }, enabled = !loading) { Text("撤销手动匹配") }
                                 }
                                 item("preview-title") {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(if (onlyTranslation) "仅译文" else if (translation == null) "仅原文" else "歌词预览",
                                             Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                                        if (showReview) {
-                                            FilterChip(!gaps, { gaps = false }, { Text("全部 ${result.lines.size}") })
-                                            FilterChip(gaps, { gaps = true }, { Text("待补译 ${missing.size}") })
+                                        if (showReview && missing.isNotEmpty()) {
+                                            FilterChip(!showingGaps, { gaps = false }, { Text("全部 ${result.lines.size}") })
+                                            FilterChip(showingGaps, { gaps = true }, { Text("待补译 ${missing.size}") })
                                         } else Text("${result.lines.size} 行")
                                     }
                                 }
-                                items(if (showReview && gaps) missing else result.lines.indices.toList(),
+                                items(if (showingGaps) missing else result.lines.indices.toList(),
                                     key = { "lyric-$it" }) { i ->
                                     PreviewRow(result.lines[i], i, onlyTranslation, showReview || onlyTranslation && !loading) {
                                         val previous = result.lines.getOrNull(i - 1)
@@ -601,6 +630,14 @@ internal fun FusionSearch(
                     }
                     if (result != null) editIndex?.let { start ->
                         EditTranslation(result, start, onlyTranslation, { editIndex = null }) { next ->
+                            if (!onlyTranslation && align) {
+                                val changed = next.lines.indices.filter { i ->
+                                    result.lines[i].translation != next.lines[i].translation
+                                }.associate { i -> next.lines[i].lineKey to LyricFusion.Correction(
+                                    next.lines[i].translation.orEmpty(), assigned.filterValues { it == i }.keys.toSet()
+                                ) }
+                                corrected = corrected + changed
+                            }
                             preview = next
                             editIndex = null
                         }
@@ -723,13 +760,9 @@ private fun rememberVersion(session: FusionSession, hit: Hit?, local: String, ti
 private fun PreviewRow(line: TtmlPreviewLine, index: Int, translatedOnly: Boolean, editable: Boolean, edit: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = colors.surfaceVariant) {
-        Row(Modifier.clickable(enabled = editable, onClick = edit).padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text((index + 1).toString(), Modifier.width(32.dp).padding(top = 2.dp),
-                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(line.original, color = if (translatedOnly) colors.primary else colors.onSurface)
-                line.translation?.let { Text(it, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
-            }
+        Box(Modifier.clickable(enabled = editable, onClickLabel = "编辑第 ${index + 1} 行", onClick = edit)) {
+            StyledDraftLine(line, if (translatedOnly) colors.primary else colors.onSurface,
+                colored = true, number = index + 1)
         }
     }
 }

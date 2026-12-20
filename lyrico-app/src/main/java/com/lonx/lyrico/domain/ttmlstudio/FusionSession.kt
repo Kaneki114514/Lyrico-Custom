@@ -76,7 +76,9 @@ internal class FusionSession(sources: List<SearchSource>) {
             StudioWork.compute {
                 val plan = if (payload == null || hit == null) {
                     require(local.isNotBlank()) { "没有本地歌词" }
-                    LyricFusion.prepare(local, null, title, artist)
+                    val input = if (local.trimStart().removePrefix("\uFEFF").trimStart().startsWith("<"))
+                        StudioDraft.normalizeDonor(StudioTracks(roman, true, false).output(local)) else local
+                    LyricFusion.prepare(input, null, title, artist)
                 } else {
                     fun render(bilingual: Boolean) = LyricFusion.prepare(
                         StudioAssembly.render(hit.song.pluginId, payload, bilingual, roman).xml, null, title, artist)
@@ -108,8 +110,10 @@ internal class FusionSession(sources: List<SearchSource>) {
                     (FusionCandidates.sameSong(donor, original.title, original.artist) ||
                         (songKey(original.title).isNotEmpty() && songKey(original.title) == songKey(donor.title) &&
                             (artistAliases(original.artist) intersect artistAliases(donor.artist)).isNotEmpty()))
-                StudioAssembly.plan(Track(original?.pluginId.orEmpty(), left.original.xml),
-                    Track(donor.pluginId, right.full.xml), left.original.xml, title, artist, credits)
+                // Local translations are user edits. Let the aligner surface conflicts.
+                val base = if (original == null) left.full.xml else left.original.xml
+                StudioAssembly.plan(Track(original?.pluginId.orEmpty(), base),
+                    Track(donor.pluginId, right.full.xml), base, title, artist, credits)
             }
         }
 }

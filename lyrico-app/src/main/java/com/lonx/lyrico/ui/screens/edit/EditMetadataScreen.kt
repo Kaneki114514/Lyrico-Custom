@@ -595,7 +595,10 @@ fun EditMetadataScreen(
     BackHandler(enabled = isFabMenuExpanded) { isFabMenuExpanded = false }
 
     if (uiState.editingTagData == null) {
-        EditMetadataPage(uiState = uiState)
+        when (LocalUiEngine.current) {
+            UiEngine.SALT -> EditorLoadingSalt()
+            UiEngine.MIUIX -> EditorLoadingMiuix()
+        }
         return
     }
 

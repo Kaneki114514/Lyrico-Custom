@@ -61,12 +61,6 @@ internal fun EditMetadataPageMiuix(
     searchFab: @Composable BoxScope.() -> Unit,
     fab: @Composable BoxScope.() -> Unit,
 ) {
-    if (uiState.editingTagData == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            EditMetadataLoadingIndicatorMiuix()
-        }
-        return
-    }
     val topBarListState = fields.lists[fields.active]
     val topAppBarScrollBehavior = rememberPageScrollBehavior { topBarListState.canScrollBackward }
     GlassFabBackdrop(
@@ -111,6 +105,13 @@ internal fun EditMetadataPageMiuix(
             fab()
         },
     )
+}
+
+@Composable
+internal fun EditorLoadingMiuix() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        EditMetadataLoadingIndicatorMiuix()
+    }
 }
 
 @Composable

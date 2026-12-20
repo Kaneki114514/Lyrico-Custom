@@ -66,10 +66,30 @@ class FusionSourceTest {
         val hit = FusionCandidates.search(source, song.title, song.title, song.artist, null, 1, true, true, true).first()
         assertEquals(song, hit.song)
         assertEquals(0, calls)
-        val plan = FusionSession(listOf(source)).prepare(hit, hit, "", song.title, song.artist, StudioTracks.bilingual)
+        val plan = FusionSession(listOf(source)).version(hit, "", song.title, song.artist, false).full
         assertEquals(1, calls)
         assertTrue(plan.rows.isEmpty())
         assertEquals("下雨了", plan.lines.single().translation)
         assertFalse(FusionCandidates.sameVersion(hit, FusionHit(song.copy(id = "live"))))
+    }
+
+    @Test fun targetCorrectionsSurviveManualAssignmentAndUndo() {
+        val base = xml("""<p begin="1s" end="2s" itunes:key="L1">青空</p>
+            <p begin="2s" end="3s" itunes:key="L2">またね</p>""")
+        val local = StudioDraft.merge(base, mapOf(0 to "原有译文"))
+        val lines = StudioDraft.displayLines(local)
+        val plan = LyricFusion.Plan(local, lines,
+            listOf(lines[1].copy(translation = "再见")), listOf("またね"), intArrayOf(-1))
+        val change = mapOf("L1" to LyricFusion.Correction("手改", emptySet()))
+        val matched = plan.applyEdits(mapOf(0 to 1), corrected = change)
+        assertEquals(listOf("手改", "再见"), StudioDraft.translationTexts(matched.xml))
+        val appended = plan.applyEdits(mapOf(0 to 0), corrected = change)
+        assertEquals("手改 再见", appended.lines.first().translation)
+        val undone = plan.applyEdits(emptyMap(), corrected = change)
+        assertEquals(listOf("手改"), StudioDraft.translationTexts(undone.xml))
+        val cleared = plan.applyEdits(mapOf(0 to 1), corrected =
+            mapOf("L1" to LyricFusion.Correction("", emptySet())))
+        assertEquals(listOf("再见"), StudioDraft.translationTexts(cleared.xml))
+        assertNull(cleared.lines.first().translation)
     }
 }

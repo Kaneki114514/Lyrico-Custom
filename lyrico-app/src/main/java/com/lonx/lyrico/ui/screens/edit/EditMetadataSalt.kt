@@ -49,12 +49,6 @@ internal fun EditMetadataPageSalt(
     searchFab: @Composable BoxScope.() -> Unit,
     fab: @Composable BoxScope.() -> Unit,
 ) {
-    if (uiState.editingTagData == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            EditMetadataLoadingIndicatorSalt()
-        }
-        return
-    }
     GlassFabBackdrop(
         background = {
             PageScaffold(
@@ -83,6 +77,13 @@ internal fun EditMetadataPageSalt(
             fab()
         },
     )
+}
+
+@Composable
+internal fun EditorLoadingSalt() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        EditMetadataLoadingIndicatorSalt()
+    }
 }
 
 @Composable

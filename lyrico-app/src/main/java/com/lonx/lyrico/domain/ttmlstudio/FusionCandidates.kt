@@ -67,14 +67,14 @@ internal object FusionCandidates {
             val left = 23500L - (System.nanoTime() - began) / 1000000L
             if (left < 500L) break
             val hits = try {
-                withTimeoutOrNull(minOf(left, if (probe && variants.size > 1) 6000L else 25000L)) {
+                withTimeoutOrNull(minOf(left, if (!jp && variants.size > 1) 6000L else 25000L)) {
                     StudioWork.request {
                         if (bySong || jp) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
                         else {
                             val combined = "$title $artist".trim()
                             val seed = SongSearchResult("", source.id, source.name,
                                 if (query == combined && title.isNotBlank()) title else query,
-                                if (query == title && query != combined && probe) "" else artist)
+                                if (query == title && query != combined) "" else artist)
                             source.getLyricsCandidates(seed, page = page).map { FusionHit(it.song, it.lyrics) }
                         }
                     }

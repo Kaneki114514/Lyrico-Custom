@@ -163,6 +163,13 @@ internal object StudioDraft {
             val matches = existing[keys[i]].orEmpty()
             require(matches.size <= 1) { "同一行存在多条译文" }
             val old = matches.singleOrNull()
+            if (value.isEmpty()) {
+                if (old != null) {
+                    require(old.elements("*").isEmpty()) { "不能清空带有逐字标记的译文" }
+                    track.removeChild(old)
+                }
+                continue
+            }
             if (old != null) {
                 if (old.textContent == value) continue
                 require(old.elements("*").isEmpty()) { "不能覆盖带有逐字标记的译文" }

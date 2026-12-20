@@ -4,6 +4,7 @@ import com.lonx.lyrico.data.lyrics.LyricsResult
 import com.lonx.lyrico.domain.ttmlstudio.LyricAlignment.normalize
 
 internal object LyricFusion {
+    data class Correction(val value: String, val included: Set<Int>)
     data class Unmatched(val index: Int, val description: String)
     data class Preview(val xml: String, val lines: List<TtmlPreviewLine>, val review: List<Unmatched>)
 
@@ -21,7 +22,8 @@ internal object LyricFusion {
 
     data class Plan(val xml: String, val lines: List<TtmlPreviewLine>, val rows: List<TtmlPreviewLine>,
                     val vocals: List<String>, val mapping: IntArray, val notice: String = "") {
-        fun applyEdits(assigned: Map<Int, Int>, edits: Map<Int, String> = emptyMap()) = merge(this, assigned, edits)
+        fun applyEdits(assigned: Map<Int, Int>, edits: Map<Int, String> = emptyMap(),
+                       corrected: Map<String, Correction> = emptyMap()) = merge(this, assigned, edits, corrected)
     }
 
     fun prepare(base: String, donor: String?, title: String?, artist: String?): Plan {
@@ -126,7 +128,7 @@ internal object LyricFusion {
         }
     }
 
-    private fun merge(plan: Plan, assigned: Map<Int, Int>, edits: Map<Int, String>): Preview {
+    private fun merge(plan: Plan, assigned: Map<Int, Int>, edits: Map<Int, String>, corrected: Map<String, Correction>): Preview {
         val (xml, target, rows, vocals, mapping) = plan
         if (rows.isEmpty()) return Preview(xml, target, emptyList())
         val normalized = target.map { normalize(it.original) }
@@ -189,8 +191,17 @@ internal object LyricFusion {
         }
         val output = merged.toMutableMap()
         fillRepeats(target, output, assigned.filterValues { it == SKIP }.keys.mapNotNull { mapping.getOrNull(it) }.toSet())
+        // Target edits, including explicit clears, survive changes to donor assignments.
         val lines = target.mapIndexed { i, line ->
-            output[i]?.let { line.copy(translation = it) } ?: line
+            corrected[line.lineKey]?.let { correction ->
+                val additionsAfterEdit = assigned.mapNotNull { (source, dest) ->
+                    if (dest == i && source !in correction.included)
+                        (edits[source] ?: rows.getOrNull(source)?.translation)?.trim() else null
+                }
+                output[i] = (listOf(correction.value) + additionsAfterEdit)
+                    .filter(String::isNotBlank).distinct().joinToString(" ")
+            }
+            output[i]?.let { line.copy(translation = it.takeIf(String::isNotBlank)) } ?: line
         }
         return Preview(if (output.isEmpty()) xml else StudioDraft.merge(xml, output), lines, issues)
     }
