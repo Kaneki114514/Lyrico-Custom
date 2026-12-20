@@ -55,3 +55,24 @@ jobs:
           path: lyrico-app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 14
+
+      # Android's open-source verifier is also used to inspect the downloaded packages locally.
+      - name: Collect Android APK verification library
+        if: success() && github.event_name == 'push'
+        shell: bash
+        run: |
+          set -eu
+          root="$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools.build/apksig"
+          file=$(find "$root" -name 'apksig-[0-9]*.jar' | sort -V | tail -1)
+          test -n "$file"
+          mkdir -p "$RUNNER_TEMP/apk-verifier"
+          cp "$file" "$RUNNER_TEMP/apk-verifier/apksig.jar"
+          cp /usr/share/common-licenses/Apache-2.0 "$RUNNER_TEMP/apk-verifier/LICENSE"
+          sha256sum "$file"
+      - name: Upload APK verification library
+        if: success() && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-verification-library
+          path: ${{ runner.temp }}/apk-verifier/
+          retention-days: 1

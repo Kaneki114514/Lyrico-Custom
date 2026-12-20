@@ -7,7 +7,7 @@ import kotlinx.serialization.json.Json
 
 internal fun BatchTaskEntity.isStudioTask(): Boolean =
     type == BatchTaskType.CONVERT_LYRICS_FORMAT && runCatching {
-        Json.decodeFromString<LyricsFormatConfig>(configJson.orEmpty()).studioMode in setOf("quick", "fusion")
+        Json.decodeFromString<LyricsFormatConfig>(configJson.orEmpty()).studioMode in setOf("quick", "fusion", "external")
     }.getOrDefault(false)
 
 internal fun BatchTaskItemEntity.studioGroup(): String = when (status) {

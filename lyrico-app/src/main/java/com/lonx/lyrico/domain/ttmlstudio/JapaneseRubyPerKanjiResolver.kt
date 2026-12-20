@@ -26,6 +26,12 @@ internal object JapaneseRubyPerKanjiResolver {
         val local = (onlineEntries as? UtaTenPageReadings)?.lineMatches(lineText).orEmpty()
         val ambiguous = flat.groupBy { it.surface }
             .filterValues { options -> options.map { it.reading }.distinct().size > 1 }.keys
+        if (useOfflineLexicon) {
+            for ((at, word) in OfflineJapanese.words(lineText)) {
+                val parts = alignEntry(word) ?: partitionForDisplay(word.surface, word.reading) ?: continue
+                parts.forEachIndexed { i, value -> if (value != null) offline[at + i] = value }
+            }
+        }
         var cursor = 0
         while (cursor < lineText.length) {
             val matches = if (onlineEntries is UtaTenPageReadings) listOfNotNull(local[cursor])
@@ -68,7 +74,7 @@ internal object JapaneseRubyPerKanjiResolver {
             if (useOfflineLexicon && cursor !in automaticByPosition && cursor !in boundaries) {
                 JapaneseReadingLexicon.findLongestAt(lineText, cursor)?.let { word ->
                     alignEntry(word)?.forEachIndexed { index, part ->
-                        if (part != null) offline[cursor + index] = part
+                        if (part != null) offline.putIfAbsent(cursor + index, part)
                     }
                 }
             }
@@ -211,7 +217,7 @@ internal object JapaneseRubyPerKanjiResolver {
                 if (end == letters.size && stop != sound.length) continue
                 if (end < letters.size && sound.getOrNull(stop) != JapaneseScript.hiragana(line[letters[end]])) continue
                 val value = sound.substring(j, stop)
-                val pieces = if (word.length == 1) listOf(value) else KanjiFallbackReading.segmentWord(word, value) ?: continue
+                val pieces = if (word.length == 1) listOf(value) else alignEntry(JapaneseReadingEntry(word, value))?.filterNotNull() ?: continue
                 walk(end, stop, readings + pieces.indices.associate { letters[i+it] to pieces[it] })
             }
         }

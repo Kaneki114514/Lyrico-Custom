@@ -10,7 +10,7 @@ import com.lonx.lyrico.data.lyrics.LyricsFormatConfig
 import com.lonx.lyrico.data.plugin.PluginCapability
 import com.lonx.lyrico.data.song.search.SongSearchResult
 import com.lonx.lyrico.domain.ttmlstudio.*
-import com.lonx.lyrico.plugin.source.SearchSourceProvider
+import com.lonx.lyrico.plugin.source.*
 import com.lonx.lyrico.platform.artwork.decodeAlbumArtwork
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
@@ -71,10 +71,10 @@ internal class BatchStudio(
                     val stage = "$part/$id"
                     checkpoint.get(stage)?.let { return it }
                     try {
-                        val xml = withTimeoutOrNull(14000L) {
+                        val xml = withTimeoutOrNull(if (id == APPLE) 26000L else 14000L) {
                             val payload = fetched[id] ?: run {
                                 val candidate = if (PluginCapability.SEARCH_SONGS in source.capabilities) {
-                                    val hits = source.searchSongs("$title $artist").filter {
+                                    val hits = source.findVersions("$title $artist", title, artist).filter {
                                         it.title.trim().equals(title.trim(), true) && it.artist.trim().equals(artist.trim(), true)
                                     }
                                     hits.singleOrNull() ?: hits.singleOrNull {
@@ -109,11 +109,11 @@ internal class BatchStudio(
             } ?: skip("插件请求超时")
             if (preview.review.isNotEmpty()) skip("译文待对齐 · ${preview.review.size} 行")
             fun key(rows: List<String>) = rows.joinToString("").filterNot { it.isWhitespace() }
-            if (key(original) != key(preview.lines.map { it.original })) skip("版本文本有差异，请在主搜索确认")
+            if (key(sung) != key(preview.lines.map { it.original }.filterIndexed { i, s -> !TtmlDomEditor.isNonSungLine(s, title, artist, i) })) skip("版本文本有差异，请在主搜索确认")
             input = preview.xml
         }
-        val lookup = if (japanese && sung.any(JapaneseScript::containsHan)) {
-            UtaTenFurigana.lookup(title, artist, client, sung).also {
+        val lookup = if (japanese && sung.any(JapaneseScript::hasRubyBase)) {
+            ReadingSources.lookup(title, artist, client, sung).also {
                 if (!it.successful) skip("注音来源 · ${it.error.orEmpty()}")
                 if ((it.matchedPercent ?: 0) < 90) skip("网页匹配度不足 · ${it.matchedPercent}%")
             }

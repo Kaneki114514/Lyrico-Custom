@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -82,7 +84,7 @@ class SongListViewModel(
         } else {
             songSearchRepository.searchSongs(query, type)
         }
-    }.distinctUntilChanged().onEach {
+    }.conflate().distinctUntilChanged().flowOn(kotlinx.coroutines.Dispatchers.Default).onEach {
         _uiState.update { it.copy(isSearching = false) }
     }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 

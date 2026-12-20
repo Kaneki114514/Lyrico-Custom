@@ -23,9 +23,10 @@ import com.lonx.lyrico.domain.ttmlstudio.LyricFusion
 import com.lonx.lyrico.domain.ttmlstudio.TtmlDomEditor
 import com.lonx.lyrico.domain.ttmlstudio.TtmlStudioEngine
 import com.lonx.lyrico.domain.ttmlstudio.TtmlStudioRequest
-import com.lonx.lyrico.domain.ttmlstudio.UtaTenFurigana
+import com.lonx.lyrico.domain.ttmlstudio.ReadingSources
+import com.lonx.lyrico.domain.ttmlstudio.UtaTenPageReadings
 import androidx.compose.ui.platform.LocalUriHandler
-import com.lonx.lyrico.plugin.source.SearchSourceProvider
+import com.lonx.lyrico.plugin.source.*
 import com.lonx.lyrico.ui.components.button.PillButton
 import com.lonx.lyrico.ui.screens.search.usesSongSearchForLyricsCandidates
 import com.lonx.lyrico.ui.theme.isDarkTheme
@@ -48,6 +49,8 @@ private class Slot(val part: Part, keyword: String, initial: String?) {
     var enabled by mutableStateOf(initial != null)
     var status by mutableStateOf("")
     var busy by mutableStateOf(false)
+    var region by mutableStateOf<String?>(null)
+    var page by mutableStateOf(1)
     var expanded by mutableStateOf(false)
     var job: Job? = null
     fun reset() {
@@ -112,7 +115,9 @@ internal fun FusionSearch(
         }
     }
     val cache = remember { mutableMapOf<Pair<String, String>, Deferred<Result<List<Hit>>>>() }
-    fun search(slot: Slot, automatic: Boolean = false) {
+    fun search(slot: Slot, automatic: Boolean = false, page: Int = 1) {
+        slot.page = page
+        val region = slot.region
         slot.reset()
         val keyword = slot.query.trim().takeIf { it.isNotEmpty() } ?: return
         val ids = if (automatic) prefs.read(slot.part.name, slot.part.preferred) else listOfNotNull(slot.source)
@@ -128,27 +133,27 @@ internal fun FusionSearch(
                 for (source in chain) {
                     ensureActive()
                     slot.source = source.id
-                    val key = source.id to keyword
-                    val page = cache.getOrPut(key) {
+                    val key = "${source.id}/$region/$page" to keyword
+                    val request = cache.getOrPut(key) {
                         scope.async(Dispatchers.IO) {
                             runCatching {
-                                withTimeout(15000L) {
+                                withTimeout(if (source.id == APPLE) 24000L else 15000L) {
                                     if (tagsOnly || source.capabilities.usesSongSearchForLyricsCandidates()) {
-                                        source.searchSongs(keyword).map { Hit(it) }
+                                        source.findVersions(keyword, title, artist, region, page).map { Hit(it) }
                                     } else {
                                         val seed = SongSearchResult("", source.id, source.name,
                                             if (keyword == "$title $artist".trim()) title else keyword, artist)
-                                        source.getLyricsCandidates(seed).map { Hit(it.song, it.lyrics) }
+                                        source.getLyricsCandidates(seed, page = page).map { Hit(it.song, it.lyrics) }
                                     }
                                 }
                             }
                         }
                     }
-                    val response = page.await()
+                    val response = request.await()
                     ensureActive()
                     val hits = response.getOrNull().orEmpty()
                     if (hits.isEmpty()) {
-                        cache.remove(key, page)
+                        cache.remove(key, request)
                         val reason = when (response.exceptionOrNull()) {
                             null -> "无结果"
                             is TimeoutCancellationException -> "超时"
@@ -180,6 +185,7 @@ internal fun FusionSearch(
     val lyricsReady = slots.drop(1).all { !it.enabled || it.selected != null }
     var assigned by remember(original, translation) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var pendingLine by remember(original, translation) { mutableStateOf<Int?>(null) }
+    var plan by remember(original, translation, local, lyricsReady) { mutableStateOf<LyricFusion.Plan?>(null) }
     var preview by remember(original, translation, assigned, lyricsReady) { mutableStateOf<LyricFusion.Preview?>(null) }
     var problem by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -193,11 +199,11 @@ internal fun FusionSearch(
         if (!needsLyrics || !lyricsReady) return@LaunchedEffect
         loading = true
         try {
-            preview = withContext(Dispatchers.IO) {
+            val currentPlan = plan ?: withContext(Dispatchers.IO) {
                 suspend fun load(hit: Hit): LyricsResult {
                     hit.payload?.let { return it }
                     val song = hit.song
-                    val key = song.pluginId to song.id
+                    val key = song.pluginId to (song.id + "/" + song.internal[REGION_KEY])
                     payloads[key]?.let { return it }
                     val source = lyrics.firstOrNull { it.id == song.pluginId } ?: error("来源已停用")
                     val result = withTimeout(18000L) { source.getLyricsCandidates(song).firstOrNull()?.lyrics }
@@ -209,8 +215,10 @@ internal fun FusionSearch(
                 val base = original?.let { LyricFusion.render(load(it), false) } ?: local
                 require(base.isNotBlank()) { "请指定带时间轴的原文" }
                 val donor = translation?.let { LyricFusion.render(load(it), true) }
-                LyricFusion.preview(base, donor, title, artist, assigned)
+                LyricFusion.prepare(base, donor, title, artist)
             }
+            plan = currentPlan
+            preview = withContext(Dispatchers.Default) { currentPlan.applyEdits(assigned) }
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             problem = if (e is TimeoutCancellationException) "歌词获取超时" else e.message ?: "暂时无法合并"
@@ -229,6 +237,7 @@ internal fun FusionSearch(
     var lookupId by remember { mutableStateOf(0) }
     var annotated by remember(preview, kanaMode, lookupId) { mutableStateOf<LyricFusion.Preview?>(null) }
     var kanaMessage by remember(preview, kanaMode, lookupId) { mutableStateOf("") }
+    var site by remember(preview, kanaMode, lookupId) { mutableStateOf("自动") }
     var pageLink by remember(preview, kanaMode, lookupId) { mutableStateOf<String?>(null) }
     LaunchedEffect(preview, kanaMode, lookupId) {
         val draft = preview ?: return@LaunchedEffect
@@ -242,7 +251,7 @@ internal fun FusionSearch(
         kanaMessage = "正在核对日语唱词…"
         try {
             val lookup = if (mode == 1) withContext(Dispatchers.IO) {
-                UtaTenFurigana.lookup(query, singer, client, lines)
+                ReadingSources.lookup(query, singer, client, lines)
             } else null
             if (lookup != null && !lookup.successful) {
                 kanaMessage = lookup.error ?: "未匹配到假名"
@@ -253,6 +262,7 @@ internal fun FusionSearch(
                     onlineReadings = lookup?.entries.orEmpty(), offlineReadingsEnabled = mode == 2, applyColors = false))
             }
             require(output.report.canExport) { "注音结构需要核对" }
+            site = (lookup?.entries as? UtaTenPageReadings)?.sourceName ?: "离线"
             pageLink = lookup?.sourceUrl
             kanaMessage = "待补 ${output.unresolvedCount} · 待复核 ${output.readings.count { it.resolved && it.review }}"
             annotated = draft.copy(xml = output.outputTtml, lines = output.previewLines)
@@ -267,11 +277,19 @@ internal fun FusionSearch(
     val summary = if (tagsOnly) tag?.pluginName.orEmpty() else listOfNotNull(
         "原文 · " + (original?.song?.pluginName ?: "本地"),
         translation?.let { "翻译 · " + it.song.pluginName },
-        if (japanese) listOf(null, "假名 · UtaTen", "假名 · 离线")[kanaMode] else null
+        if (japanese) listOf(null, "假名 · $site", "假名 · 离线")[kanaMode] else null
     ).joinToString("    ")
     val dark = isDarkTheme
+    val salt = com.lonx.lyrico.ui.theme.LocalUiEngine.current == com.lonx.lyrico.data.settings.UiEngine.SALT
+    val accent = if (salt) com.moriafly.salt.ui.SaltTheme.colors.highlight else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary
+    val background = if (salt) com.moriafly.salt.ui.SaltTheme.colors.background else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background
+    val scheme = if (dark) darkColorScheme() else lightColorScheme()
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+        MaterialTheme(colorScheme = scheme.copy(
+            surface = background, primary = androidx.compose.ui.graphics.lerp(accent, scheme.onSurface, .23f),
+            secondaryContainer = androidx.compose.ui.graphics.lerp(background, accent, .2f),
+            surfaceVariant = androidx.compose.ui.graphics.lerp(background, scheme.onSurface, .065f)
+        )) {
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.safeDrawingPadding().imePadding().padding(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -302,6 +320,7 @@ internal fun FusionSearch(
                                                 DropdownMenuItem(text = { Text(source.name) }, onClick = {
                                                     menu = false
                                                     slot.source = source.id
+                                                    slot.region = null
                                                     slot.enabled = true
                                                     search(slot)
                                                 })
@@ -315,6 +334,24 @@ internal fun FusionSearch(
                                         OutlinedTextField(slot.query, { slot.reset(); slot.query = it }, Modifier.weight(1f),
                                             label = { Text("歌名或歌手") }, maxLines = 2)
                                         TextButton(onClick = { search(slot) }, enabled = !slot.busy) { Text("搜索") }
+                                    }
+                                    val regions = choices.firstOrNull { it.id == slot.source }?.storefronts().orEmpty()
+                                    if (regions.isNotEmpty()) {
+                                        var countries by remember { mutableStateOf(false) }
+                                        Box {
+                                            TextButton(onClick = { countries = true }) {
+                                                Text("地区 · " + (slot.region?.uppercase() ?: "自动跨区") + " ▾")
+                                            }
+                                            DropdownMenu(expanded = countries, onDismissRequest = { countries = false }) {
+                                                (listOf<String?>(null) + regions).forEach { code ->
+                                                    DropdownMenuItem(text = { Text(code?.uppercase() ?: "自动跨区") }, onClick = {
+                                                        countries = false
+                                                        slot.region = code
+                                                        search(slot)
+                                                    })
+                                                }
+                                            }
+                                        }
                                     }
                                     if (slot.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                                     if (slot.status.isNotEmpty()) Text(slot.status, style = MaterialTheme.typography.bodySmall)
@@ -341,11 +378,18 @@ internal fun FusionSearch(
                                             style = MaterialTheme.typography.titleMedium)
                                         Text(song.artist.ifBlank { "未知歌手" })
                                         val seconds = song.duration / 1000
-                                        val detail = listOf(song.album, song.date,
+                                        val detail = listOf(song.album, song.date, song.internal[REGION_KEY]?.uppercase().orEmpty(),
                                             if (seconds > 0) "%d:%02d".format(seconds / 60, seconds % 60) else ""
                                         ).filter { it.isNotBlank() }.joinToString(" · ")
                                         if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall)
                                     }
+                                }
+                            }
+                            if (slot.enabled && !slot.busy && (slot.page > 1 || shown.size >= 20)) item {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = { search(slot, page = slot.page - 1) }, enabled = slot.page > 1) { Text("上一页") }
+                                    Text("第 ${slot.page} 页")
+                                    TextButton(onClick = { search(slot, page = slot.page + 1) }, enabled = slot.hits.isNotEmpty()) { Text("下一页") }
                                 }
                             }
                         }
@@ -360,14 +404,15 @@ internal fun FusionSearch(
                                     OutlinedTextField(kanaArtist, { kanaArtist = it; kanaMode = 0 },
                                         label = { Text("假名搜索歌手") }, singleLine = true)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf("跳过", "UtaTen", "离线").forEachIndexed { i, name ->
+                                        listOf("跳过", "自动", "离线").forEachIndexed { i, name ->
                                             PillButton(name, { kanaMode = i; lookupId++ }, selected = kanaMode == i,
                                                 enabled = result.review.isEmpty() || i == 0)
                                         }
                                     }
+                                    Text("优先 UtaTen，未匹配再查歌ロイド和 marumaru。离线使用 IPADIC。", style = MaterialTheme.typography.bodySmall)
                                     if (kanaMessage.isNotEmpty()) Text(kanaMessage)
                                     pageLink?.let { link ->
-                                        PillButton("核对歌词网页", {
+                                        PillButton("核对 $site 原页", {
                                             runCatching { web.openUri(link) }.onFailure { kanaMessage = "无法打开浏览器" }
                                         })
                                     }

@@ -48,13 +48,16 @@ fun BatchLyricsFormatConfigBottomSheet(
             ) {
                 if (state.operation == LyricsOperation.CONVERT) {
                     listOf("off" to "常规格式转换", "quick" to "TTML 美化 · 封面取色与日语注音",
-                        "fusion" to "TTML 合并 · 日语歌搜索原文和翻译").forEach { (mode, label) ->
+                        "fusion" to "TTML 合并 · 日语歌搜索原文和翻译",
+                        "external" to "外置 TTML · 同目录美化与保存").forEach { (mode, label) ->
                         com.lonx.lyrico.ui.components.button.PillButton(label, { onMode(mode) },
                             Modifier.fillMaxWidth(), selected = state.studioMode == mode)
                     }
                 }
                 if (state.studioMode != "off") {
-                    androidx.compose.material3.Text("逐首处理主歌词，写入前备份。日语歌会联网，其他歌曲仅取色。缺失、冲突或无法校对时跳过。")
+                    androidx.compose.material3.Text(if (state.studioMode == "external")
+                        "依次读取同名 TTML、LRC 或主歌词，只写同名 TTML。已有 TTML 会先备份再覆盖，写入失败尝试恢复。日语唱词会联网。"
+                        else "逐首处理主歌词，写入前备份。日语歌会联网，其他歌曲仅取色。缺失、冲突或无法校对时跳过。")
                 } else if (state.operation == LyricsOperation.SORT) {
                     LyricsColumnOrderSettings(state.twoColumnMapping, state.threeColumnMapping,
                         onTwoColumnMapping, onThreeColumnMapping)

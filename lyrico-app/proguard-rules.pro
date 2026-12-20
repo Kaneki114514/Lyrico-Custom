@@ -47,3 +47,6 @@
 ############################################
 -keep class top.yukonga.miuix.kmp.blur.** { *; }
 
+
+# IPADIC uses resource paths relative to the original package.
+-keep class com.atilika.kuromoji.** { *; }

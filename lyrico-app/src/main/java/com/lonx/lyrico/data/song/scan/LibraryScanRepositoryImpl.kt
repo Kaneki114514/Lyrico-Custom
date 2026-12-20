@@ -74,6 +74,8 @@ class LibraryScanRepositoryImpl(
             val songsToUpsert = mutableListOf<ScannedSongMetadata>()
             val minDuration = 60_000L
             val indexLyrics = settingsRepository.lyricIndexEnabled.first()
+            val separator = settingsRepository.separator.first()
+            val folderIdsByPath = mutableMapOf<Pair<Long, String>, Long>()
             val unchangedSongUris = mutableListOf<String>()
 
             val safFolders = if (request.folderIds == null) {
@@ -142,15 +144,19 @@ class LibraryScanRepositoryImpl(
 
                     if (needsUpdate) {
                         val rootFolder = safFolderById[scannedSong.rootFolderId]
-                        val folderId = folderDao.upsertScannedFolderTreeAndGetLeafId(
+                        val pathKey = scannedSong.rootFolderId to scannedSong.folderPath
+                        val folderId = folderIdsByPath.getOrPut(pathKey) {
+                            folderDao.upsertScannedFolderTreeAndGetLeafId(
                             rootPath = rootFolder?.path ?: scannedSong.folderPath,
                             folderPath = scannedSong.folderPath,
                             isIgnored = rootFolder?.isIgnored ?: false
-                        )
+                            )
+                        }
                         impactedFolderIds.add(folderId)
 
                         val metadata = extractSongMetadata(
                             songFile = deviceSong,
+                            separator = separator,
                             folderId = folderId,
                             existingId = dbInfo?.id ?: 0L,
                             source = "SAF",
@@ -339,6 +345,7 @@ class LibraryScanRepositoryImpl(
 
     private suspend fun extractSongMetadata(
         songFile: SongFile,
+        separator: String,
         folderId: Long,
         existingId: Long,
         source: String,
@@ -348,7 +355,9 @@ class LibraryScanRepositoryImpl(
             uri = songFile.uri.toString(),
             options = AudioTagReadOptions(
                 strict = true,
-                multiValueSeparator = settingsRepository.separator.first()
+                readPictures = false,
+                knownName = songFile.fileName,
+                multiValueSeparator = separator
             )
         )
         val entity = songMetadataMapper.fromScannedFile(

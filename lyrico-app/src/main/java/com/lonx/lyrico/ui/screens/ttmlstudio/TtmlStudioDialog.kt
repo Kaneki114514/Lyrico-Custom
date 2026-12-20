@@ -210,6 +210,13 @@ internal fun TtmlStudioDialog(
             val browserLookup = lookupUtaTenWithWebView(context, searchTitle, searchArtist, lines)
             lookup = browserLookup ?: lookup.copy(error = (lookup.error ?: "联网获取失败") + "；WebView 回退也未取得")
         }
+        if (!lookup.successful && lines.isNotEmpty()) {
+            val fallback = withContext(Dispatchers.IO) {
+                val client = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull() ?: OkHttpClient()
+                com.lonx.lyrico.domain.ttmlstudio.ReadingSources.alternate(searchTitle, searchArtist, client, lines)
+            }
+            if (fallback != null) lookup = fallback
+        }
         val retry = networkAttempt > 0 && result != null
         if (retry && !lookup.successful && onlineLookup?.successful == true) {
             message = "刷新失败，已保留之前的读音和编辑内容"
@@ -444,7 +451,7 @@ internal fun TtmlStudioDialog(
         MaterialTheme(colorScheme = materialScheme) {
             val paper by androidx.compose.animation.animateColorAsState(
                 androidx.compose.ui.graphics.lerp(Color(0xFF191C22), parseColorOr(
-                    current?.palette?.dominantHex ?: "#191C22", Color(0xFF191C22)), 0.18f),
+                    current?.palette?.dominantHex ?: "", look.accent), 0.18f),
                 label = "coverBackground"
             )
             val lyrics = tab == 1
@@ -488,7 +495,7 @@ internal fun TtmlStudioDialog(
                         .clip(RoundedCornerShape(18.dp)).background(ink.copy(alpha = 0.075f)).padding(4.dp)) {
                         listOf(1 to "歌词", 0 to "假名", 2 to "配色", 3 to "检查").filter { japanese || it.first != 0 }.forEach { (index, label) ->
                             Box(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
-                                .background(if (tab == index) look.accent else Color.Transparent)
+                                .background(androidx.compose.animation.animateColorAsState(if (tab == index) look.accent else Color.Transparent, label = "studio-tab").value)
                                 .clickable(enabled = !busy && !dirty) {
                                     selectedLine = null
                                     tab = index
@@ -614,9 +621,10 @@ internal fun TtmlStudioDialog(
                                 StudioCard {
                                     OutlinedTextField(value = searchTitle, onValueChange = { searchTitle = it }, label = { Text("搜索歌名") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                                     OutlinedTextField(value = searchArtist, onValueChange = { searchArtist = it }, label = { Text("搜索歌手") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                                    PillButton("搜索 UtaTen 假名", { networkAttempt++ }, enabled = !busy,
+                                    Text("优先 UtaTen，未匹配再查歌ロイド和 marumaru", color = look.muted, fontSize = 12.sp)
+                                    PillButton("自动搜索假名", { networkAttempt++ }, enabled = !busy,
                                         style = PillButtonDefaults.style(PillButtonSize.Large))
-                                    PillButton(if (offline) "关闭离线补全" else "用离线词典补全空缺", {
+                                    PillButton(if (offline) "关闭离线补全" else "用离线词典 IPADIC 补全空缺", {
                                         offline = !offline
                                         recompute(false)
                                     }, enabled = !busy)
@@ -632,7 +640,7 @@ internal fun TtmlStudioDialog(
                             }
                             item("filter") {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (showAllReadings) "全部汉字" else "待补与复核", Modifier.weight(1f), color = look.text,
+                                    Text(if (showAllReadings) "全部注音" else "待补与复核", Modifier.weight(1f), color = look.text,
                                         fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                     PillButton(if (showAllReadings) "只看问题" else "展开全部", {
                                         showAllReadings = !showAllReadings

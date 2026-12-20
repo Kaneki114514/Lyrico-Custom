@@ -25,8 +25,8 @@ internal object LyricFusion {
         ))
         if (includeTranslation && !result.translated.isNullOrEmpty()) {
             val expected = result.translated.orEmpty().map { line -> line.words.joinToString("") { it.text }.trim() }
-                .filter { it.isNotEmpty() }
-            require(StudioDraft.translationTexts(xml).sorted() == expected.sorted()) {
+                .filter(::isTranslation)
+            require(StudioDraft.translationTexts(xml).filter(::isTranslation).sorted() == expected.sorted()) {
                 "插件转换时译文数量或内容改变，已阻止合并"
             }
         }
@@ -34,36 +34,79 @@ internal object LyricFusion {
     }
 
     fun preview(base: String, donor: String?, title: String?, artist: String?, assigned: Map<Int, Int> = emptyMap()): Preview {
+        return prepare(base, donor, title, artist).applyEdits(assigned)
+    }
+
+    data class Plan(val xml: String, val lines: List<TtmlPreviewLine>, val rows: List<TtmlPreviewLine>,
+                    val vocals: List<String>, val mapping: IntArray) {
+        fun applyEdits(assigned: Map<Int, Int>) = merge(this, assigned)
+    }
+
+    fun prepare(base: String, donor: String?, title: String?, artist: String?): Plan {
         fun read(raw: String) = TtmlStudioEngine.convert(
             TtmlStudioRequest(raw, title, artist, applyColors = false)
         ).also { require(it.previewLines.isNotEmpty() && it.report.canExport) { "无法安全读取歌词时间轴" } }
         val target = read(base)
-        if (donor == null) return Preview(target.outputTtml, target.previewLines, emptyList())
+        if (donor == null) return Plan(target.outputTtml, target.previewLines, emptyList(), emptyList(), IntArray(0))
         val other = read(donor)
         val rows = other.previewLines
-        require(rows.any { !it.translation.isNullOrBlank() }) { "该候选没有可关联的译文" }
-        require(StudioDraft.translationTexts(other.outputTtml).sorted() ==
-            rows.mapNotNull { it.translation?.takeIf(String::isNotBlank) }.sorted()) {
+        require(rows.any { isTranslation(it.translation.orEmpty()) }) { "该候选没有可关联的译文" }
+        require(StudioDraft.translationTexts(other.outputTtml).filter(::isTranslation).sorted() ==
+            rows.mapNotNull { it.translation?.takeIf(::isTranslation) }.sorted()) {
             "存在多轨或无行标识译文，无法完整合并"
         }
         val vocals = rows.mapIndexed { i, row ->
             if (TtmlDomEditor.isNonSungLine(row.original, title, artist, i)) "" else row.original
         }
         val mapping = align(target.previewLines.map { it.original }, vocals)
+        return Plan(target.outputTtml, target.previewLines, rows, vocals, mapping)
+    }
+
+    // Split only at punctuation already present in the translation. Keep each character,
+    // including the punctuation. One unambiguous contiguous original must match exactly.
+    private val boundary = Regex("""(?<=[，。！？；、!?;])|(?<=[,.])(?=\s)|(?<=\n)""")
+    internal fun splitAcross(original: String, text: String, target: List<String>, occupied: Set<Int>,
+                             start: Int, end: Int): Map<Int, String>? {
+        val parts = text.split(boundary).filter { it.isNotBlank() }
+        if (parts.size !in 2..4 || parts.joinToString("") != text) return null
+        val key = normalize(original)
+        if (key.isEmpty()) return null
+        val hit = (start..end - parts.size).singleOrNull { i ->
+            (i until i + parts.size).all { it !in occupied && target[it].isNotEmpty() } &&
+                target.subList(i, i + parts.size).joinToString("") == key
+        } ?: return null
+        return parts.indices.associate { hit + it to parts[it] }
+    }
+
+    private fun merge(plan: Plan, assigned: Map<Int, Int>): Preview {
+        val (xml, target, rows, vocals, mapping) = plan
+        if (rows.isEmpty()) return Preview(xml, target, emptyList())
+        val normalized = target.map { normalize(it.original) }
+        val occupied = mapping.filter { it >= 0 }.toMutableSet().apply { addAll(assigned.values) }
         val additions = linkedMapOf<Int, MutableList<String>>()
         val issues = mutableListOf<Unmatched>()
         rows.forEachIndexed { index, row ->
             if (vocals[index].isBlank() || assigned[index] == SKIP) return@forEachIndexed
             val text = row.translation?.takeIf(::isTranslation) ?: return@forEachIndexed
             val dest = assigned[index] ?: mapping[index]
-            if (dest !in target.previewLines.indices) issues += Unmatched(index, "${row.original} → $text")
-            else additions.getOrPut(dest) { mutableListOf() }.add(text)
+            if (dest in target.indices) {
+                additions.getOrPut(dest) { mutableListOf() }.add(text)
+            } else {
+                val start = (index - 1 downTo 0).firstOrNull { mapping[it] >= 0 }?.let { mapping[it] + 1 } ?: 0
+                val end = (index + 1 until rows.size).firstOrNull { mapping[it] >= 0 }?.let { mapping[it] } ?: target.size
+                val split = splitAcross(row.original, text, normalized, occupied, start, end)
+                if (split == null) issues += Unmatched(index, "${row.original}\n$text")
+                else for ((i, part) in split) {
+                    occupied += i
+                    additions.getOrPut(i) { mutableListOf() }.add(part)
+                }
+            }
         }
         val merged = additions.mapValues { it.value.joinToString(" ") }
-        val lines = target.previewLines.mapIndexed { i, line ->
+        val lines = target.mapIndexed { i, line ->
             merged[i]?.let { line.copy(translation = it) } ?: line
         }
-        return Preview(StudioDraft.merge(target.outputTtml, merged), lines, issues)
+        return Preview(if (merged.isEmpty()) xml else StudioDraft.merge(xml, merged), lines, issues)
     }
 
     private fun normalize(s: String) = Normalizer.normalize(s, Normalizer.Form.NFKC)

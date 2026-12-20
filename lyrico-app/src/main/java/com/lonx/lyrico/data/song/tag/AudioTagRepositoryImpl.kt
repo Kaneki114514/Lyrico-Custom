@@ -33,7 +33,7 @@ class AudioTagRepositoryImpl(
         options: AudioTagReadOptions
     ): AudioTagData = if (options.strict) {
         withContext(ioDispatcher) {
-            readFromUri(uri, fileAccess.getDisplayName(uri), strict = true, options = options)
+            readFromUri(uri, options.knownName ?: fileAccess.getDisplayName(uri), strict = true, options = options)
         }
     } else {
         readLenient(uri, options)
@@ -184,11 +184,11 @@ class AudioTagRepositoryImpl(
                 stage = "read-taglib"
                 return AudioTagReader.read(
                     pfd = descriptor,
-                    readPictures = true,
+                    readPictures = options.readPictures,
                     multiValueSeparator = options.multiValueSeparator,
                     strict = strict
                 ).copy(fileName = displayName).also { data ->
-                    appLogRepository.recordOperation(AppLogType.METADATA, TAG, "Audio tags read",
+                    if (options.readPictures) appLogRepository.recordOperation(AppLogType.METADATA, TAG, "Audio tags read",
                         "uri=$uri\nname=$displayName\nstrict=$strict\ndurationMs=${data.durationMilliseconds}\n" +
                             "pictures=${data.pictures.map { it.type }}\nlyricsChars=${data.lyrics?.length ?: 0}\ncustomKeys=${data.customFields.map { it.key }}", uri)
                 }
@@ -231,7 +231,7 @@ class AudioTagRepositoryImpl(
             ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                 return AudioTagReader.read(
                     pfd = descriptor,
-                    readPictures = true,
+                    readPictures = options.readPictures,
                     multiValueSeparator = options.multiValueSeparator,
                     strict = strict
                 ).copy(fileName = displayName)

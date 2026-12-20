@@ -82,6 +82,8 @@ internal class EditMetadataFieldsActions(
     val onTrackRevert: () -> Unit,
     val onDiscRevert: () -> Unit,
     val onSimpleRevert: (EditFieldDefinition, SimpleTextField) -> Unit,
+    val deleteLyricField: (String) -> Unit,
+    val restoreLyricField: (String) -> Unit,
     val setEmbedded: (Boolean) -> Unit,
     val onShowLyricsOptions: () -> Unit,
     val restoreLyrics: (String) -> Unit,
@@ -110,14 +112,8 @@ internal fun LazyListScope.editMetadataFieldItems(
     }
     val active = page.takeIf { it in sections } ?: sections.keys.minOrNull() ?: return
     item(key = "editor-sections") {
-        val bytes = state.editingTagData?.pictures?.frontCoverOrFallback()?.data
-        val tint by produceState<Color?>(null, bytes) {
-            value = withContext(Dispatchers.Default) {
-                decodeAlbumArtwork(bytes)?.let(AmllCoverColor::dominant)?.let { Color(it) }
-            }
-        }
         val base = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.highlight else MiuixTheme.colorScheme.primary
-        val accent by androidx.compose.animation.animateColorAsState(tint ?: base, label = "albumAccent")
+        val accent by androidx.compose.animation.animateColorAsState(base, label = "albumAccent")
         val ink = if (accent.luminance() > 0.179f) Color.Black else Color.White
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(CircleShape).background(accent.copy(alpha = 0.12f)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -224,6 +220,42 @@ private fun EditMetadataFieldBlock(
             backup?.takeIf { it != editingTagData?.lyrics }?.let { old ->
                 PillButton("载入最近批量备份到草稿", { actions.restoreLyrics(old) },
                     style = PillButtonDefaults.style(PillButtonSize.Small))
+            }
+            val externalBackup by produceState<String?>(null, songUri) {
+                if (songUri != null) value = runCatching { LyricBackups.latest(ctx, songUri + "#external") }.getOrNull()
+            }
+            externalBackup?.let { old ->
+                PillButton("载入外置 TTML 备份到草稿", { actions.restoreLyrics(old) },
+                    style = PillButtonDefaults.style(PillButtonSize.Small))
+            }
+            val extra = (originalTagData?.customFields.orEmpty() + editingTagData?.customFields.orEmpty())
+                .filter { com.lonx.lyrico.data.song.tag.isExtraLyric(it.key) }
+                .distinctBy { it.key.uppercase() }
+            extra.forEach { field ->
+                androidx.compose.runtime.key(field.key) {
+                    val now = editingTagData?.customFields?.firstOrNull { it.key.equals(field.key, true) }
+                    var visible by remember { mutableStateOf(false) }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                        PillButton("内嵌歌词 · " + field.key + if (now == null) "（待删除）" else "",
+                            { visible = !visible }, selected = visible)
+                        if (visible) {
+                            if (now != null) {
+                                val sample by produceState("", now.value) {
+                                    value = withContext(Dispatchers.Default) {
+                                        runCatching { com.lonx.lyrico.domain.ttmlstudio.StudioDraft.displayLines(now.value)
+                                            .take(6).joinToString("\n") { it.original } }.getOrDefault("")
+                                    }
+                                }
+                                val color = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
+                                Text(sample.ifBlank { "可载入主歌词查看" }, color = color, fontSize = 14.sp, modifier = Modifier.padding(8.dp))
+                                Row {
+                                    PillButton("载入主歌词草稿", { actions.restoreLyrics(now.value); actions.setEmbedded(false) })
+                                    PillButton("删除本轨", { actions.deleteLyricField(field.key) })
+                                }
+                            } else PillButton("撤销删除", { actions.restoreLyricField(field.key) })
+                        }
+                    }
+                }
             }
             val embedded = state.embedded
             uiState.syncLyrics?.let { sync ->

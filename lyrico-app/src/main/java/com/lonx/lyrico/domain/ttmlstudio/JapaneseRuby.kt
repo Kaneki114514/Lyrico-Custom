@@ -49,6 +49,8 @@ object JapaneseScript {
 /** Conservative offline lexicon. Missing words are reported for review, never guessed. */
 object JapaneseReadingLexicon {
     private val entries: List<JapaneseReadingEntry> = listOf(
+        JapaneseReadingEntry("2人", "ふたり"), JapaneseReadingEntry("２人", "ふたり"),
+        JapaneseReadingEntry("1人", "ひとり"), JapaneseReadingEntry("１人", "ひとり"),
         // Pronouns and high-confidence nouns.
         JapaneseReadingEntry("貴方", "あなた"),
         JapaneseReadingEntry("僕", "ぼく"),

@@ -193,7 +193,9 @@ object UtaTenFurigana {
 
     /** Only parse explicitly selected public lyric pages. Never send the local song to these hosts. */
     internal fun secondaryEntries(html: String, source: String): List<JapaneseReadingEntry> {
-        val clean = html.replace(Regex("""(?is)<(script|style|rp)\b[^>]*>.*?</\1>"""), "")
+        val clean = html.replace(Regex("""(?is)<(script|style|rp)[^>]*>.*?</\1>"""), "")
+            .replace(Regex("""(?i)</?(?:ruby|rb|rt)\b[^>]*>""")) { it.value.substringBefore(" ").removeSuffix(">") + ">" }
+            .replace(Regex("""(?is)<(script|style|rp)\b[^>]*>.*?</\1>"""), "")
             .replace(Regex("""(?is)<(?!/?(?:ruby|rb|rt)\b)[^>]+>"""), " ")
         val parsed = entriesFromHtml("""<div class="hiragana">$clean</div>""")
         return (parsed as? UtaTenPageReadings)?.fromSource(source) ?: emptyList()
@@ -206,7 +208,9 @@ object UtaTenFurigana {
         val host = uri.host.orEmpty().lowercase()
         val secondary = when (host) {
             "utaloid.com", "www.utaloid.com" -> "歌ロイド".takeIf { uri.path.orEmpty().startsWith("/lyrics/") }
-            "www.marumaru-x.com", "marumaru-x.com" -> "marumaru".takeIf { uri.path.orEmpty().startsWith("/japanese-song/play-") }
+            "www.marumaru-x.com", "marumaru-x.com" -> "marumaru".takeIf {
+                uri.path.orEmpty().removePrefix("/en").removePrefix("/ja").startsWith("/japanese-song/play-")
+            }
             else -> null
         }
         if (uri.userInfo != null || uri.port !in setOf(-1, 443)) return UtaTenLookup(error = "请使用标准 HTTPS 歌词链接")
@@ -244,7 +248,7 @@ object UtaTenFurigana {
         }
     }
 
-    private fun fetchHtml(client: OkHttpClient, url: String): String {
+    internal fun fetchHtml(client: OkHttpClient, url: String): String {
         val request = Request.Builder()
             .url(url)
             .header(
@@ -369,11 +373,12 @@ internal class UtaTenPageReadings(
     }
 
     // Compare locally. Search may use an opening lyric fragment when metadata is insufficient.
+    private val windows by lazy { if (text.length <= 40000) text.windowed(5).toHashSet() else null }
     fun coverage(lines: List<String>): Int {
         val keys = lines.filter(JapaneseScript::hasRubyBase).map(::songKey).filter { it.isNotEmpty() }.distinct()
         val samples = keys.flatMap { it.windowed(minOf(5, it.length)) }.distinct()
         if (samples.isEmpty()) return 0
-        return samples.count { text.contains(it) } * 100 / samples.size
+        return samples.count { if (it.length == 5) windows?.contains(it) ?: text.contains(it) else text.contains(it) } * 100 / samples.size
     }
 
     /** Resolve by position, never by the first occurrence of a character in the song. */
@@ -419,7 +424,7 @@ internal class UtaTenPageReadings(
     }
 }
 
-private fun songKey(value: String): String = buildString {
+internal fun songKey(value: String): String = buildString {
     for (ch in value) if (ch.isLetterOrDigit() || ch.isSurrogate()) {
         val normalized = if (ch.code in 0xF900..0xFAFF)
             java.text.Normalizer.normalize(ch.toString(), java.text.Normalizer.Form.NFKC).singleOrNull() ?: ch

@@ -803,6 +803,8 @@ fun EditMetadataScreen(
         fieldUndo = fieldUndo,
     )
     val fieldsActions = EditMetadataFieldsActions(
+        deleteLyricField = viewModel::removeCustomFieldValue,
+        restoreLyricField = viewModel::revertCustomField,
         restoreLyrics = { text -> viewModel.updateTag { copy(lyrics = text) } },
         onCustomValueChange = viewModel::updateCustomFieldValue,
         onFieldExpandedChange = viewModel::setFieldExpanded,
@@ -964,6 +966,7 @@ fun EditMetadataScreen(
         )
     }
 }
+    AlbumEditorTheme(editingTagData?.pictures?.frontCoverOrFallback()?.data) {
     EditMetadataPage(
         uiState = uiState,
         title = title,
@@ -1259,6 +1262,7 @@ fun EditMetadataScreen(
             showLyricsProcessingSheet = false
         }
     )
+    }
 }
 
 @Composable

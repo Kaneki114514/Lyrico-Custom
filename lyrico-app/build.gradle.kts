@@ -85,6 +85,7 @@ android {
         resources {
             // OpenCC supplies its own trie; nlp-common's general word-frequency dictionary is unused.
             excludes += "nlp/word_freq_dict.txt"
+            merges += setOf("META-INF/LICENSE", "META-INF/NOTICE", "META-INF/LICENSE.txt", "META-INF/NOTICE.txt")
         }
     }
 
@@ -163,6 +164,8 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 dependencies {
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
+    implementation("org.jsoup:jsoup:1.18.3")
     implementation(libs.vico.compose)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)
