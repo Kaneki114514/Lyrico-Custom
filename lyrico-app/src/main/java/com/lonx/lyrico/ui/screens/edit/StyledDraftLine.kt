@@ -12,8 +12,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lonx.lyrico.domain.ttmlstudio.TtmlPreviewLine
 
-private fun String?.asInk(): Color? = this?.takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}")) }
-    ?.let { Color(android.graphics.Color.parseColor(it)) }
+private fun String?.asInk(): Color? = this?.takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?")) }
+    ?.let { Color(android.graphics.Color.parseColor(if (it.length == 9) "#" + it.takeLast(2) + it.substring(1,7) else it)) }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -33,7 +33,10 @@ internal fun StyledDraftLine(line: TtmlPreviewLine, fallback: Color, colored: Bo
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (line.rubies.isNotEmpty()) Text(run.note ?: " ", color = run.noteColor.asInk() ?: ink,
                         fontSize = 11.sp, lineHeight = 15.sp)
-                    Text(run.text, color = run.color.asInk() ?: ink, fontSize = 17.sp, lineHeight = 24.sp)
+                    Text(run.text, color = run.color.asInk() ?: ink,
+                        style = androidx.compose.ui.text.TextStyle(shadow = run.noteColor.asInk()?.let {
+                            androidx.compose.ui.graphics.Shadow(color = it.copy(alpha = .5f), blurRadius = 9f)
+                        }), fontSize = 17.sp, lineHeight = 24.sp)
                 }
             }
         }

@@ -30,7 +30,7 @@ internal object StudioDraft {
     fun displayLines(raw: String): List<TtmlPreviewLine> {
         if (raw.isBlank()) return emptyList()
         if (raw.trimStart().removePrefix("\uFEFF").trimStart().startsWith("<")) {
-            val doc = TtmlXml.parse(raw)
+            val doc = TtmlXml.parse(runCatching { normalizeDonor(raw) }.getOrDefault(raw))
             val translations = doc.elements("text").filter {
                 (it.parentNode as? Element)?.localName == "translation"
             }.associate { it.getAttribute("for") to it.textContent.trim() }

@@ -856,6 +856,7 @@ fun EditMetadataScreen(
         },
         setEmbedded = { embedded = it },
         onShowLyricsOptions = { showLyricsActionBottomSheet = true },
+        onEditStudio = { showTtmlStudio = true },
         onSyncEdit = viewModel::updateSyncLyrics,
     )
     var editorPage by androidx.compose.runtime.saveable.rememberSaveable(songFileUri) { mutableStateOf(0) }
@@ -1053,7 +1054,7 @@ fun EditMetadataScreen(
                 }
                 if (xml != null) viewModel.updateTag { copy(lyrics = xml) }
                 searchSection = null
-                editorPage = if (xml == null) 0 else 1
+                editorPage = if (section == 0) 0 else 1
                 showTtmlStudio = openStudio
             }
         )

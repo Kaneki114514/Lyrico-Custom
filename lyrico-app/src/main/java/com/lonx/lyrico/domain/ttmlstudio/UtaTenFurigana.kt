@@ -347,6 +347,25 @@ object UtaTenFurigana {
             if (node !is Element) return
             if (node.tagName() in setOf("script", "style", "rp", "rt") || node.hasClass("rt")) return
             if (node.tagName() == "ruby") {
+                val notes = node.children().toList().filter { it.tagName() == "rt" }
+                if (notes.size > 1) {
+                    val bases = node.children().toList().filter { it.tagName() == "rb" }
+                    if (bases.size == notes.size) {
+                        bases.zip(notes).forEach { (rb, rt) -> record(rb.text(), rt.text()) }
+                    } else {
+                        val base = StringBuilder()
+                        for (part in node.childNodes()) when {
+                            part is TextNode -> base.append(part.wholeText)
+                            part is Element && part.tagName() == "rt" -> {
+                                record(base.toString(), part.text())
+                                base.clear()
+                            }
+                            part is Element && part.tagName() != "rp" -> base.append(part.text())
+                        }
+                        plain.append(songKey(base.toString()))
+                    }
+                    return
+                }
                 val note = node.selectFirst("rt")
                 if (note != null) {
                     val base = node.clone()
@@ -377,7 +396,8 @@ object UtaTenFurigana {
             }
             node.childNodes().forEach(::walk)
         }
-        walk(body)
+        val sections = doc.select(".lyricBody .hiragana")
+        if (sections.size > 1) sections.forEach { walk(it) } else walk(body)
         val unique = counts.entries.sortedWith(
             compareByDescending<Map.Entry<JapaneseReadingEntry, Int>> { it.key.surface.length }
                 .thenByDescending { it.value }

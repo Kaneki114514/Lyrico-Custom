@@ -31,7 +31,7 @@ internal class BatchStudio(
     }
 
     fun checkpoint(item: BatchTaskItemEntity, tags: AudioTagData, config: LyricsFormatConfig): StudioCheckpoint {
-        val identity = listOf(tags.title, tags.artist, tags.album, config.studioMode, config.studioOrder, config.lyricRenderConfig,
+        val identity = listOf("fusion27", tags.title, tags.artist, tags.album, config.studioMode, config.studioOrder, config.lyricRenderConfig,
             StudioCheckpoint.digest(tags.lyrics.orEmpty())).joinToString("\u0000")
         return StudioCheckpoint(context, item.itemId, identity)
     }
@@ -41,7 +41,7 @@ internal class BatchStudio(
         val title = tags.title.orEmpty()
         val artist = tags.artist.orEmpty()
         val cover = decodeAlbumArtwork(tags.pictures?.frontCoverOrFallback()?.data)
-            ?: skip("缺少可用封面")
+            ?: if (config.studioMode == "fusion") null else skip("缺少可用封面")
         val base = TtmlStudioEngine.convert(TtmlStudioRequest(raw, title, artist, applyColors = false))
         if (!base.report.canExport || base.previewLines.isEmpty()) skip("格式或时间轴异常")
         val original = base.previewLines.map { it.original }
@@ -50,7 +50,10 @@ internal class BatchStudio(
         if (sung.isEmpty()) skip("未识别到唱词")
         val tracks = config.lyricRenderConfig?.let { StudioTracks.from(it) } ?: StudioTracks.bilingual
         var input = raw
-        if (japanese && config.studioMode == "fusion") {
+        val mergedStage = "fusion/aligned"
+        val restored = if (config.studioMode == "fusion") checkpoint.get(mergedStage) else null
+        if (restored != null) input = restored
+        else if (japanese && config.studioMode == "fusion") {
             if (base.previewLines.any { it.rubies.isNotEmpty() || !it.translation.isNullOrBlank() } ||
                 raw.contains("transliteration", ignoreCase = true)) skip("已有注音、译文或音译，请在主搜索核对")
             val order = config.studioOrder.ifEmpty { FusionOrder(context).snapshot() }
@@ -59,7 +62,7 @@ internal class BatchStudio(
             suspend fun fetch(part: String, translation: Boolean): String? {
                 val ids = order[part].orEmpty()
                 if (ids.isEmpty()) return null
-                if (title.isBlank() || artist.isBlank()) skip("缺少歌名或歌手")
+                if (title.isBlank() || artist.isBlank()) return null
                 val problems = mutableListOf<String>()
                 for (id in ids) {
                     ensureActive()
@@ -94,20 +97,30 @@ internal class BatchStudio(
                         problems += "${source.name} ${e.message.orEmpty().take(64)}"
                     }
                 }
-                val label = if (translation) "翻译" else "原文"
-                skip("${label}来源未匹配 · ${problems.joinToString("、")}")
+                if (tracks.translationOnly && translation) skip("未取得译文 · ${problems.joinToString("、")}")
+                return null
             }
             val preview = withTimeoutOrNull(45000L) {
-                val text = fetch("Original", false) ?: raw
-                val donor = if (tracks.translated) fetch("Translation", true) else null
-                LyricFusion.preview(text, donor, title, artist)
+                val main = async { fetch("Original", false) }
+                val secondary = async { if (tracks.translated) fetch("Translation", true) else null }
+                val text = main.await() ?: raw
+                val donor = secondary.await()
+                ensureActive()
+                val plan = LyricFusion.prepare(text, donor, title, artist)
+                val proposed = plan.lines.map { it.original }.filterIndexed { i, s ->
+                    !TtmlDomEditor.isNonSungLine(s, title, artist, i)
+                }
+                // Never replace an existing version with a different song. Use the local
+                // time axis if the two originals differ, even when translation is available.
+                val selected = if (songKey(sung.joinToString("")) == songKey(proposed.joinToString(""))) plan
+                    else LyricFusion.prepare(raw, donor, title, artist)
+                selected.applyEdits(emptyMap())
             } ?: skip("插件请求超时")
             if (preview.review.isNotEmpty()) skip("译文待对齐 · ${preview.review.size} 行")
-            fun key(rows: List<String>) = rows.joinToString("").filterNot { it.isWhitespace() }
-            if (key(sung) != key(preview.lines.map { it.original }.filterIndexed { i, s -> !TtmlDomEditor.isNonSungLine(s, title, artist, i) })) skip("版本文本有差异，请在主搜索确认")
             input = preview.xml
+            if (preview.lines.any { !it.translation.isNullOrBlank() }) checkpoint.put(mergedStage, input)
         }
-        val lookup = if (japanese && sung.any(JapaneseScript::hasRubyBase)) {
+        val lookup = if (japanese && !tracks.translationOnly && sung.any(JapaneseScript::hasRubyBase)) {
             ReadingSources.lookup(title, artist, client, sung, original).also {
                 if (!it.successful) skip("注音来源 · ${it.error.orEmpty()}")
                 if ((it.matchedPercent ?: 0) < 90) skip("网页匹配度不足 · ${it.matchedPercent}%")
@@ -115,9 +128,9 @@ internal class BatchStudio(
         } else null
         ensureActive()
         val output = TtmlStudioEngine.convert(TtmlStudioRequest(input, title, artist, cover,
-            onlineReadings = lookup?.entries.orEmpty(), applyColors = true))
+            onlineReadings = lookup?.entries.orEmpty(), applyColors = cover != null))
         if (!output.report.canExport) skip("校验失败 · ${output.report.blockers.first().title}")
-        if (output.unresolvedCount > 0) skip("缺少假名 · ${output.unresolvedCount} 处")
+        if (!tracks.translationOnly && output.unresolvedCount > 0) skip("缺少假名 · ${output.unresolvedCount} 处")
         output.report.reviews.firstOrNull { it.code != "PLAYER_IMPORT_NOT_TESTED" }?.let { skip("待复核 · ${it.title}") }
         val xml = if (japanese && config.studioMode == "fusion") tracks.output(output.outputTtml) else output.outputTtml
         if (xml == raw) skip("歌词无变化")

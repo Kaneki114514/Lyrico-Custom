@@ -133,6 +133,7 @@ internal fun FusionSearch(
                     ensureActive()
                     slot.source = source.id
                     val key = "${slot.part}/${source.id}/$region/$page" to keyword
+                    if (cache.size >= 16) cache.entries.firstOrNull { it.value.isCompleted }?.let { cache.remove(it.key) }
                     val request = cache.getOrPut(key) {
                         scope.async(Dispatchers.IO) {
                             runCatching {
@@ -191,7 +192,7 @@ internal fun FusionSearch(
     val tag = slots[0].selected?.song.takeIf { slots[0].enabled }
     val original = slots[1].selected.takeIf { slots[1].enabled }
     val translation = slots[2].selected.takeIf { slots[2].enabled }
-    val lyricsReady = slots.drop(1).all { !it.enabled || it.selected != null }
+    val lyricsReady = original != null || translation != null
     var assigned by remember(original, translation) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var edits by remember(original, translation) { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var pendingLine by remember(original, translation) { mutableStateOf<Int?>(null) }
@@ -199,7 +200,8 @@ internal fun FusionSearch(
     var preview by remember(original, translation, assigned, edits, lyricsReady, tracks, local) { mutableStateOf<LyricFusion.Preview?>(null) }
     var problem by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
-    val ready = slots.all { !it.enabled || it.selected != null }
+    val primaryName = original?.song?.pluginName ?: if (local.isNotBlank()) "本地" else "手动输入"
+    val donorName = translation?.song?.pluginName ?: "翻译来源"
     val needsLyrics = !tagsOnly && (slots[1].enabled || slots[2].enabled || local.isNotBlank())
     val session = remember(lyrics, title, artist) { FusionSession(lyrics) }
     LaunchedEffect(original, translation, needsLyrics, lyricsReady, assigned, edits, tracks, local) {
@@ -211,6 +213,7 @@ internal fun FusionSearch(
         try {
             val currentPlan = plan ?: session.prepare(original, translation, local, title, artist, tracks)
             plan = currentPlan
+            problem = currentPlan.notice
             preview = withContext(Dispatchers.Default) { currentPlan.applyEdits(assigned, edits) }
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
@@ -220,15 +223,18 @@ internal fun FusionSearch(
         }
     }
     val client: okhttp3.OkHttpClient = koinInject()
+    var available by remember(preview, tracks) { mutableStateOf<String?>(null) }
     var finished by remember(preview, tracks, coverBytes) { mutableStateOf<FusionPipeline.Result?>(null) }
     var finishing by remember(preview) { mutableStateOf(false) }
+    val resources = remember(title, artist, coverBytes) { FusionPipeline.Resources() }
     LaunchedEffect(preview, tracks, coverBytes) {
         val draft = preview ?: return@LaunchedEffect
-        if (draft.review.isNotEmpty()) return@LaunchedEffect
         finishing = true
         try {
+            available = withContext(Dispatchers.Default) { tracks.output(draft.xml) }
+            delay(180L)
             finished = withContext(Dispatchers.Default) {
-                FusionPipeline.finish(draft, title, artist, client, decodeAlbumArtwork(coverBytes), tracks)
+                FusionPipeline.finish(draft, title, artist, client, resources.artwork { decodeAlbumArtwork(coverBytes) }, tracks, resources)
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -236,13 +242,14 @@ internal fun FusionSearch(
         } finally { finishing = false }
     }
     val result = preview
-    val valid = ready && !loading && !finishing && (if (needsLyrics) finished != null else tag != null)
+    val draftXml = finished?.xml ?: available
+    val valid = if (tagsOnly) tag != null else draftXml != null
     val summary = if (tagsOnly) tag?.pluginName.orEmpty() else listOfNotNull(
-        "原文 · " + (original?.song?.pluginName ?: "本地"),
+        if (original == null && local.isBlank()) null else "原文 · $primaryName",
         translation?.let { "翻译 · " + it.song.pluginName }
     ).joinToString("    ")
     val repair = result?.review?.firstOrNull { it.index == pendingLine }
-    if (result != null && repair != null) TranslationRepair(repair, result.lines, { pendingLine = null }) { dest, text ->
+    if (result != null && repair != null) TranslationRepair(repair, result.lines, primaryName, donorName, { pendingLine = null }) { dest, text ->
         assigned = assigned + (repair.index to dest)
         if (dest != LyricFusion.SKIP) edits = edits + (repair.index to text)
         pendingLine = null
@@ -370,19 +377,21 @@ internal fun FusionSearch(
                         }
                         if (loading) item { Text("正在按原文时间轴合并…") }
                         if (problem.isNotBlank()) item { Text(problem) }
-                        if (slots[2].enabled && !slots[2].busy && slots[2].selected == null && !tagsOnly) item {
-                            TextButton(onClick = { slots[2].reset(); slots[2].enabled = false }) {
-                                Text("先使用原文")
-                            }
+                        if (finishing) item {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            if (available != null) Text("假名和配色处理中，可先使用当前歌词", style = MaterialTheme.typography.bodySmall)
                         }
-                        if (finishing) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                         if (result != null && result.review.isNotEmpty()) {
-                            item { Text("待合并 · ${result.review.size} 句", style = MaterialTheme.typography.titleMedium) }
+                            item { Text("未合并 · ${result.review.size} 句（继续时跳过）", style = MaterialTheme.typography.titleMedium) }
                             items(result.review) { issue ->
                                 Surface(Modifier.fillMaxWidth().clickable { pendingLine = issue.index },
                                     shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
                                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(issue.description, Modifier.weight(1f))
+                                        Column(Modifier.weight(1f)) {
+                                            Text("$donorName · 匹配用原文", style = MaterialTheme.typography.labelSmall)
+                                            Text(issue.description.substringBefore("\n"))
+                                            Text(issue.description.substringAfter("\n"), color = MaterialTheme.colorScheme.primary)
+                                        }
                                         Text("编辑 ›", color = MaterialTheme.colorScheme.primary)
                                     }
                                 }
@@ -407,8 +416,10 @@ internal fun FusionSearch(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton("应用到草稿", { apply(tag, finished?.xml, false, summary, null) }, enabled = valid)
-                        if (needsLyrics) PillButton("继续编辑", { apply(tag, finished?.xml, true, summary, null) }, enabled = valid)
+                        PillButton("应用到草稿", { apply(tag, draftXml, false, summary, null) }, Modifier.weight(1f), enabled = valid)
+                        if (!tagsOnly) PillButton(if (draftXml == null) "手动编辑" else "继续编辑", {
+                            apply(null, draftXml, true, if (draftXml == null) "" else summary, null)
+                        }, Modifier.weight(1f), selected = true)
                     }
                 }
             }

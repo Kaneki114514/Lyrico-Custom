@@ -87,6 +87,7 @@ internal class EditMetadataFieldsActions(
     val onShowLyricsOptions: () -> Unit,
     val restoreLyrics: (String) -> Unit,
     val onSyncEdit: (Int, String) -> Unit,
+    val onEditStudio: () -> Unit = onShowLyricsOptions,
 )
 
 internal fun LazyListScope.editMetadataFieldItems(
@@ -134,10 +135,11 @@ internal fun LazyListScope.editMetadataFieldItems(
                     val small = PillButtonDefaults.style(PillButtonSize.Small)
                     if (changed) PillButton("还原", actions.onLyricsRevert, style = small)
                     state.fieldUndo.restoreAction("lyrics")?.let { PillButton("撤销", it, style = small) }
+                    PillButton("更多", actions.onShowLyricsOptions, style = small)
                     if (lyrics.isNotBlank()) PillButton("清空", { actions.restoreLyrics("") }, style = small)
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("编辑", actions.onShowLyricsOptions, Modifier.weight(1f), selected = true)
+                    PillButton("歌词编辑", actions.onEditStudio, Modifier.weight(1f), selected = true)
                     PillButton("搜索", { openSearch(1) }, Modifier.weight(1f), selected = true)
                 }
                 if (details.isNotBlank()) Text(details, color = ink.copy(alpha = .7f), fontSize = 12.sp)

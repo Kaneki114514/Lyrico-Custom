@@ -27,17 +27,42 @@ internal class FusionSession(sources: List<SearchSource>) {
             choices.firstOrNull()?.lyrics
         } ?: error(if (donor) "此版本没有译文，请更换版本或来源" else "该版本没有可用歌词")
         currentCoroutineContext().ensureActive()
+        if (verified.size >= 16) verified.clear()
         verified[key] = payload
         return payload
     }
 
     suspend fun prepare(original: FusionHit?, translation: FusionHit?, local: String,
         title: String, artist: String, tracks: StudioTracks): LyricFusion.Plan = withContext(Dispatchers.IO) {
-        val donor = translation?.takeIf { tracks.translated }?.let { LyricFusion.render(load(it, true), true) }
-        val base = original?.let { LyricFusion.render(load(it, false), false, tracks.roman) } ?: local
-        require(base.isNotBlank()) { "请指定带时间轴的原文" }
-        val input = if (original == null && donor != null && base.trimStart().removePrefix("\uFEFF").trimStart().startsWith("<"))
+        suspend fun fetch(hit: FusionHit?, donor: Boolean): Result<String>? {
+            if (hit == null) return null
+            return try {
+                Result.success(LyricFusion.render(load(hit, donor), donor, !donor && tracks.roman))
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                Result.failure(e)
+            }
+        }
+        val left = async { fetch(original, false) }
+        val right = async { fetch(translation?.takeIf { tracks.translated }, true) }
+        val primary = left.await()
+        val secondary = right.await()
+        val donor = secondary?.getOrNull()
+        val base = primary?.getOrNull()?.takeIf { it.isNotBlank() } ?: local
+        val notes = listOfNotNull(primary?.exceptionOrNull()?.let { "原文获取失败" },
+            secondary?.exceptionOrNull()?.let { "译文获取失败" })
+        if (base.isBlank()) {
+            require(!donor.isNullOrBlank()) { notes.joinToString(" · ").ifBlank { "可手动输入歌词" } }
+            val only = StudioTracks(false, true, true).output(donor)
+            return@withContext LyricFusion.prepare(only, null, title, artist).copy(notice = "仅使用译文及其时间轴")
+        }
+        val input = if (primary?.getOrNull() == null && donor != null && base.trimStart().removePrefix("\uFEFF").trimStart().startsWith("<"))
             StudioDraft.normalizeDonor(StudioTracks(tracks.roman, true, false).output(base)) else base
-        LyricFusion.prepare(input, donor, title, artist)
+        try {
+            LyricFusion.prepare(input, donor, title, artist).copy(notice = notes.joinToString(" · "))
+        } catch (e: Exception) {
+            if (donor == null) throw e
+            LyricFusion.prepare(base, null, title, artist).copy(notice = "已保留原文 · " + e.message.orEmpty())
+        }
     }
 }

@@ -58,6 +58,70 @@ internal class UtaTenPageReadings(
         return options.firstOrNull()?.value?.takeIf { contextual.isNotEmpty() && contextual.all { it.value.reading == "そら" } }
     }
 
+    // Re-index the page once for the complete vocal sequence. Exact neighbouring
+    // characters delimit alternate spellings even when a site's line breaks differ.
+    fun project(lines: List<String>): UtaTenPageReadings {
+        val target = lines.joinToString("") { songKey(it) }
+        if (target.length < text.length && text.contains(target)) return this
+        if (target.isEmpty() || text == target || target.length.toLong() * text.length > 6000000L ||
+            text.isEmpty() || target.length > 12000 || text.length > 12000) return this
+        val x = target.map(JapaneseScript::hiragana)
+        val y = text.map(JapaneseScript::hiragana)
+        val path = Array(x.size) { ByteArray(y.size) }
+        val costs = IntArray(y.size + 1)
+        for (i in x.indices.reversed()) {
+            var diag = 0
+            for (j in y.indices.reversed()) {
+                val below = costs[j]
+                when {
+                    x[i] == y[j] -> { costs[j] = diag + 1; path[i][j] = 1 }
+                    below >= costs[j+1] -> path[i][j] = 2
+                    else -> costs[j] = costs[j+1]
+                }
+                diag = below
+            }
+        }
+        if (costs[0] * 2 < maxOf(x.size, y.size)) return this
+        val mapped = IntArray(x.size) { -1 }
+        var i = 0
+        var j = 0
+        while (i < x.size && j < y.size) when (path[i][j].toInt()) {
+            1 -> mapped[i++] = j++
+            2 -> i++
+            else -> j++
+        }
+        val result = mutableMapOf<Int, JapaneseReadingEntry>()
+        i = 0
+        while (i < x.size) {
+            val at = mapped[i]
+            if (at >= 0) {
+                val entry = positions[at]
+                if (entry != null && target.startsWith(songKey(entry.surface), i) &&
+                    entry.surface.indices.all { mapped.getOrNull(i+it) == at+it }) result[i] = entry
+                i++
+                continue
+            }
+            val start = i
+            while (i < x.size && mapped[i] < 0) i++
+            val from = if (start == 0) 0 else mapped[start-1] + 1
+            val to = mapped.getOrNull(i) ?: text.length
+            if (i-start !in 1..6 || to-from !in 1..16) continue
+            val word = target.substring(start, i)
+            if (!word.all(JapaneseScript::isHan)) continue
+            var left = 0
+            var right = 0
+            while (left < 8 && start > left && mapped[start-left-1] >= 0 && mapped[start-left-1] == from-left-1) left++
+            while (right < 8 && i+right < x.size && mapped[i+right] == to+right) right++
+            if (left+right < 4 || left == 0 && start > 0 || right == 0 && i < x.size) continue
+            val source = text.substring(from, to)
+            val note = positions[from]?.takeIf { songKey(it.surface) == source }?.reading
+                ?: source.takeIf { it.all(JapaneseScript::isKana) }?.map(JapaneseScript::hiragana)?.joinToString("")
+                ?: continue
+            if (JapaneseScript.isReading(note)) result[start] = JapaneseReadingEntry(word, note)
+        }
+        return UtaTenPageReadings(unique, target, result, sourceName)
+    }
+
     /** Resolve by position, never by the first occurrence of a character in the song. */
     fun locateLines(lines: List<String>) = SongReadingAlignment.locate(text, lines)
 

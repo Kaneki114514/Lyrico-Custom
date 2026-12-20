@@ -11,15 +11,16 @@ import androidx.compose.ui.unit.dp
 import com.lonx.lyrico.domain.ttmlstudio.*
 
 @Composable
-internal fun TranslationRepair(issue: LyricFusion.Unmatched, lines: List<TtmlPreviewLine>,
+internal fun TranslationRepair(issue: LyricFusion.Unmatched, lines: List<TtmlPreviewLine>, primaryName: String, donorName: String,
     onDismiss: () -> Unit, commit: (Int, String) -> Unit) {
     var text by remember(issue) { mutableStateOf(issue.description.substringAfter("\n")) }
     var selected by remember(issue) { mutableStateOf<Int?>(null) }
     var filter by remember(issue) { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("选择对应原文") }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("匹配到 $primaryName 原文") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("$donorName · 匹配用原文", style = MaterialTheme.typography.labelSmall)
             Text(issue.description.substringBefore("\n"))
-            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("译文") }, maxLines = 3)
+            OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("$donorName 译文") }, maxLines = 3)
             OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), label = { Text("查找原文") }, singleLine = true)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 255.dp)) {
                 itemsIndexed(lines) { index, line ->

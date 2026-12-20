@@ -31,7 +31,7 @@ internal object FusionCandidates {
 
     suspend fun search(source: SearchSource, keyword: String, title: String, artist: String,
         region: String?, page: Int, bySong: Boolean, translation: Boolean, verifyTranslations: Boolean = false): List<FusionHit> {
-        val variants = if (translation && page == 1) queries(keyword, title, artist) else listOf(keyword)
+        val variants = if (page == 1) queries(keyword, title, artist) else listOf(keyword)
         val found = linkedMapOf<List<String>, FusionHit>()
         var failed: Exception? = null
         val checked = mutableSetOf<SongSearchResult>()
@@ -83,7 +83,7 @@ internal object FusionCandidates {
         if (payload.rawTtml.isNotBlank()) return runCatching {
             StudioDraft.translationTexts(LyricFusion.render(payload, true)).any(LyricFusion::isTranslation)
         }.getOrDefault(false)
-        if (payload.translated.orEmpty().any { row ->
+        if (LyricFusion.translationRows(payload).any { row ->
                 LyricFusion.isTranslation(row.words.joinToString("") { it.text })
             }) return true
         return runCatching { StudioDraft.translationTexts(LyricFusion.render(payload, true)).any(LyricFusion::isTranslation) }

@@ -11,9 +11,9 @@ internal data class StudioTracks(val roman: Boolean, val translated: Boolean, va
         fun from(config: LyricsRenderConfig) = StudioTracks(config.showRomanization,
             config.showTranslation, config.showTranslation && config.onlyTranslationIfAvailable)
         val bilingual = StudioTracks(false, true, false)
-        private val romanRoles = setOf("x-romanization", "x-roman", "x-transliteration")
+        private val romanRoles = setOf("x-romanization", "x-roman", "x-transliteration", "x-romanisation", "x-romaji", "romanization", "transliteration")
         private fun Element.role(): String = (0 until attributes.length).map { attributes.item(it) }
-            .firstOrNull { it.localName == "role" }?.nodeValue.orEmpty()
+            .firstOrNull { it.localName == "role" }?.nodeValue.orEmpty().trim().lowercase()
         private fun Element.childrenNamed(name: String): List<Element> {
             val list = getElementsByTagNameNS("*", name)
             return List(list.length) { list.item(it) as Element }
@@ -27,13 +27,24 @@ internal data class StudioTracks(val roman: Boolean, val translated: Boolean, va
         val root = doc.documentElement
         val nodes = root.childrenNamed("*")
         val only = translated && translationOnly
-        val translations = nodes.filter { it.localName == "text" &&
+        if (!roman || only) nodes.filter { e ->
+            e.localName in setOf("translation", "text", "p", "span") &&
+                (e.role() in romanRoles || (e.localName == "translation" || e.role() == "x-translation") &&
+                    e.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang").lowercase().contains("-latn"))
+        }.forEach { it.drop() }
+        if (translated) {
+            val groups = root.childrenNamed("translation")
+            val chinese = groups.firstOrNull { it.getAttributeNS(StudioNames.XML, "lang").startsWith("zh", true) }
+            if (chinese != null && (only || !roman)) groups.filter { it != chinese }.forEach { it.drop() }
+        }
+        val active = root.childrenNamed("*")
+        val translations = active.filter { it.localName == "text" &&
             (it.parentNode as? Element)?.localName == "translation" }
             .groupBy { it.getAttribute("for") }
-        val inline = nodes.filter { it.role() == "x-translation" }
+        val inline = active.filter { it.role() == "x-translation" }
         val byTime = inline.filter { it.localName == "p" && it.hasAttribute("begin") }.groupBy { it.getAttribute("begin") }
         if (only) {
-            nodes.filter { it.localName == "p" && it.role() !in romanRoles && it.role() != "x-translation" }
+            active.filter { it.localName == "p" && it.role() !in romanRoles && it.role() != "x-translation" }
                 .forEachIndexed { index, p ->
                     val id = with(TtmlDomEditor) { p.attributeLocal(StudioNames.ITUNES, StudioNames.KEY) }
                         ?.takeIf(String::isNotBlank) ?: "L${index + 1}"
@@ -69,6 +80,8 @@ internal object DraftLineReader {
         fun visit(n: Node, inherited: String?) {
             if (n is Element) {
                 val color = n.style("color") ?: inherited
+                if (n.getAttributeNS(StudioNames.TTM, "role").startsWith("x-translat") ||
+                    n.getAttributeNS(StudioNames.TTM, "role").startsWith("x-roman")) return
                 if (n.style("ruby") == "text" || n.style("ruby") == "textContainer") return
                 if (n.style("ruby") == "container") {
                     val spans = n.getElementsByTagNameNS("*", "span")
@@ -89,6 +102,16 @@ internal object DraftLineReader {
             }
         }
         visit(p, null)
-        return TtmlPreviewLine(id, runs.joinToString("") { it.text }.trim(), translation, ruby, runs)
+        val begin = p.getAttribute("begin").ifBlank {
+            val spans = p.getElementsByTagNameNS("*", "span")
+            (0 until spans.length).asSequence().map { (spans.item(it) as Element).getAttribute("begin") }
+                .firstOrNull { it.isNotBlank() }.orEmpty()
+        }
+        val ms = when {
+            begin.endsWith("ms") -> begin.dropLast(2).toDoubleOrNull()?.toLong()
+            begin.isBlank() -> null
+            else -> runCatching { (begin.removeSuffix("s").split(':').fold(0.0) { t, v -> t * 60 + v.toDouble() } * 1000).toLong() }.getOrNull()
+        }
+        return TtmlPreviewLine(id, runs.joinToString("") { it.text }.trim(), translation, ruby, runs, ms)
     }
 }

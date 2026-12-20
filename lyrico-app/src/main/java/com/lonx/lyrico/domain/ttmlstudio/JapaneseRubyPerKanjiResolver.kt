@@ -75,7 +75,7 @@ internal object JapaneseRubyPerKanjiResolver {
                     if (reading != null && JapaneseScript.isRubyBase(lineText[at])) {
                         automaticByPosition[at] = reading
                         wordAt[at] = cursor to entry
-                        if (exact == null || lineText[at] != entry.surface[offset] || at in spellingDifferences) boundaries[at] = "${entry.surface}（${entry.reading}）"
+                        if ((exact == null && !entry.surface.all(JapaneseScript::isRubyBase)) || lineText[at] != entry.surface[offset] || at in spellingDifferences) boundaries[at] = "${entry.surface}（${entry.reading}）"
                     }
                 }
                 advance = indices.last() - cursor + 1
@@ -114,7 +114,7 @@ internal object JapaneseRubyPerKanjiResolver {
             val hasIndividualEdit = leaf.text.indices.any { "$leafId:k$it" in overrides }
             // Preserve per-character editing when the parts reconstruct the supplied word.
             // A word without a reliable split still has one timed base and one complete note.
-            val needsWhole = whole != null && ("$leafId:word" in overrides || leaf.offset in spellingDifferences || leaf.text.any { it in "々ヶヵケ〇" || it.isDigit() } ||
+            val needsWhole = whole != null && (leaf.text.length > 1 && leaf.text.all(JapaneseScript::isRubyBase) || "$leafId:word" in overrides || leaf.offset in spellingDifferences || leaf.text.any { it in "々ヶヵケ〇" || it.isDigit() } ||
                 leaf.text.indices.joinToString("") { automaticByPosition[leaf.offset + it].orEmpty() } != whole.reading)
             if (whole != null && needsWhole && !hasIndividualEdit && JapaneseScript.isReading(whole.reading)) {
                 val id = "$leafId:word"

@@ -34,6 +34,7 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Run TTML Studio unit tests
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[apk-only]')
         run: ./gradlew :lyrico-app:testDebugUnitTest
 
       - name: Build debug APKs

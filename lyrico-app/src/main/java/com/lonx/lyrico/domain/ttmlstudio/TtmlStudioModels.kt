@@ -71,6 +71,7 @@ data class TtmlPreviewLine(
     val translation: String?,
     val rubies: List<TtmlPreviewRuby>,
     val runs: List<PreviewRun> = emptyList(),
+    val startMs: Long? = null,
 )
 
 enum class TtmlTimePrecision { WORD_LEVEL, LINE_LEVEL, UNKNOWN }

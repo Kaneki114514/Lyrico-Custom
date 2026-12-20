@@ -146,6 +146,20 @@ internal fun TtmlStudioDialog(
     lookupOverride: (suspend (List<String>) -> UtaTenLookup)? = null,
     onApply: (String) -> Unit,
 ) {
+    if (rawLyrics.isBlank() || (!rawLyrics.trimStart().removePrefix("\uFEFF").trimStart().startsWith("<") &&
+        !rawLyrics.contains('['))) {
+        var text by remember(rawLyrics) { mutableStateOf(rawLyrics) }
+        androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss,
+            title = { Text("手动编辑歌词") }, text = {
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 6,
+                    label = { Text("输入歌词或粘贴 LRC / TTML") })
+            }, confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { onApply(text) }, enabled = text.isNotBlank()) { Text("应用到草稿") }
+            }, dismissButton = {
+                androidx.compose.material3.TextButton(onClick = onDismiss) { Text("取消") }
+            })
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var decodedCover by remember { mutableStateOf<CoverImage?>(null) }
@@ -983,6 +997,10 @@ private fun glyphs(text: String, row: List<TtmlReadingCandidate>, drafts: Map<St
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RubyLine(line: TtmlPreviewLine, row: List<TtmlReadingCandidate>, drafts: Map<String, String>, palette: LyricColorPalette) {
+    if (line.runs.isNotEmpty() && row.all { it.resolved && drafts.getOrDefault(it.id, it.reading.orEmpty()) == it.reading }) {
+        com.lonx.lyrico.ui.screens.edit.StyledDraftLine(line, Color.White, true)
+        return
+    }
     val ink = parseColorOr(palette.foregroundHex, Color.White)
     val glow = parseColorOr(palette.glowHex, Color.White)
     val amber = Color(0xFFFFC77A)

@@ -75,12 +75,13 @@ internal object TtmlDomEditor {
         var japaneseLineCount = 0
         val previewLines = mutableListOf<TtmlPreviewLine>()
 
-        val sourceOffsets = (onlineReadings as? UtaTenPageReadings)?.locateLines(
-            paragraphs.mapIndexed { i, p ->
-                val line = surfaceText(p)
-                if (isNonSungLine(line, title, artist, i)) "" else line
-            }
-        ).orEmpty()
+        val vocalLines = paragraphs.mapIndexed { i, p ->
+            val line = surfaceText(p)
+            if (isNonSungLine(line, title, artist, i)) "" else line
+        }
+        val page = (onlineReadings as? UtaTenPageReadings)?.project(vocalLines)
+        val sourceOffsets = page?.locateLines(vocalLines).orEmpty()
+        val lineTimed = all.none { it.localName == "span" && beginEnd(it) != null }
         paragraphs.forEachIndexed { paragraphIndex, paragraph ->
             val lineKey = paragraph.attributeLocal(StudioNames.ITUNES, StudioNames.KEY)
                 ?.takeIf { it.isNotBlank() } ?: "L${paragraphIndex + 1}"
@@ -97,7 +98,28 @@ internal object TtmlDomEditor {
             }
 
             val canonicalByContainer = canonicalRubies.associateBy { it.container }
-            val collected = collectLeaves(paragraph, lineKey, canonicalByContainer)
+            if (lineTimed && page != null && !isNonSungLine(vocalLines[paragraphIndex], title, artist, paragraphIndex)
+                && paragraph.childElements().isEmpty() && JapaneseScript.hasRubyBase(paragraph.textContent)) {
+                val value = paragraph.textContent
+                val matches = page.lineMatches(value, sourceOffsets[paragraphIndex])
+                paragraph.textContent = ""
+                var offset = 0
+                while (offset < value.length) {
+                    val word = matches[offset]?.surface?.takeIf { value.startsWith(it, offset) && it.all(JapaneseScript::isRubyBase) }
+                    if (JapaneseScript.isRubyBase(value[offset])) {
+                        val span = document.createElementNS(StudioNames.TTML, "span")
+                        span.textContent = word ?: value[offset].toString()
+                        paragraph.appendChild(span)
+                    } else {
+                        val width = Character.charCount(value.codePointAt(offset))
+                        paragraph.appendChild(document.createTextNode(value.substring(offset, offset + width)))
+                        offset += width
+                        continue
+                    }
+                    offset += word?.length ?: 1
+                }
+            }
+            val collected = collectLeaves(paragraph, lineKey, canonicalByContainer, lineTimed)
             val leaves = collected.leaves
             val plainNodes = collected.plainNodes
             val metadata = isNonSungLine(collected.surface, title, artist, paragraphIndex)
@@ -131,7 +153,7 @@ internal object TtmlDomEditor {
                 collected.surface,
                 leaves,
                 readingOverrides,
-                onlineReadings,
+                page ?: onlineReadings,
                 bestEffortReadings,
                 offlineReadingsEnabled,
                 sourceStart = sourceOffsets[paragraphIndex],
@@ -194,7 +216,10 @@ internal object TtmlDomEditor {
         return DomEditOutcome(
             document = document,
             readings = readings,
-            previewLines = previewLines,
+            previewLines = if (!applyColors) previewLines else paragraphs.mapIndexed { index, p ->
+                val row = previewLines[index]
+                previewLine(row.translation, p, row.lineKey)
+            },
             rubyCount = paragraphs.sumOf { it.descendants().count { span -> span.isRuby("container") } },
             explicitColorNodeCount = colored,
             normalizedRubyCount = normalizedCount,
@@ -213,6 +238,7 @@ internal object TtmlDomEditor {
         paragraph: Element,
         lineKey: String,
         canonicalByContainer: Map<Element, CanonicalRuby>,
+        lineTimed: Boolean,
     ): CollectedLeaves {
         val surface = StringBuilder()
         val leaves = mutableListOf<RubyLeaf>()
@@ -245,7 +271,7 @@ internal object TtmlDomEditor {
                         addLeaf(text, null, null, alreadyAnnotated = true, existingReading = null)
                         continue
                     }
-                    if (child.isTimedLeaf()) {
+                    if (child.isTimedLeaf() || lineTimed && child.localName == "span" && child.childElements().isEmpty() && child.textContent.all(JapaneseScript::isRubyBase)) {
                         addLeaf(visibleText(child), child, null, alreadyAnnotated = false, existingReading = null)
                     } else {
                         visit(child)
@@ -314,14 +340,8 @@ internal object TtmlDomEditor {
     private fun Element.explicitColor(palette: LyricColorPalette): String =
         if (isRuby("text")) palette.glowHex else palette.foregroundHex
 
-    private fun previewLine(translation: String?, paragraph: Element, key: String): TtmlPreviewLine {
-        val rubies = paragraph.descendants().filter { it.isRuby("container") }.mapNotNull { container ->
-            val base = container.childElements().firstOrNull { it.isRuby("base") } ?: return@mapNotNull null
-            val note = container.childElements().firstOrNull { it.isRuby("text") } ?: return@mapNotNull null
-            TtmlPreviewRuby(base.textContent.orEmpty(), note.textContent.orEmpty())
-        }
-        return TtmlPreviewLine(key, surfaceText(paragraph).trim(), translation, rubies)
-    }
+    private fun previewLine(translation: String?, paragraph: Element, key: String) =
+        DraftLineReader.read(paragraph, key, translation)
 
     private fun ensureNamespace(root: Element) {
         if (root.attributeLocal(StudioNames.XMLNS, "tts") == null) {
