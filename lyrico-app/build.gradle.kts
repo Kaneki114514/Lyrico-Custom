@@ -18,7 +18,7 @@ aboutLibraries {
 }
 // 记得在发布版本时更新此处的值
 val baseVersionName = "1.7.0"
-val baseVersionCode = 24
+val baseVersionCode = 25
 
 val buildDate: String = LocalDate.now()
     .format(DateTimeFormatter.ofPattern("yyyyMMdd"))

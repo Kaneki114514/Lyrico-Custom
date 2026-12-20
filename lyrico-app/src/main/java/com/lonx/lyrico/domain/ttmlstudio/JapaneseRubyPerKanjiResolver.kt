@@ -21,9 +21,10 @@ internal object JapaneseRubyPerKanjiResolver {
         val offline = mutableMapOf<Int, String>()
         val wordAt = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
         val boundaries = mutableMapOf<Int, String>()
-        val entries = onlineEntries.filter { it.surface.isNotEmpty() }.groupBy { it.surface.first() }
+        val flat = if (onlineEntries is UtaTenPageReadings) emptyList() else onlineEntries
+        val entries = flat.filter { it.surface.isNotEmpty() }.groupBy { it.surface.first() }
         val local = (onlineEntries as? UtaTenPageReadings)?.lineMatches(lineText).orEmpty()
-        val ambiguous = onlineEntries.groupBy { it.surface }
+        val ambiguous = flat.groupBy { it.surface }
             .filterValues { options -> options.map { it.reading }.distinct().size > 1 }.keys
         var cursor = 0
         while (cursor < lineText.length) {
@@ -55,7 +56,7 @@ internal object JapaneseRubyPerKanjiResolver {
                 } ?: continue
                 parts.forEachIndexed { offset, reading ->
                     val at = indices[offset]
-                    if (reading != null && JapaneseScript.isHan(lineText[at])) {
+                    if (reading != null && JapaneseScript.isRubyBase(lineText[at])) {
                         automaticByPosition[at] = reading
                         wordAt[at] = cursor to entry
                         if (exact == null || lineText[at] != entry.surface[offset]) boundaries[at] = "${entry.surface}（${entry.reading}）"
@@ -77,25 +78,25 @@ internal object JapaneseRubyPerKanjiResolver {
         val candidates = mutableListOf<TtmlReadingCandidate>()
         val readingByLeaf = linkedMapOf<String, String>()
         leaves.forEachIndexed { leafIndex, leaf ->
-            if (!JapaneseScript.containsHan(leaf.text)) return@forEachIndexed
+            if (!JapaneseScript.hasRubyBase(leaf.text)) return@forEachIndexed
             val leafId = "$lineKey:$leafIndex"
             // Preserve an authoritative whole-word reading when the original timed leaf
             // already spans the entire word. No invented per-character boundaries.
             val grouped = leaf.text.indices.all { i ->
                 val ch = leaf.text[i]
-                JapaneseScript.isHan(ch) || JapaneseScript.isSupplementaryHan(leaf.text, i) ||
+                JapaneseScript.isRubyBase(ch) || JapaneseScript.isSupplementaryHan(leaf.text, i) ||
                     ch.isLowSurrogate() && i > 0 && JapaneseScript.isSupplementaryHan(leaf.text, i - 1) ||
                     ch in "ヶヵケカがか" && i > 0 && i < leaf.text.lastIndex &&
-                        JapaneseScript.isHan(leaf.text[i - 1]) && JapaneseScript.isHan(leaf.text[i + 1])
+                        JapaneseScript.isRubyBase(leaf.text[i - 1]) && JapaneseScript.isRubyBase(leaf.text[i + 1])
             }
             val whole = if (grouped) {
-                if (onlineEntries is UtaTenPageReadings) local[leaf.offset]?.takeIf { it.surface == leaf.text }
+                if (onlineEntries is UtaTenPageReadings) local[leaf.offset]?.takeIf { it.surface.length == leaf.text.length }
                 else onlineEntries.filter { it.surface == leaf.text }.distinctBy { it.reading }.singleOrNull()
             } else null
             val hasIndividualEdit = leaf.text.indices.any { "$leafId:k$it" in overrides }
             // Preserve per-character editing when the parts reconstruct the supplied word.
             // A word without a reliable split still has one timed base and one complete note.
-            val needsWhole = whole != null && (leaf.text.any { it in "々ヶヵケ" } ||
+            val needsWhole = whole != null && (leaf.text.any { it in "々ヶヵケ〇" || it.isDigit() } ||
                 leaf.text.indices.joinToString("") { automaticByPosition[leaf.offset + it].orEmpty() } != whole.reading)
             if (whole != null && needsWhole && !hasIndividualEdit && JapaneseScript.isReading(whole.reading)) {
                 val id = "$leafId:word"
@@ -113,14 +114,14 @@ internal object JapaneseRubyPerKanjiResolver {
             val outputReading = StringBuilder()
             var complete = true
             val existingSegments = if (leaf.alreadyAnnotated && leaf.existingReading != null &&
-                leaf.text.all(JapaneseScript::isHan)) {
+                leaf.text.all(JapaneseScript::isRubyBase)) {
                 KanjiFallbackReading.segmentWord(leaf.text, leaf.existingReading)
                     ?: partitionForDisplay(leaf.text, leaf.existingReading)
             } else null
 
             leaf.text.forEachIndexed { charIndex, ch ->
                 when {
-                    JapaneseScript.isHan(ch) || JapaneseScript.isSupplementaryHan(leaf.text, charIndex) -> {
+                    JapaneseScript.isRubyBase(ch) || JapaneseScript.isSupplementaryHan(leaf.text, charIndex) -> {
                         val id = "$leafId:k$charIndex"
                         val pos = leaf.offset + charIndex
                         val online = automaticByPosition[pos]
@@ -189,7 +190,7 @@ internal object JapaneseRubyPerKanjiResolver {
         val letters = line.indices.filter { line[it].isLetterOrDigit() || line[it] == 'ー' }
         val sound = kana.filter { it.isLetterOrDigit() || it == 'ー' }.map(JapaneseScript::hiragana).joinToString("")
         if (!JapaneseScript.isReading(sound) || letters.isEmpty() || letters.size > 160 || sound.length > 320) return emptyMap()
-        if (letters.any { !JapaneseScript.isHan(line[it]) && !JapaneseScript.isKana(line[it]) }) return emptyMap()
+        if (letters.any { !JapaneseScript.isRubyBase(line[it]) && !JapaneseScript.isKana(line[it]) }) return emptyMap()
         val results = mutableListOf<Map<Int, String>>()
         var budget = 4000
         fun walk(i: Int, j: Int, readings: Map<Int, String>) {
@@ -204,7 +205,7 @@ internal object JapaneseRubyPerKanjiResolver {
                 return
             }
             var end = i + 1
-            while (end < letters.size && JapaneseScript.isHan(line[letters[end]])) end++
+            while (end < letters.size && JapaneseScript.isRubyBase(line[letters[end]])) end++
             val word = (i until end).map { line[letters[it]] }.joinToString("")
             for (stop in j+1..minOf(sound.length, j+word.length*6)) {
                 if (end == letters.size && stop != sound.length) continue
@@ -235,9 +236,9 @@ internal object JapaneseRubyPerKanjiResolver {
         var readingOffset = 0
         var index = 0
         while (index < surface.length) {
-            if (JapaneseScript.isHan(surface[index])) {
+            if (JapaneseScript.isRubyBase(surface[index])) {
                 val start = index
-                while (index < surface.length && JapaneseScript.isHan(surface[index])) index++
+                while (index < surface.length && JapaneseScript.isRubyBase(surface[index])) index++
                 val runSurface = surface.substring(start, index)
                 val runReading: String
                 if (index < surface.length && JapaneseScript.isKana(surface[index])) {
@@ -253,6 +254,8 @@ internal object JapaneseRubyPerKanjiResolver {
                 }
                 if (runReading.isEmpty()) return null
                 val pieces = if (runSurface.length == 1) listOf(runReading)
+                    else if (runSurface in setOf("2人", "２人", "二人") && runReading == "ふたり") listOf("ふた", "り")
+                    else if (runSurface in setOf("1人", "１人", "一人") && runReading == "ひとり") listOf("ひと", "り")
                     else KanjiFallbackReading.segmentWord(runSurface, runReading) ?: return null
                 if (pieces.size != runSurface.length) return null
                 pieces.forEachIndexed { offset, piece -> result[start + offset] = piece }
@@ -271,7 +274,7 @@ internal object JapaneseRubyPerKanjiResolver {
     // A jukujikun has no authoritative per-character split. Only distribute the supplied
     // kana for timed display. Never synthesize, drop or repeat a sound.
     private fun partitionForDisplay(surface: String, reading: String): List<String>? {
-        if (surface.length < 2 || !surface.all(JapaneseScript::isHan) ||
+        if (surface.length < 2 || !surface.all(JapaneseScript::isRubyBase) ||
             !JapaneseScript.isReading(reading)) return null
         val cuts = reading.indices.filter { it == 0 || reading[it] !in "ゃゅょぁぃぅぇぉゎャュョァィゥェォヮー" }
         if (cuts.size < surface.length) return null

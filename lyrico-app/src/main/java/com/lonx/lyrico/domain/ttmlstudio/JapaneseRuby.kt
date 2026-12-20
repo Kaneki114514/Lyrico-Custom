@@ -18,6 +18,9 @@ object JapaneseScript {
     fun isHan(ch: Char): Boolean = ch == '々' || ch.code in 0x3400..0x4DBF || ch.code in 0x4E00..0x9FFF ||
         ch.code in 0xF900..0xFAFF
 
+    fun isRubyBase(ch: Char) = isHan(ch) || ch in '0'..'9' || ch in '０'..'９' || ch == '〇'
+    fun hasRubyBase(text: String) = text.any(::isRubyBase) || containsHan(text)
+
     fun isHiragana(ch: Char): Boolean = ch in '\u3041'..'\u3096' || ch == '\u309D' || ch == '\u309E'
 
     fun isKatakana(ch: Char): Boolean = ch in '\u30A1'..'\u30FA' || ch in '\u30FD'..'\u30FE'

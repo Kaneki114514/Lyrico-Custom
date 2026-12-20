@@ -397,7 +397,8 @@ internal fun TtmlStudioDialog(
     }
 
     val current = result
-    val active = current?.previewLines?.firstOrNull { it.lineKey == selectedLine }
+    val linesByKey = remember(current) { current?.previewLines.orEmpty().associateBy { it.lineKey } }
+    val active = selectedLine?.let { linesByKey[it] }
     val dirty = active != null && (draftOriginal != active.original || draftTranslation != active.translation.orEmpty())
     val japanese = remember(current, title, artist) {
         TtmlDomEditor.hasJapaneseVocals(current?.previewLines.orEmpty().map { it.original }, title, artist)
@@ -470,7 +471,12 @@ internal fun TtmlStudioDialog(
                     }
                 } else {
                     val byLine = remember(current) { current.readings.groupBy { it.lineKey } }
-                    val review = current.readings.count { it.review && it.resolved }
+                    val review = remember(current) { current.readings.count { it.review && it.resolved } }
+                    val pendingGroups = remember(current, showAllReadings) {
+                        current.readings.filter { showAllReadings || it.review || !it.resolved }
+                            .sortedBy { if (!it.resolved) 0 else if (it.review) 1 else 2 }
+                            .groupBy { it.lineKey }
+                    }
                     val missing = current.unresolvedCount
                     val status = when {
                         busy -> if (onlineLookup == null) "正在比对歌词来源…" else "正在更新预览…"
@@ -633,14 +639,12 @@ internal fun TtmlStudioDialog(
                                     }, style = PillButtonDefaults.style(PillButtonSize.Large))
                                 }
                             }
-                            val pending = current.readings.filter { showAllReadings || it.review || !it.resolved }
-                                .sortedBy { if (!it.resolved) 0 else if (it.review) 1 else 2 }
-                            if (pending.isEmpty()) item("nothing") {
+                            if (pendingGroups.isEmpty()) item("nothing") {
                                 Text("没有待处理的读音。可点展开全部检查原句。", color = look.text)
                             }
-                            pending.groupBy { it.lineKey }.forEach { (key, group) ->
+                            pendingGroups.forEach { (key, group) ->
                                 item("context-$key") {
-                                    Text(current.previewLines.firstOrNull { it.lineKey == key }?.original.orEmpty(),
+                                    Text(linesByKey[key]?.original.orEmpty(),
                                         color = look.text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                                 }
                                 items(group, key = { "editor-${it.id}" }) { item ->
@@ -843,13 +847,13 @@ private fun glyphs(text: String, row: List<TtmlReadingCandidate>, drafts: Map<St
             val start = i
             i += Character.charCount(text.codePointAt(i))
             if (text[start].isLetterOrDigit() && text[start].code < 128) {
-                while (i < text.length && text[i].code < 128 && text[i].isLetterOrDigit()) i++
+                while (i < text.length && i !in indexed && text[i].code < 128 && text[i].isLetterOrDigit()) i++
             }
             out += Glyph(text.substring(start, i), null, false)
             continue
         }
         var end = (i + first.base.length).coerceAtMost(text.length)
-        if (first.wordStart == i && first.word?.all(JapaneseScript::isHan) == true) {
+        if (first.wordStart == i && first.word?.all(JapaneseScript::isRubyBase) == true) {
             while (end < text.length && indexed[end]?.wordStart == i) end++
         }
         val members = (i until end).mapNotNull { indexed[it] }
@@ -870,7 +874,9 @@ private fun RubyLine(line: TtmlPreviewLine, row: List<TtmlReadingCandidate>, dra
     val amber = Color(0xFFFFC77A)
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
         FlowRow(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (unit in glyphs(line.original, row, drafts)) {
+            val notes = row.map { drafts[it.id] }
+            val units = remember(line, row, notes) { glyphs(line.original, row, drafts) }
+            for (unit in units) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(unit.note ?: " ", color = if (unit.review) amber else glow,
                         fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
@@ -878,7 +884,7 @@ private fun RubyLine(line: TtmlPreviewLine, row: List<TtmlReadingCandidate>, dra
                 }
             }
         }
-        line.translation?.takeIf(String::isNotBlank)?.let {
+        line.translation?.takeIf(com.lonx.lyrico.domain.ttmlstudio.LyricFusion::isTranslation)?.let {
             Text(it, color = Color(0xFFB9C1CD), fontSize = 14.sp, modifier = Modifier.padding(top = 5.dp))
         }
     }

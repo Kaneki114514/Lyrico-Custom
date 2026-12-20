@@ -1,12 +1,11 @@
 package com.lonx.lyrico.ui.screens.edit
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -49,6 +48,7 @@ private class Slot(val part: Part, keyword: String, initial: String?) {
     var enabled by mutableStateOf(initial != null)
     var status by mutableStateOf("")
     var busy by mutableStateOf(false)
+    var expanded by mutableStateOf(false)
     var job: Job? = null
     fun reset() {
         job?.cancel()
@@ -86,7 +86,7 @@ internal fun FusionDefaults() {
                         PillButton("移除", { save(order - id) })
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth()) {
                     options.filterNot { it.id in order }.forEach { source ->
                         PillButton("＋ ${source.name}", { save(order + source.id) })
                     }
@@ -100,7 +100,7 @@ internal fun FusionDefaults() {
 @Composable
 internal fun FusionSearch(
     title: String, artist: String, local: String, metadata: List<SearchSource>, lyrics: List<SearchSource>,
-    dismiss: () -> Unit, classic: () -> Unit, apply: (SongSearchResult?, String?, Boolean) -> Unit,
+    tagsOnly: Boolean, dismiss: () -> Unit, apply: (SongSearchResult?, String?, Boolean, String) -> Unit,
 ) {
     val prefs = FusionOrder(LocalContext.current)
     val scope = rememberCoroutineScope()
@@ -108,7 +108,7 @@ internal fun FusionSearch(
     val slots = remember(title, artist) {
         Part.entries.map { part ->
             val order = prefs.read(part.name, part.preferred)
-            Slot(part, "$title $artist".trim(), order.firstOrNull())
+            Slot(part, "$title $artist".trim(), order.firstOrNull().takeIf { tagsOnly == (part == Part.Tags) })
         }
     }
     val cache = remember { mutableMapOf<Pair<String, String>, Deferred<Result<List<Hit>>>>() }
@@ -133,7 +133,7 @@ internal fun FusionSearch(
                         scope.async(Dispatchers.IO) {
                             runCatching {
                                 withTimeout(15000L) {
-                                    if (source.capabilities.usesSongSearchForLyricsCandidates()) {
+                                    if (tagsOnly || source.capabilities.usesSongSearchForLyricsCandidates()) {
                                         source.searchSongs(keyword).map { Hit(it) }
                                     } else {
                                         val seed = SongSearchResult("", source.id, source.name,
@@ -159,6 +159,7 @@ internal fun FusionSearch(
                         continue
                     }
                     slot.hits = hits
+                    slot.status = ""
                     if (keyword == "$title $artist".trim() && title.isNotBlank() && artist.isNotBlank()) {
                         slot.selected = hits.singleOrNull {
                             it.song.title.trim().equals(title.trim(), true) && it.song.artist.trim().equals(artist.trim(), true)
@@ -183,7 +184,7 @@ internal fun FusionSearch(
     var problem by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     val ready = slots.all { !it.enabled || it.selected != null }
-    val needsLyrics = slots[1].enabled || slots[2].enabled
+    val needsLyrics = !tagsOnly && (slots[1].enabled || slots[2].enabled || local.isNotBlank())
     val payloads = remember { java.util.concurrent.ConcurrentHashMap<Pair<String, String>, LyricsResult>() }
     LaunchedEffect(original, translation, needsLyrics, lyricsReady, assigned) {
         preview = null
@@ -263,46 +264,87 @@ internal fun FusionSearch(
     val result = annotated ?: preview
     val kanaReady = !japanese || kanaMode == 0 || annotated != null
     val valid = ready && kanaReady && !loading && (if (needsLyrics) result != null && result.review.isEmpty() else tag != null)
+    val summary = if (tagsOnly) tag?.pluginName.orEmpty() else listOfNotNull(
+        "原文 · " + (original?.song?.pluginName ?: "本地"),
+        translation?.let { "翻译 · " + it.song.pluginName },
+        if (japanese) listOf(null, "假名 · UtaTen", "假名 · 离线")[kanaMode] else null
+    ).joinToString("    ")
     val dark = isDarkTheme
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.safeDrawingPadding().imePadding().padding(14.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton("返回", dismiss)
-                        PillButton("传统搜索", classic)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (tagsOnly) "搜索歌曲数据" else "搜索歌词", Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleLarge)
+                        TextButton(onClick = dismiss) { Text("取消") }
                     }
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        slots.forEach { slot ->
+                        slots.filter { tagsOnly == (it.part == Part.Tags) }.forEach { slot ->
+                            val choices = options(slot.part)
+                            val name = choices.firstOrNull { it.id == slot.source }?.name ?: "选择来源"
                             item(slot.part.name) {
-                                val choices = options(slot.part)
-                                Text(slot.part.label, fontSize = 17.sp, modifier = Modifier.padding(vertical = 6.dp))
-                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    PillButton(if (slot.part == Part.Original) "用本地原文" else "不调用", {
-                                        slot.reset()
-                                        slot.enabled = false
-                                    }, selected = !slot.enabled)
-                                    choices.forEach { source ->
-                                        PillButton(source.name, {
-                                            slot.source = source.id
-                                            slot.enabled = true
-                                            search(slot)
-                                        }, selected = slot.enabled && slot.source == source.id)
+                                val off = if (slot.part == Part.Original) "用本地原文" else "不使用翻译"
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(slot.part.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                    Box {
+                                        var menu by remember { mutableStateOf(false) }
+                                        TextButton(onClick = { menu = true }) {
+                                            Text((if (slot.enabled || tagsOnly) name else off) + " ▾")
+                                        }
+                                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                            if (!tagsOnly) DropdownMenuItem(text = { Text(off) }, onClick = {
+                                                menu = false
+                                                slot.reset()
+                                                slot.enabled = false
+                                            })
+                                            choices.forEach { source ->
+                                                DropdownMenuItem(text = { Text(source.name) }, onClick = {
+                                                    menu = false
+                                                    slot.source = source.id
+                                                    slot.enabled = true
+                                                    search(slot)
+                                                })
+                                            }
+                                        }
                                     }
                                 }
+                                if (choices.isEmpty()) Text("请先启用对应的搜索插件")
                                 if (slot.enabled) {
-                                    Row {
-                                        OutlinedTextField(slot.query, { slot.reset(); slot.query = it }, Modifier.weight(1f), singleLine = true)
-                                        PillButton("搜索", { search(slot) }, enabled = !slot.busy)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(slot.query, { slot.reset(); slot.query = it }, Modifier.weight(1f),
+                                            label = { Text("歌名或歌手") }, maxLines = 2)
+                                        TextButton(onClick = { search(slot) }, enabled = !slot.busy) { Text("搜索") }
                                     }
                                     if (slot.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                    if (slot.status.isNotEmpty()) Text(slot.status)
-                                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        slot.hits.forEach { hit ->
-                                            val song = hit.song
-                                            PillButton(listOf(song.title, song.artist, song.album).filter { it.isNotBlank() }.joinToString(" · "),
-                                                { slot.selected = hit }, selected = hit == slot.selected)
+                                    if (slot.status.isNotEmpty()) Text(slot.status, style = MaterialTheme.typography.bodySmall)
+                                    if (slot.selected != null && slot.hits.size > 1) {
+                                        TextButton(onClick = { slot.expanded = !slot.expanded }) {
+                                            Text(if (slot.expanded) "收起其他版本" else "更换版本（${slot.hits.size}）")
                                         }
+                                    }
+                                }
+                            }
+                            val shown = if (slot.selected == null || slot.expanded) slot.hits else listOfNotNull(slot.selected)
+                            items(shown) { hit ->
+                                val song = hit.song
+                                val selected = hit == slot.selected
+                                Surface(Modifier.fillMaxWidth().clickable {
+                                    slot.selected = hit
+                                    slot.status = ""
+                                    slot.expanded = false
+                                }, shape = MaterialTheme.shapes.large,
+                                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text((if (selected) "✓  " else "") + song.title.ifBlank { "未提供歌名" },
+                                            style = MaterialTheme.typography.titleMedium)
+                                        Text(song.artist.ifBlank { "未知歌手" })
+                                        val seconds = song.duration / 1000
+                                        val detail = listOf(song.album, song.date,
+                                            if (seconds > 0) "%d:%02d".format(seconds / 60, seconds % 60) else ""
+                                        ).filter { it.isNotBlank() }.joinToString(" · ")
+                                        if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             }
@@ -333,13 +375,29 @@ internal fun FusionSearch(
                                 Text("合并预览")
                             }
                             if (result.review.isNotEmpty()) item {
-                                Text("待核对 ${result.review.size} 行 · 先选译句，再点下方对应原文")
+                                Text("未匹配 ${result.review.size} 行 · 选译句后点对应原文，或只合并已匹配的译文")
+                                TextButton(onClick = {
+                                    assigned = assigned + result.review.associate { it.index to LyricFusion.SKIP }
+                                    pendingLine = null
+                                }) { Text("跳过全部未匹配行") }
                             }
                             if (assigned.isNotEmpty()) item {
                                 PillButton("重置手动对齐", { assigned = emptyMap(); pendingLine = null })
                             }
                             items(result.review) { issue ->
-                                PillButton(issue.description, { pendingLine = issue.index }, selected = pendingLine == issue.index)
+                                Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+                                    color = if (pendingLine == issue.index) MaterialTheme.colorScheme.secondaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(issue.description, Modifier.weight(1f).clickable {
+                                            pendingLine = issue.index
+                                        }.padding(12.dp))
+                                        TextButton(onClick = {
+                                            assigned = assigned + (issue.index to LyricFusion.SKIP)
+                                            pendingLine = null
+                                        }) { Text("跳过") }
+                                    }
+                                }
                             }
                             itemsIndexed(result.lines) { index, line ->
                                 Column(Modifier.fillMaxWidth().clickable(enabled = pendingLine != null) {
@@ -351,14 +409,14 @@ internal fun FusionSearch(
                                         fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary
                                     )
                                     Text(line.original)
-                                    line.translation?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary) }
+                                    line.translation?.takeIf(LyricFusion::isTranslation)?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary) }
                                 }
                             }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton("应用到草稿", { apply(tag, result?.xml, false) }, enabled = valid)
-                        if (needsLyrics) PillButton("继续编辑", { apply(tag, result?.xml, true) }, enabled = valid)
+                        PillButton("应用到草稿", { apply(tag, result?.xml, false, summary) }, enabled = valid)
+                        if (needsLyrics) PillButton("继续编辑", { apply(tag, result?.xml, true, summary) }, enabled = valid)
                     }
                 }
             }

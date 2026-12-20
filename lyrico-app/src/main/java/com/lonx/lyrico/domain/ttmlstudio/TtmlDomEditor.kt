@@ -52,15 +52,16 @@ internal object TtmlDomEditor {
         applyColors: Boolean = true,
     ): DomEditOutcome {
 
-        val paragraphs = document.allElements().filter {
+        val all = document.allElements()
+        val paragraphs = all.filter {
             it.localName == "p" && it.isInBody()
         }
         val hasJapaneseContext = onlineReadings.isNotEmpty() ||
             paragraphs.map { surfaceText(it) }.let { hasJapaneseVocals(it, title, artist) }
-        val translations = document.allElements().filter {
+        val translations = all.filter {
             it.localName == "text" && (it.parentNode as? Element)?.localName == "translation"
         }.groupBy { it.getAttribute("for") }
-        val kanaLines = document.allElements().filter {
+        val kanaLines = all.filter {
             it.localName == "text" && (it.parentNode as? Element)?.localName == "transliteration" &&
                 it.hasAttribute("for") && JapaneseScript.containsKana(it.textContent.orEmpty())
         }.groupBy { it.getAttribute("for") }.mapValues { (_, values) ->
@@ -96,7 +97,7 @@ internal object TtmlDomEditor {
             val japanese = !isNonSungLine(collected.surface, title, artist, paragraphIndex) &&
                 (
                     JapaneseScript.containsKana(collected.surface) ||
-                        (hasJapaneseContext && JapaneseScript.containsHan(collected.surface))
+                        (hasJapaneseContext && JapaneseScript.hasRubyBase(collected.surface))
                     )
 
             if (!japanese) {
@@ -396,14 +397,14 @@ internal object TtmlDomEditor {
         if (paragraphIndex == 0 && a.isNotEmpty() && normalized.contains(a, ignoreCase = true) &&
             normalized.contains(" - ")) return true
         // Real Lyrico TTML files often use short Chinese credits such as "词：" / "曲：" / "编曲：".
-        return Regex(
+        return shortCredits.containsMatchIn(normalized)
+    }
+
+    private val shortCredits = Regex(
             "^(?:作词|作詞|作曲|編曲|编曲|作編曲|词曲|詞曲|词|詞|曲|演唱|歌唱|歌|唄|歌詞|歌词|lyricist|lyrics?|words|composer|music|arranger(?:ed)?|producer|vocals?(?:\\s+by)?)" +
                 "(?:\\s*[・•/／,，&＆]\\s*(?:作词|作詞|作曲|編曲|编曲|词曲|詞曲|词|詞|曲|music|lyrics?|arranger(?:ed)?|composer))*\\s*[:：]",
             RegexOption.IGNORE_CASE,
         )
-            .containsMatchIn(normalized)
-    }
-
     internal fun surfaceText(paragraph: Element): String = visibleText(paragraph, skipRubyText = true)
 
     internal fun visibleText(node: Node, skipRubyText: Boolean = false): String {

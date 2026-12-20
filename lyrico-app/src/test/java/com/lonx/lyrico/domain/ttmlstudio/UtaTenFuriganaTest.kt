@@ -164,4 +164,23 @@ class UtaTenFuriganaTest {
         val wrong = JapaneseRubyPerKanjiResolver.resolve("L", "空へ", leaves, emptyMap(), kanaLine = "そらを")
         assertTrue(wrong.readingById.isEmpty())
     }
+
+    @Test fun numericWordRetainsReadingAcrossTimedLeaves() {
+        val entries = UtaTenFurigana.entriesFromHtml(
+            """<div class="lyricBody">僕ら<span class="ruby"><span class="rb">2人</span><span class="rt">ふたり</span></span>日々を刻み</div>"""
+        )
+        for (digit in listOf("2", "２")) {
+            val resolved = JapaneseRubyPerKanjiResolver.resolve("L", "僕ら${digit}人日々を刻み",
+                listOf(RubyLeaf("L:0", digit, 2, false, null), RubyLeaf("L:1", "人", 3, false, null)),
+                emptyMap(), entries)
+            assertEquals(listOf("ふた", "り"), resolved.readings.map { it.reading })
+        }
+    }
+
+    @Test fun ignoresEmptyTranslationsAndCredits() {
+        assertTrue(!LyricFusion.isTranslation(" // "))
+        assertTrue(LyricFusion.isTranslation("A/B"))
+        assertTrue(TtmlDomEditor.isNonSungLine("词：常田大希", "AIZO", "King Gnu", 1))
+        assertEquals("普通歌词", StudioDraft.displayLines("[00:01.00]普通歌词").single().original)
+    }
 }

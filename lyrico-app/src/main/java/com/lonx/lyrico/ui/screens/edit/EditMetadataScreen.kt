@@ -10,6 +10,11 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.lonx.lyrico.domain.ttmlstudio.StudioDraft
+import com.lonx.lyrico.domain.ttmlstudio.TtmlPreviewLine
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
@@ -191,14 +196,17 @@ fun EditMetadataScreen(
     var showAddCustomTagDialog by remember { mutableStateOf(false) }
     var lyricsOperation by remember { mutableStateOf(LyricsOperation.CONVERT) }
     var showLyricsProcessingSheet by remember { mutableStateOf(false) }
-    var fusionKeyword by remember(songFileUri) { mutableStateOf<String?>(null) }
+    var searchSection by remember(songFileUri) { mutableStateOf<Int?>(null) }
+    var tagSummary by remember(songFileUri) { mutableStateOf("") }
+    var lyricSummary by remember(songFileUri) { mutableStateOf("") }
+    var embedded by remember(songFileUri) { mutableStateOf(false) }
     var showTtmlStudio by remember { mutableStateOf(false) }
     var bitmapToCrop by remember { mutableStateOf<Bitmap?>(null) }
     var cropRequest by remember { mutableStateOf<CropRequest>(CropRequest.Cover) }
     var cropTicket by remember { mutableStateOf<PictureEditSession.Ticket?>(null) }
     var cropPreparation by remember { mutableStateOf<Any?>(null) }
     var isFabMenuExpanded by remember { mutableStateOf(false) }
-    var isSearchFabMenuExpanded by remember { mutableStateOf(false) }
+
     // 艺术家海报的菜单与选择面板由组件自己管理
     val artistPosterMenu = rememberArtistPosterMenuState()
     var addPosterArtistName by remember { mutableStateOf<String?>(null) }
@@ -582,13 +590,7 @@ fun EditMetadataScreen(
         if (!uiState.isSaving) closeEditor(saved = uiState.saveSuccess == true)
     }
 
-    BackHandler(enabled = isFabMenuExpanded || isSearchFabMenuExpanded) {
-        if (isSearchFabMenuExpanded) {
-            isSearchFabMenuExpanded = false
-        } else {
-            isFabMenuExpanded = false
-        }
-    }
+    BackHandler(enabled = isFabMenuExpanded) { isFabMenuExpanded = false }
 
     if (uiState.editingTagData == null) {
         EditMetadataPage(uiState = uiState)
@@ -683,11 +685,6 @@ fun EditMetadataScreen(
     val replayGainReferenceLoudnessState = rememberEditorTextFieldState(
         value = editingTagData?.replayGainReferenceLoudness.orEmpty(),
         onValueChange = { viewModel.updateTag { copy(replayGainReferenceLoudness = it) } }
-    )
-
-    val lyricsState = rememberEditorTextFieldState(
-        value = editingTagData?.lyrics.orEmpty(),
-        onValueChange = { viewModel.updateTag { copy(lyrics = it) } }
     )
 
     // 文本输入的状态与读写映射；显示顺序只由 visibleFields 决定。
@@ -798,7 +795,7 @@ fun EditMetadataScreen(
         originalTagData = originalTagData,
         fieldBlocks = fieldBlocks,
         simpleTextFields = simpleTextFields,
-        lyricsState = lyricsState,
+        embedded = embedded,
         trackNumberState = trackNumberState,
         discNumberState = discNumberState,
         picturePages = picturePages,
@@ -854,12 +851,24 @@ fun EditMetadataScreen(
         onSimpleRevert = { definition, field ->
             revertSimpleTextField(definition, field, originalTagData, editingTagData)
         },
+        setEmbedded = { embedded = it },
         onShowLyricsOptions = { showLyricsActionBottomSheet = true },
         onSyncEdit = viewModel::updateSyncLyrics,
     )
     var editorPage by androidx.compose.runtime.saveable.rememberSaveable(songFileUri) { mutableStateOf(0) }
+    val raw = editingTagData?.lyrics.orEmpty()
+    val preview by androidx.compose.runtime.key(songFileUri, raw) {
+        produceState<List<TtmlPreviewLine>?>(null, editorPage) {
+            if (editorPage == 1 && value == null) {
+                value = withContext(Dispatchers.Default) {
+                    runCatching { StudioDraft.displayLines(raw) }.getOrDefault(emptyList())
+                }
+            }
+        }
+    }
     val fields: LazyListScope.(@Composable () -> Unit) -> Unit = { replayGainHeader ->
-        editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader, editorPage) { editorPage = it }
+        editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader, editorPage, preview,
+            tagSummary, lyricSummary, { searchSection = it }, { editorPage = it })
     }
     val title = uiState.songInfo?.tagData?.title
         ?: uiState.songInfo?.tagData?.fileName
@@ -875,85 +884,8 @@ fun EditMetadataScreen(
     val snackbarHost: @Composable () -> Unit = { SnackbarHost(snackbarHostState) }
     val fabStyle = ExpandableFabMenuStyle.default()
     val actionsFabBottomOffset = 48.dp
-    val searchFabBottomOffset = actionsFabBottomOffset + fabStyle.mainFabSize + 12.dp
-    val searchMenuItemCount = remember(mainSearchSources, lyricsSearchSources, coverSearchSources) {
-        listOf(mainSearchSources, lyricsSearchSources, coverSearchSources).count { it.isNotEmpty() }
-    }
-    // Keep FAB clearance stable across IME changes so the list's scroll range does not jump.
-    // System insets are added by each page scaffold.
-    val highestFabOffset = if (searchMenuItemCount > 0) searchFabBottomOffset else actionsFabBottomOffset
-    val fabBottomPadding = highestFabOffset +
+    val fabBottomPadding = actionsFabBottomOffset +
         ExpandableFabMenuPosition.BottomEnd.edgePadding.calculateBottomPadding() + fabStyle.mainFabSize + 16.dp
-    val searchFab: @Composable BoxScope.() -> Unit = {
-    if (searchMenuItemCount > 0) {
-        ExpandableFabMenu(
-            modifier = Modifier.padding(bottom = searchFabBottomOffset),
-            visible = isFloatingToolbarVisible,
-            expanded = isSearchFabMenuExpanded,
-            enabled = true,
-            itemCount = searchMenuItemCount,
-            style = fabStyle.copy(mainIcon = LucideIcons.Search),
-            onExpandedChange = { expanded ->
-                if (expanded) isFabMenuExpanded = false
-                isSearchFabMenuExpanded = expanded
-            }
-        ) {
-            if (mainSearchSources.isNotEmpty()) {
-                FabMenuItem(
-                    label = stringResource(R.string.action_main_search),
-                    icon = LucideIcons.Search,
-                    iconTint = FabIconColors.indigo,
-                    onClick = {
-                        isSearchFabMenuExpanded = false
-                        val keyword = if (!editingTagData?.title.isNullOrEmpty()) {
-                            if (editingTagData.artist.isNullOrEmpty()) editingTagData.title!!
-                            else "${editingTagData.title} ${editingTagData.artist}"
-                        } else {
-                            uiState.songInfo?.tagData?.fileName?.substringBeforeLast(".") ?: ""
-                        }
-                        fusionKeyword = keyword
-                    }
-                )
-            }
-            if (lyricsSearchSources.isNotEmpty()) {
-                FabMenuItem(
-                    label = stringResource(R.string.action_search_lyrics),
-                    icon = LucideIcons.Captions,
-                    iconTint = FabIconColors.cyan,
-                    onClick = {
-                        isSearchFabMenuExpanded = false
-                        navigator.navigate(
-                            SearchLyricsDestination(
-                                title = editingTagData?.title.orEmpty(),
-                                artist = editingTagData?.artist.orEmpty(),
-                                album = editingTagData?.album.orEmpty(),
-                                date = editingTagData?.date.orEmpty()
-                            )
-                        )
-                    }
-                )
-            }
-            if (coverSearchSources.isNotEmpty()) {
-                FabMenuItem(
-                    label = stringResource(R.string.action_search_cover),
-                    icon = LucideIcons.ImageSearch,
-                    iconTint = FabIconColors.emerald,
-                    onClick = {
-                        isSearchFabMenuExpanded = false
-                        val keyword = if (!editingTagData?.title.isNullOrEmpty()) {
-                            if (editingTagData.artist.isNullOrEmpty()) editingTagData.title!!
-                            else "${editingTagData.title} ${editingTagData.artist}"
-                        } else {
-                            uiState.songInfo?.tagData?.fileName?.substringBeforeLast(".") ?: ""
-                        }
-                        pictureRequests.coverSearch = pictureEditor.beginCoverEdit()
-                        navigator.navigate(SearchCoverDestination(keyword))
-                    }
-                )
-            }
-        }
-    }
-    }
     val fab: @Composable BoxScope.() -> Unit = {
     ExpandableFabMenu(
         modifier = Modifier
@@ -964,7 +896,6 @@ fun EditMetadataScreen(
         enabled = true,
         itemCount = fabMenuItemCount,
         onExpandedChange = { expanded ->
-            if (expanded) isSearchFabMenuExpanded = false
             isFabMenuExpanded = expanded
         }
     ) {
@@ -1043,7 +974,6 @@ fun EditMetadataScreen(
         fields = fields,
         onCalculateReplayGain = viewModel::calculateReplayGain,
         onCancelReplayGain = viewModel::cancelScan,
-        searchFab = searchFab,
         fab = fab,
     )
     // 歌词操作
@@ -1053,14 +983,7 @@ fun EditMetadataScreen(
         hasLyricsSearchSources = lyricsSearchSources.isNotEmpty(),
         onSearchLyrics = {
             showLyricsActionBottomSheet = false
-            navigator.navigate(
-                SearchLyricsDestination(
-                    title = editingTagData?.title.orEmpty(),
-                    artist = editingTagData?.artist.orEmpty(),
-                    album = editingTagData?.album.orEmpty(),
-                    date = editingTagData?.date.orEmpty()
-                )
-            )
+            searchSection = 1
         },
         onImportLyrics = {
             showLyricsActionBottomSheet = false
@@ -1103,16 +1026,17 @@ fun EditMetadataScreen(
             showTtmlStudio = true
         },
     )
-    fusionKeyword?.let { keyword ->
+    searchSection?.let { section ->
         FusionSearch(
-            editingTagData?.title?.takeIf { it.isNotBlank() } ?: keyword, editingTagData?.artist.orEmpty(),
-            editingTagData?.lyrics.orEmpty(), mainSearchSources, lyricsSearchSources,
-            dismiss = { fusionKeyword = null },
-            classic = {
-                fusionKeyword = null
-                navigator.navigate(SearchResultsDestination(keyword))
-            },
-            apply = { song, xml, openStudio ->
+            editingTagData?.title?.takeIf { it.isNotBlank() }
+                ?: uiState.songInfo?.tagData?.fileName?.substringBeforeLast(".").orEmpty(),
+            editingTagData?.artist.orEmpty(), raw, mainSearchSources, lyricsSearchSources,
+            tagsOnly = section == 0, dismiss = { searchSection = null },
+            apply = { song, xml, openStudio, summary ->
+                if (section == 0) tagSummary = summary else {
+                    lyricSummary = summary
+                    embedded = false
+                }
                 song?.let {
                     viewModel.updateMetadataFromSearchResult(LyricsSearchResult(
                         it.title, it.artist, it.album, null, it.date, it.trackNumber, null,
@@ -1120,7 +1044,7 @@ fun EditMetadataScreen(
                     ))
                 }
                 if (xml != null) viewModel.updateTag { copy(lyrics = xml) }
-                fusionKeyword = null
+                searchSection = null
                 editorPage = if (xml == null) 0 else 1
                 showTtmlStudio = openStudio
             }
@@ -1144,10 +1068,15 @@ fun EditMetadataScreen(
     // 歌词文本预览
     var plainLyricsShowRomanization by remember { mutableStateOf(true) }
     var plainLyricsShowTranslation by remember { mutableStateOf(true) }
-    val plainLyrics = viewModel.getPlainLyrics(
-        showRomanization = plainLyricsShowRomanization,
-        showTranslation = plainLyricsShowTranslation
-    )
+    val plainLyrics by produceState<String?>(null, showPlainLyricsSheet, raw,
+        plainLyricsShowRomanization, plainLyricsShowTranslation) {
+        value = null
+        if (showPlainLyricsSheet) {
+            val romanization = plainLyricsShowRomanization
+            val translation = plainLyricsShowTranslation
+            value = withContext(Dispatchers.Default) { viewModel.getPlainLyrics(romanization, translation) }
+        }
+    }
     LyricsPreviewSheet(
         show = showPlainLyricsSheet,
         onDismissRequest = { showPlainLyricsSheet = false },

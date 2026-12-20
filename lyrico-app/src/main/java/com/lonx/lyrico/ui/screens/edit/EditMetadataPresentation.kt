@@ -1,6 +1,9 @@
 package com.lonx.lyrico.ui.screens.edit
 
 import androidx.compose.foundation.layout.Column
+import com.lonx.lyrico.domain.ttmlstudio.TtmlPreviewLine
+import com.lonx.lyrico.domain.ttmlstudio.LyricFusion
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +64,7 @@ internal class EditMetadataFieldsState(
     val originalTagData: AudioTagData?,
     val fieldBlocks: List<EditFieldBlock>,
     val simpleTextFields: Map<String, SimpleTextField>,
-    val lyricsState: TextFieldState,
+    val embedded: Boolean,
     val trackNumberState: TextFieldState,
     val discNumberState: TextFieldState,
     val picturePages: List<PicturePagerItem>,
@@ -79,6 +82,7 @@ internal class EditMetadataFieldsActions(
     val onTrackRevert: () -> Unit,
     val onDiscRevert: () -> Unit,
     val onSimpleRevert: (EditFieldDefinition, SimpleTextField) -> Unit,
+    val setEmbedded: (Boolean) -> Unit,
     val onShowLyricsOptions: () -> Unit,
     val restoreLyrics: (String) -> Unit,
     val onSyncEdit: (Int, String) -> Unit,
@@ -89,6 +93,9 @@ internal fun LazyListScope.editMetadataFieldItems(
     actions: EditMetadataFieldsActions,
     replayGainHeader: @Composable () -> Unit,
     page: Int,
+    preview: List<TtmlPreviewLine>?,
+    tagSummary: String, lyricSummary: String,
+    openSearch: (Int) -> Unit,
     selectPage: (Int) -> Unit,
 ) {
     state.fieldBlocks.filter { it.kind == EditFieldKind.Cover }.forEach { cover ->
@@ -120,11 +127,44 @@ internal fun LazyListScope.editMetadataFieldItems(
             }
         }
     }
+    if (active != 2) item("section-search-$active") {
+        val label = if (active == 0) "歌曲数据" else "歌词"
+        val details = if (active == 0) tagSummary else lyricSummary
+        val ink = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(label, color = ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                if (details.isNotBlank()) Text(details, color = ink.copy(alpha = .7f), fontSize = 12.sp)
+            }
+            PillButton("搜索", { openSearch(active) }, selected = true, style = PillButtonDefaults.style(PillButtonSize.Small))
+        }
+    }
+    if (active == 1 && sections[1].isNullOrEmpty()) return
     sections[active].orEmpty().forEach { block ->
         item(key = block.key) {
             Column {
                 if (block.kind == EditFieldKind.ReplayGain) replayGainHeader()
                 EditMetadataFieldBlock(state, actions, block)
+            }
+        }
+    }
+    if (active == 1 && (!state.embedded || state.uiState.syncLyrics == null)) {
+        if (preview.isNullOrEmpty()) item("lyrics-message") {
+            val ink = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
+            Text(when {
+                state.editingTagData?.lyrics.isNullOrBlank() -> "暂无歌词，可搜索或导入"
+                preview == null -> "正在读取歌词…"
+                else -> "暂时无法预览，原歌词已保留"
+            }, Modifier.padding(24.dp), color = ink.copy(alpha = .7f), fontSize = 14.sp)
+        } else items(preview.size, key = { "lyric-row-$it" }, contentType = { "lyric-row" }) { i ->
+            val line = preview[i]
+            val ink = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 7.dp)) {
+                Text(line.original, color = ink, fontSize = 16.sp, lineHeight = 22.sp)
+                line.translation?.takeIf(LyricFusion::isTranslation)?.let {
+                    Text(it, color = ink.copy(alpha = .68f), fontSize = 13.sp, lineHeight = 19.sp)
+                }
             }
         }
     }
@@ -185,11 +225,11 @@ private fun EditMetadataFieldBlock(
                 PillButton("载入最近批量备份到草稿", { actions.restoreLyrics(old) },
                     style = PillButtonDefaults.style(PillButtonSize.Small))
             }
-            var embedded by rememberSaveable(uiState.songInfo?.uriString) { mutableStateOf(false) }
+            val embedded = state.embedded
             uiState.syncLyrics?.let { sync ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PillButton("主歌词", { embedded = false }, selected = !embedded)
-                    PillButton("内嵌轨 · ${sync.draft.size}", { embedded = true }, selected = embedded)
+                    PillButton("主歌词", { actions.setEmbedded(false) }, selected = !embedded)
+                    PillButton("内嵌轨 · ${sync.draft.size}", { actions.setEmbedded(true) }, selected = embedded)
                 }
                 if (embedded)
                 sync.draft.forEachIndexed { index, text ->
@@ -218,37 +258,19 @@ private fun EditMetadataFieldBlock(
                     }
                 }
             }
-            if (!embedded || uiState.syncLyrics == null) MetadataInputField(
-            expanded = definition.code !in state.collapsedFields,
-            onExpandedChange = { actions.onFieldExpandedChange(definition.code, it) },
-            label = stringResource(R.string.label_lyrics),
-            state = state.lyricsState,
-            textStyle = TagEditorFieldDefaults.compactTextStyle(),
-            isModified = !editingTagData?.lyrics.isEqualIgnoringBlank(originalTagData?.lyrics),
-            onRevert = actions.onLyricsRevert,
-            onCancelUndo = state.fieldUndo.restoreAction(definition.code),
-            actionButtons = {
-                if (LocalUiEngine.current == UiEngine.SALT) {
-                    PillButton(
-                        text = "歌词编辑",
-                        onClick = actions.onShowLyricsOptions,
-                        colors = PillButtonDefaults.colors(
-                            containerColor = SaltTheme.colors.highlight,
-                            contentColor = SaltTheme.colors.onHighlight,
-                        ),
-                        style = PillButtonDefaults.style(PillButtonSize.Small),
-                    )
-                } else {
-                    Box(Modifier.clip(CircleShape).background(MiuixTheme.colorScheme.primary)
-                        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = actions.onShowLyricsOptions)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center) {
-                        top.yukonga.miuix.kmp.basic.Text("歌词编辑", color = MiuixTheme.colorScheme.onPrimary,
-                            fontWeight = FontWeight.Medium, fontSize = 11.sp)
+            if (!embedded || uiState.syncLyrics == null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val small = PillButtonDefaults.style(PillButtonSize.Small)
+                    PillButton("歌词编辑", actions.onShowLyricsOptions, style = small)
+                    if (!editingTagData?.lyrics.isEqualIgnoringBlank(originalTagData?.lyrics)) {
+                        PillButton("还原", actions.onLyricsRevert, style = small)
+                    }
+                    state.fieldUndo.restoreAction("lyrics")?.let { PillButton("撤销", it, style = small) }
+                    if (!editingTagData?.lyrics.isNullOrBlank()) {
+                        PillButton("清空", { actions.restoreLyrics("") }, style = small)
                     }
                 }
-            },
-        )
+            }
         }
         definition.code == "track_number" -> MetadataInputField(
             expanded = definition.code !in state.collapsedFields,

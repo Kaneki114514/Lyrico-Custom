@@ -317,7 +317,7 @@ object UtaTenFurigana {
             val surface = decodeHtml(rawSurface).filterNot { it.isWhitespace() || it == '\u200B' }
             val reading = java.text.Normalizer.normalize(decodeHtml(rawReading), java.text.Normalizer.Form.NFKC)
                 .filterNot { it.isWhitespace() || it == '\u200B' }
-            if (surface.isNotEmpty() && JapaneseScript.containsHan(surface) &&
+            if (surface.isNotEmpty() && JapaneseScript.hasRubyBase(surface) &&
                 surface.none { it == '<' || it == '\n' } && JapaneseScript.isReading(reading)) {
                 val entry = JapaneseReadingEntry(surface, reading)
                 positions[plain.length] = entry
@@ -370,7 +370,7 @@ internal class UtaTenPageReadings(
 
     // Compare locally. Search may use an opening lyric fragment when metadata is insufficient.
     fun coverage(lines: List<String>): Int {
-        val keys = lines.filter(JapaneseScript::containsHan).map(::songKey).filter { it.isNotEmpty() }.distinct()
+        val keys = lines.filter(JapaneseScript::hasRubyBase).map(::songKey).filter { it.isNotEmpty() }.distinct()
         val samples = keys.flatMap { it.windowed(minOf(5, it.length)) }.distinct()
         if (samples.isEmpty()) return 0
         return samples.count { text.contains(it) } * 100 / samples.size
@@ -385,7 +385,7 @@ internal class UtaTenPageReadings(
             .takeWhile { it >= 0 }.toList()
         val result = mutableMapOf<Int, JapaneseReadingEntry>()
         for ((i, offset) in offsets.withIndex()) {
-            if (!JapaneseScript.isHan(line[offset]) && !JapaneseScript.isSupplementaryHan(line, offset) &&
+            if (!JapaneseScript.isRubyBase(line[offset]) && !JapaneseScript.isSupplementaryHan(line, offset) &&
                 !line[offset].isDigit()) continue
             if (starts.isNotEmpty()) {
                 val options = starts.mapNotNull { positions[it + i] }.distinct()

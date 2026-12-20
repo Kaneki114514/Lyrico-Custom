@@ -11,6 +11,10 @@ internal object LyricFusion {
     data class Unmatched(val index: Int, val description: String)
     data class Preview(val xml: String, val lines: List<TtmlPreviewLine>, val review: List<Unmatched>)
 
+    private val filler = Regex("""[／/\\\s]+""")
+    fun isTranslation(text: String) = text.isNotBlank() && !filler.matches(text)
+    const val SKIP = -2
+
     fun render(result: LyricsResult, includeTranslation: Boolean): String {
         if (result.rawTtml.isNotBlank()) {
             return if (includeTranslation) result.rawTtml else StudioDraft.originalOnly(result.rawTtml)
@@ -42,11 +46,15 @@ internal object LyricFusion {
             rows.mapNotNull { it.translation?.takeIf(String::isNotBlank) }.sorted()) {
             "存在多轨或无行标识译文，无法完整合并"
         }
-        val mapping = align(target.previewLines.map { it.original }, rows.map { it.original })
+        val vocals = rows.mapIndexed { i, row ->
+            if (TtmlDomEditor.isNonSungLine(row.original, title, artist, i)) "" else row.original
+        }
+        val mapping = align(target.previewLines.map { it.original }, vocals)
         val additions = linkedMapOf<Int, MutableList<String>>()
         val issues = mutableListOf<Unmatched>()
         rows.forEachIndexed { index, row ->
-            val text = row.translation?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
+            if (vocals[index].isBlank() || assigned[index] == SKIP) return@forEachIndexed
+            val text = row.translation?.takeIf(::isTranslation) ?: return@forEachIndexed
             val dest = assigned[index] ?: mapping[index]
             if (dest !in target.previewLines.indices) issues += Unmatched(index, "${row.original} → $text")
             else additions.getOrPut(dest) { mutableListOf() }.add(text)
@@ -67,6 +75,7 @@ internal object LyricFusion {
         require(target.size <= 1000 && donor.size <= 1000) { "行数过多，请分段处理" }
         val a = target.map(::normalize)
         val b = donor.map(::normalize)
+        if (a == b) return IntArray(b.size) { it }
         fun groups(rows: List<String>) = rows.indices.map { start ->
             buildList {
                 var text = ""

@@ -26,6 +26,26 @@ internal object StudioDraft {
         p.attributeLocal(StudioNames.ITUNES, StudioNames.KEY)?.takeIf { it.isNotBlank() } ?: "L${index + 1}"
     }
 
+    // Read-only preview avoids the export pipeline, validation and Ruby segmentation.
+    fun displayLines(raw: String): List<TtmlPreviewLine> {
+        if (raw.isBlank()) return emptyList()
+        if (raw.trimStart().removePrefix("\uFEFF").trimStart().startsWith("<")) {
+            val doc = TtmlXml.parse(raw)
+            val translations = doc.elements("text").filter {
+                (it.parentNode as? Element)?.localName == "translation"
+            }.associate { it.getAttribute("for") to it.textContent.trim() }
+            return paragraphs(doc).mapIndexed { i, p ->
+                val id = key(p, i)
+                TtmlPreviewLine(id, TtmlDomEditor.surfaceText(p).trim(),
+                    translations[id]?.takeIf(LyricFusion::isTranslation), emptyList())
+            }.filter { it.original.isNotBlank() }
+        }
+        val stamp = Regex("""[<\[]\d{1,3}:\d{2}(?:[.:]\d+)?[>\]]|\[\d+,\d+\]|\(\d+,\d+(?:,\d+)?\)""")
+        return raw.lineSequence().map { stamp.replace(it, "").trim() }
+            .filter { it.isNotBlank() && !it.startsWith("[") }
+            .mapIndexed { i, line -> TtmlPreviewLine("L$i", line, null, emptyList()) }.toList()
+    }
+
     fun originalOnly(xml: String): String {
         val doc = TtmlXml.parse(xml)
         doc.elements("translations").filter { (it.parentNode as? Element)?.localName == "iTunesMetadata" }
