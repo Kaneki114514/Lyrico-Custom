@@ -1042,7 +1042,7 @@ fun EditMetadataScreen(
             tagsOnly = section == 0, dismiss = { searchSection = null },
             apply = { song, xml, openStudio, summary, focus ->
                 focusLyricKey = focus
-                if (section == 0) tagSummary = summary else {
+                if (section == 0) tagSummary = summary else if (xml != null && xml != raw) {
                     lyricSummary = summary
                     embedded = false
                 }
@@ -1052,7 +1052,7 @@ fun EditMetadataScreen(
                         it.pluginId, it.pluginName, fields = it.normalizedFields() - "lyrics" - "cover_url"
                     ))
                 }
-                if (xml != null) viewModel.updateTag { copy(lyrics = xml) }
+                if (xml != null && xml != raw) viewModel.updateTag { copy(lyrics = xml) }
                 searchSection = null
                 editorPage = if (section == 0) 0 else 1
                 showTtmlStudio = openStudio

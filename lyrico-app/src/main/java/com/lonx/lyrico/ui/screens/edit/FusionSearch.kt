@@ -50,9 +50,12 @@ private class Slot(val part: Part, keyword: String, initial: String?) {
     var page by mutableStateOf(1)
     var expanded by mutableStateOf(false)
     var job: Job? = null
+    var explicitVersion by mutableStateOf(false)
     fun reset() {
         job?.cancel()
+        explicitVersion = false
         selected = null
+        expanded = false
         hits = emptyList()
         status = ""
         busy = false
@@ -132,7 +135,8 @@ internal fun FusionSearch(
                 for (source in chain) {
                     ensureActive()
                     slot.source = source.id
-                    val key = "${slot.part}/${source.id}/$region/$page" to keyword
+                    val role = if (source.id == FusionCandidates.QQ && !tagsOnly) Part.Original else slot.part
+                    val key = "$role/${source.id}/$region/$page" to keyword
                     if (cache.size >= 16) cache.entries.firstOrNull { it.value.isCompleted }?.let { cache.remove(it.key) }
                     val request = cache.getOrPut(key) {
                         scope.async(Dispatchers.IO) {
@@ -140,7 +144,7 @@ internal fun FusionSearch(
                                 withTimeout(if (source.id == APPLE || slot.part == Part.Translation) 26000L else 15000L) {
                                     FusionCandidates.search(source, keyword, title, artist, region, page,
                                         tagsOnly || source.capabilities.usesSongSearchForLyricsCandidates(),
-                                        slot.part == Part.Translation, verifyTranslations = slot.part == Part.Translation)
+                                        role == Part.Translation, verifyTranslations = role == Part.Translation)
                                 }
                             }
                         }
@@ -191,27 +195,35 @@ internal fun FusionSearch(
     }
     val tag = slots[0].selected?.song.takeIf { slots[0].enabled }
     val original = slots[1].selected.takeIf { slots[1].enabled }
-    val translation = slots[2].selected.takeIf { slots[2].enabled }
+    val right = slots[2]
+    val follow = original != null && right.enabled && !right.explicitVersion &&
+        right.source == original.song.pluginId && right.query.trim() == slots[1].query.trim() &&
+        right.region == slots[1].region && right.page == slots[1].page
+    val translation = if (follow) original else right.selected.takeIf { right.enabled }
+    val localOnly = !tagsOnly && !slots[1].enabled && !right.enabled && local.isNotBlank()
+    val canAddCredits = original?.song?.pluginId == APPLE && translation?.song?.pluginId == FusionCandidates.QQ
+    var keepCredits by remember(title, artist) { mutableStateOf(true) }
     val lyricsReady = original != null || translation != null
-    var assigned by remember(original, translation) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
-    var edits by remember(original, translation) { mutableStateOf<Map<Int, String>>(emptyMap()) }
-    var pendingLine by remember(original, translation) { mutableStateOf<Int?>(null) }
-    var plan by remember(original, translation, local, lyricsReady, tracks) { mutableStateOf<LyricFusion.Plan?>(null) }
-    var preview by remember(original, translation, assigned, edits, lyricsReady, tracks, local) { mutableStateOf<LyricFusion.Preview?>(null) }
+    var assigned by remember(original, translation, keepCredits) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+    var edits by remember(original, translation, keepCredits) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var pendingLine by remember(original, translation, keepCredits) { mutableStateOf<Int?>(null) }
+    var plan by remember(original, translation, keepCredits, local, lyricsReady, tracks) { mutableStateOf<LyricFusion.Plan?>(null) }
+    var preview by remember(original, translation, keepCredits, assigned, edits, lyricsReady, tracks, local) { mutableStateOf<LyricFusion.Preview?>(null) }
     var problem by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     val primaryName = original?.song?.pluginName ?: if (local.isNotBlank()) "本地" else "手动输入"
     val donorName = translation?.song?.pluginName ?: "翻译来源"
     val needsLyrics = !tagsOnly && (slots[1].enabled || slots[2].enabled || local.isNotBlank())
     val session = remember(lyrics, title, artist) { FusionSession(lyrics) }
-    LaunchedEffect(original, translation, needsLyrics, lyricsReady, assigned, edits, tracks, local) {
+    LaunchedEffect(original, translation, keepCredits, needsLyrics, lyricsReady, assigned, edits, tracks, local) {
         preview = null
         loading = false
         problem = ""
         if (!needsLyrics || !lyricsReady) return@LaunchedEffect
         loading = true
         try {
-            val currentPlan = plan ?: session.prepare(original, translation, local, title, artist, tracks)
+            val currentPlan = plan ?: session.prepare(original, translation, local, title, artist, tracks, keepCredits)
+            currentCoroutineContext().ensureActive()
             plan = currentPlan
             problem = currentPlan.notice
             preview = withContext(Dispatchers.Default) { currentPlan.applyEdits(assigned, edits) }
@@ -242,11 +254,11 @@ internal fun FusionSearch(
         } finally { finishing = false }
     }
     val result = preview
-    val draftXml = finished?.xml ?: available
+    val draftXml = if (localOnly) local else finished?.xml ?: available
     val valid = if (tagsOnly) tag != null else draftXml != null
     val summary = if (tagsOnly) tag?.pluginName.orEmpty() else listOfNotNull(
         if (original == null && local.isBlank()) null else "原文 · $primaryName",
-        translation?.let { "翻译 · " + it.song.pluginName }
+        translation?.let { if (follow) "沿用同版歌词" else "翻译 · " + it.song.pluginName }
     ).joinToString("    ")
     val repair = result?.review?.firstOrNull { it.index == pendingLine }
     if (result != null && repair != null) TranslationRepair(repair, result.lines, primaryName, donorName, { pendingLine = null }) { dest, text ->
@@ -304,7 +316,12 @@ internal fun FusionSearch(
                                     }
                                 }
                                 if (choices.isEmpty()) Text("请先启用对应的搜索插件")
-                                if (slot.enabled) {
+                                if (slot === right && follow && !slot.expanded) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("沿用原文版本的完整歌词", Modifier.weight(1f))
+                                        TextButton(onClick = { slot.expanded = true }) { Text("更换版本") }
+                                    }
+                                } else if (slot.enabled) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         OutlinedTextField(slot.query, { slot.reset(); slot.query = it }, Modifier.weight(1f),
                                             label = { Text("歌名或歌手") }, maxLines = 2)
@@ -344,12 +361,14 @@ internal fun FusionSearch(
                                     }
                                 }
                             }
-                            val shown = if (slot.selected == null || slot.expanded) slot.hits else listOfNotNull(slot.selected)
+                            val shown = if (slot === right && follow && !slot.expanded) emptyList()
+                                else if (slot.selected == null || slot.expanded) slot.hits else listOfNotNull(slot.selected)
                             items(shown) { hit ->
                                 val song = hit.song
-                                val selected = hit == slot.selected
+                                val selected = if (slot === right && follow) hit == original else hit == slot.selected
                                 Surface(Modifier.fillMaxWidth().clickable {
                                     slot.selected = hit
+                                    slot.explicitVersion = true
                                     slot.status = ""
                                     slot.expanded = false
                                 }, shape = MaterialTheme.shapes.large,
@@ -373,6 +392,15 @@ internal fun FusionSearch(
                                     Text("第 ${slot.page} 页")
                                     TextButton(onClick = { search(slot, page = slot.page + 1) }, enabled = slot.hits.isNotEmpty()) { Text("下一页") }
                                 }
+                            }
+                        }
+                        if (canAddCredits) item("qq-credits") {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("保留 QQ 音乐片头")
+                                    Text("歌名、歌手和词曲署名", style = MaterialTheme.typography.bodySmall)
+                                }
+                                Switch(checked = keepCredits, onCheckedChange = { keepCredits = it })
                             }
                         }
                         if (loading) item { Text("正在按原文时间轴合并…") }
@@ -417,8 +445,8 @@ internal fun FusionSearch(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PillButton("应用到草稿", { apply(tag, draftXml, false, summary, null) }, Modifier.weight(1f), enabled = valid)
-                        if (!tagsOnly) PillButton(if (draftXml == null) "手动编辑" else "继续编辑", {
-                            apply(null, draftXml, true, if (draftXml == null) "" else summary, null)
+                        if (!tagsOnly) PillButton(if (draftXml == null && local.isBlank()) "手动编辑" else "继续编辑", {
+                            apply(null, if (localOnly) null else draftXml, true, if (draftXml == null) "" else summary, null)
                         }, Modifier.weight(1f), selected = true)
                     }
                 }

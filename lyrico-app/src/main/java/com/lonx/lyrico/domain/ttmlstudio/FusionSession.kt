@@ -23,8 +23,15 @@ internal class FusionSession(sources: List<SearchSource>) {
                     (song.title.isBlank() || other.title.isBlank() || songKey(song.title) == songKey(other.title)) &&
                     (!donor || FusionCandidates.hasTranslation(option.lyrics))
             }
-            if (unique && choices.size > 1) error("歌词存在多个版本")
-            choices.firstOrNull()?.lyrics
+            val matching = choices.filter { song.id.isNotBlank() && it.song.id == song.id }
+            val options = matching.ifEmpty {
+                if (song.pluginId == FusionCandidates.QQ && song.id.isNotBlank())
+                    choices.filter { it.song.id.isBlank() } else choices
+            }
+            if (unique && options.size > 1) error("歌词存在多个版本")
+            if (song.pluginId == FusionCandidates.QQ && options.size > 1)
+                (options.firstOrNull { FusionCandidates.hasTranslation(it.lyrics) } ?: options.firstOrNull())?.lyrics
+            else options.firstOrNull()?.lyrics
         } ?: error(if (donor) "此版本没有译文，请更换版本或来源" else "该版本没有可用歌词")
         currentCoroutineContext().ensureActive()
         if (verified.size >= 16) verified.clear()
@@ -33,15 +40,35 @@ internal class FusionSession(sources: List<SearchSource>) {
     }
 
     suspend fun prepare(original: FusionHit?, translation: FusionHit?, local: String,
-        title: String, artist: String, tracks: StudioTracks): LyricFusion.Plan = withContext(Dispatchers.IO) {
+        title: String, artist: String, tracks: StudioTracks, keepCredits: Boolean = true): LyricFusion.Plan = withContext(Dispatchers.IO) {
         suspend fun fetch(hit: FusionHit?, donor: Boolean): Result<String>? {
             if (hit == null) return null
             return try {
-                Result.success(LyricFusion.render(load(hit, donor), donor, !donor && tracks.roman))
+                val payload = load(hit, donor && hit.song.pluginId != FusionCandidates.QQ)
+                val xml = LyricFusion.render(payload, donor, !donor && tracks.roman)
+                Result.success(FusionDocument.clean(xml, hit.song.pluginId))
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 Result.failure(e)
             }
+        }
+        if (tracks.translated && original != null && translation != null &&
+            FusionCandidates.sameVersion(original, translation)) {
+            val chosen = if (translation.payload != null && (original.payload == null ||
+                FusionCandidates.hasTranslation(translation.payload))) translation else original
+            val full = load(chosen, false)
+            val pair = try {
+                LyricFusion.render(full, true, tracks.roman)
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                val primary = LyricFusion.render(full, false, tracks.roman)
+                return@withContext LyricFusion.prepare(FusionDocument.clean(primary, original.song.pluginId),
+                    null, title, artist).copy(notice = "译轨无法读取，保留原文 · " + e.message.orEmpty())
+            }
+            val xml = FusionDocument.clean(pair, original.song.pluginId)
+            val hasTranslation = StudioDraft.translationTexts(xml).any(LyricFusion::isTranslation)
+            return@withContext LyricFusion.prepare(xml, null, title, artist).copy(
+                notice = if (hasTranslation) "已使用同一版本的原文和翻译" else "该版本没有译文，已保留原文")
         }
         val left = async { fetch(original, false) }
         val right = async { fetch(translation?.takeIf { tracks.translated }, true) }
@@ -59,7 +86,17 @@ internal class FusionSession(sources: List<SearchSource>) {
         val input = if (primary?.getOrNull() == null && donor != null && base.trimStart().removePrefix("\uFEFF").trimStart().startsWith("<"))
             StudioDraft.normalizeDonor(StudioTracks(tracks.roman, true, false).output(base)) else base
         try {
-            LyricFusion.prepare(input, donor, title, artist).copy(notice = notes.joinToString(" · "))
+            val combineCredits = keepCredits && primary?.getOrNull() != null && original != null && translation != null &&
+                original.song.pluginId == com.lonx.lyrico.plugin.source.APPLE &&
+                translation.song.pluginId == FusionCandidates.QQ && donor != null &&
+                FusionCandidates.sameSong(translation.song, original.song.title, original.song.artist)
+            val merged = if (combineCredits) FusionDocument.withCredits(input, requireNotNull(donor), title, artist) else input
+            val usable = donor?.takeIf { StudioDraft.translationTexts(it).any(LyricFusion::isTranslation) }
+            val messages = notes.toMutableList()
+            if (donor != null && usable == null) messages += "该版本没有译文"
+            if (merged != input) messages += "已保留 QQ 音乐片头"
+            else if (combineCredits) messages += "未添加片头，未识别到独立署名或前奏时间不足"
+            LyricFusion.prepare(merged, usable, title, artist).copy(notice = messages.joinToString(" · "))
         } catch (e: Exception) {
             if (donor == null) throw e
             LyricFusion.prepare(base, null, title, artist).copy(notice = "已保留原文 · " + e.message.orEmpty())

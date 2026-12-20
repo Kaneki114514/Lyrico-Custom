@@ -31,7 +31,7 @@ internal class BatchStudio(
     }
 
     fun checkpoint(item: BatchTaskItemEntity, tags: AudioTagData, config: LyricsFormatConfig): StudioCheckpoint {
-        val identity = listOf("fusion27", tags.title, tags.artist, tags.album, config.studioMode, config.studioOrder, config.lyricRenderConfig,
+        val identity = listOf("fusion28", tags.title, tags.artist, tags.album, config.studioMode, config.studioOrder, config.lyricRenderConfig,
             StudioCheckpoint.digest(tags.lyrics.orEmpty())).joinToString("\u0000")
         return StudioCheckpoint(context, item.itemId, identity)
     }
@@ -59,7 +59,12 @@ internal class BatchStudio(
             val order = config.studioOrder.ifEmpty { FusionOrder(context).snapshot() }
             val available = sources.getSources(PluginSourceType.LYRICS).associateBy { it.id }
             val session = FusionSession(available.values.toList())
-            suspend fun fetch(part: String, translation: Boolean): String? {
+            data class Track(val id: String, val xml: String)
+            val originalIds = order["Original"].orEmpty()
+            val translatedIds = order["Translation"].orEmpty()
+            val linked = tracks.translated && originalIds.isNotEmpty() &&
+                originalIds.first() == translatedIds.firstOrNull()
+            suspend fun fetch(part: String, translation: Boolean, full: Boolean = false): Track? {
                 val ids = order[part].orEmpty()
                 if (ids.isEmpty()) return null
                 if (title.isBlank() || artist.isBlank()) return null
@@ -71,8 +76,9 @@ internal class BatchStudio(
                         problems += "$id 未启用"
                         continue
                     }
-                    val stage = "$part/$id"
-                    checkpoint.get(stage)?.let { return it }
+                    val useFull = full && id == translatedIds.firstOrNull()
+                    val stage = "$part/$id/$useFull"
+                    checkpoint.get(stage)?.let { return Track(id, it) }
                     try {
                         val xml = withTimeoutOrNull(if (id == APPLE) 26000L else 14000L) {
                             val hits = FusionCandidates.search(source, "$title $artist", title, artist,
@@ -81,15 +87,16 @@ internal class BatchStudio(
                             val hit = hits.singleOrNull() ?: hits.singleOrNull {
                                 it.song.album.isNotBlank() && it.song.album == tags.album
                             } ?: error("无唯一版本")
-                            val payload = session.load(hit, donor = translation, unique = true)
-                            LyricFusion.render(payload, translation, roman = tracks.roman && !translation).also { result ->
+                            val payload = session.load(hit, donor = translation && id != FusionCandidates.QQ, unique = true)
+                            val rendered = LyricFusion.render(payload, translation || useFull, roman = tracks.roman && !translation)
+                            FusionDocument.clean(rendered, id).also { result ->
                                 require(result.isNotBlank()) { "歌词为空" }
                                 if (translation) require(StudioDraft.translationTexts(result).isNotEmpty()) { "没有翻译" }
                             }
                         }
                         if (xml != null) {
                             checkpoint.put(stage, xml)
-                            return xml
+                            return Track(id, xml)
                         }
                         problems += "${source.name} 超时"
                     } catch (e: Exception) {
@@ -101,19 +108,27 @@ internal class BatchStudio(
                 return null
             }
             val preview = withTimeoutOrNull(45000L) {
-                val main = async { fetch("Original", false) }
-                val secondary = async { if (tracks.translated) fetch("Translation", true) else null }
-                val text = main.await() ?: raw
-                val donor = secondary.await()
+                val main = async { fetch("Original", false, linked) }
+                val secondary = async { if (tracks.translated && !linked) fetch("Translation", true) else null }
+                val primary = main.await()
+                val other = secondary.await() ?: if (linked && primary?.id != translatedIds.firstOrNull()) fetch("Translation", true) else null
                 ensureActive()
-                val plan = LyricFusion.prepare(text, donor, title, artist)
+                val text = primary?.xml ?: raw
+                val donor = other?.xml
+                val inputXml = if (primary?.id == APPLE && other?.id == FusionCandidates.QQ && donor != null)
+                    FusionDocument.withCredits(text, donor, title, artist) else text
+                val plan = LyricFusion.prepare(inputXml, donor, title, artist)
                 val proposed = plan.lines.map { it.original }.filterIndexed { i, s ->
                     !TtmlDomEditor.isNonSungLine(s, title, artist, i)
                 }
                 // Never replace an existing version with a different song. Use the local
                 // time axis if the two originals differ, even when translation is available.
                 val selected = if (songKey(sung.joinToString("")) == songKey(proposed.joinToString(""))) plan
+                    else if (linked && primary != null && StudioDraft.translationTexts(text).isNotEmpty())
+                        LyricFusion.prepare(raw, text, title, artist)
                     else LyricFusion.prepare(raw, donor, title, artist)
+                if (tracks.translationOnly && selected.rows.isEmpty() && selected.lines.none { !it.translation.isNullOrBlank() })
+                    skip("所选版本没有译文")
                 selected.applyEdits(emptyMap())
             } ?: skip("插件请求超时")
             if (preview.review.isNotEmpty()) skip("译文待对齐 · ${preview.review.size} 行")

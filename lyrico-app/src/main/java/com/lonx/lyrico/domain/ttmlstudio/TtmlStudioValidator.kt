@@ -129,7 +129,9 @@ internal object TtmlStudioValidator {
                 if (child.isRuby("container")) {
                     val base = child.descendants().firstOrNull { it.isRuby("base") } ?: continue
                     val timing = beginEnd(base) ?: beginEnd(child) ?: annotationsTiming(child)
-                    result += Leaf(TtmlDomEditor.visibleText(base), timing.first, timing.second)
+                    // Untimed ruby inherits the paragraph clock. Paragraph.surface still protects its text.
+                    if (timing.first.isNotBlank() || timing.second.isNotBlank())
+                        result += Leaf(TtmlDomEditor.visibleText(base), timing.first, timing.second)
                     continue
                 }
                 if (child.isRuby("text") || child.isRuby("base") || child.isRuby("textContainer")) continue
