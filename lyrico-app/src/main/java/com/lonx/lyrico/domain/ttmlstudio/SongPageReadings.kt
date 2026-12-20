@@ -65,34 +65,12 @@ internal class UtaTenPageReadings(
         if (target.length < text.length && text.contains(target)) return this
         if (target.isEmpty() || text == target || target.length.toLong() * text.length > 6000000L ||
             text.isEmpty() || target.length > 12000 || text.length > 12000) return this
-        val x = target.map(JapaneseScript::hiragana)
-        val y = text.map(JapaneseScript::hiragana)
-        val path = Array(x.size) { ByteArray(y.size) }
-        val costs = IntArray(y.size + 1)
-        for (i in x.indices.reversed()) {
-            var diag = 0
-            for (j in y.indices.reversed()) {
-                val below = costs[j]
-                when {
-                    x[i] == y[j] -> { costs[j] = diag + 1; path[i][j] = 1 }
-                    below >= costs[j+1] -> path[i][j] = 2
-                    else -> costs[j] = costs[j+1]
-                }
-                diag = below
-            }
-        }
-        if (costs[0] * 2 < maxOf(x.size, y.size)) return this
-        val mapped = IntArray(x.size) { -1 }
-        var i = 0
-        var j = 0
-        while (i < x.size && j < y.size) when (path[i][j].toInt()) {
-            1 -> mapped[i++] = j++
-            2 -> i++
-            else -> j++
-        }
+        val x = LyricAlignment.foldKana(target)
+        val y = LyricAlignment.foldKana(text)
+        val mapped = OrderedAlignment.characters(x, y) ?: return this
         val result = mutableMapOf<Int, JapaneseReadingEntry>()
-        i = 0
-        while (i < x.size) {
+        var i = 0
+        while (i < x.length) {
             val at = mapped[i]
             if (at >= 0) {
                 val entry = positions[at]
@@ -102,7 +80,7 @@ internal class UtaTenPageReadings(
                 continue
             }
             val start = i
-            while (i < x.size && mapped[i] < 0) i++
+            while (i < x.length && mapped[i] < 0) i++
             val from = if (start == 0) 0 else mapped[start-1] + 1
             val to = mapped.getOrNull(i) ?: text.length
             if (i-start !in 1..6 || to-from !in 1..16) continue
@@ -111,8 +89,8 @@ internal class UtaTenPageReadings(
             var left = 0
             var right = 0
             while (left < 8 && start > left && mapped[start-left-1] >= 0 && mapped[start-left-1] == from-left-1) left++
-            while (right < 8 && i+right < x.size && mapped[i+right] == to+right) right++
-            if (left+right < 4 || left == 0 && start > 0 || right == 0 && i < x.size) continue
+            while (right < 8 && i+right < x.length && mapped[i+right] == to+right) right++
+            if (left+right < 4 || left == 0 && start > 0 || right == 0 && i < x.length) continue
             val source = text.substring(from, to)
             val note = positions[from]?.takeIf { songKey(it.surface) == source }?.reading
                 ?: source.takeIf { it.all(JapaneseScript::isKana) }?.map(JapaneseScript::hiragana)?.joinToString("")

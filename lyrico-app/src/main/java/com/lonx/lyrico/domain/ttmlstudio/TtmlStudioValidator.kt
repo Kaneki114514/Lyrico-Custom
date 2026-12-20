@@ -20,9 +20,25 @@ internal object TtmlStudioValidator {
         it.localName == "span" && it.getAttribute("begin").isNotBlank() && it.getAttribute("end").isNotBlank()
     }
 
-    fun sourceProtection(original: Document, edited: Document): List<String> {
-        val problems = mutableListOf<String>()
+    fun interface SourceGuard {
+        fun check(edited: Document): List<String>
+    }
+
+    /** Capture only immutable field values. No source nodes escape into the guard. */
+    fun capture(original: Document): SourceGuard {
         val before = paragraphs(original)
+        val translationsBefore = translations(original)
+        val metadataBefore = metadataSignature(original.documentElement.childElements()
+            .firstOrNull { it.localName == "metadata" }, ignoreColor = true)
+        return SourceGuard { edited -> compare(before, translationsBefore, metadataBefore, edited) }
+    }
+
+    fun sourceProtection(original: Document, edited: Document): List<String> =
+        capture(original).check(edited)
+
+    private fun compare(before: List<Paragraph>, translationsBefore: List<Translation>,
+                        metadataBefore: String, edited: Document): List<String> {
+        val problems = mutableListOf<String>()
         val after = paragraphs(edited)
         if (before.size != after.size) {
             problems += "歌词行数变化：${before.size} → ${after.size}"
@@ -37,14 +53,12 @@ internal object TtmlStudioValidator {
                 problems += "$name：原始逐字文本或时间片被改动（原 ${a.leaves.size}，新 ${b.leaves.size}）"
             }
         }
-        val translationsBefore = translations(original)
         val translationsAfter = translations(edited)
         if (translationsBefore != translationsAfter) {
             problems += "翻译文本、for 关联、begin/end 或顺序发生变化"
         }
-        val metadataBefore = original.documentElement.childElements().firstOrNull { it.localName == "metadata" }
         val metadataAfter = edited.documentElement.childElements().firstOrNull { it.localName == "metadata" }
-        if (metadataSignature(metadataBefore, ignoreColor = true) != metadataSignature(metadataAfter, ignoreColor = true)) {
+        if (metadataBefore != metadataSignature(metadataAfter, ignoreColor = true)) {
             problems += "除译文 tts:color 外，元数据子树发生变化"
         }
         return problems
