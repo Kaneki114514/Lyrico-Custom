@@ -5,6 +5,11 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import java.text.Normalizer
 import org.jsoup.Jsoup
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Only title/artist go to fallback sites. Never accept a page without local lyric agreement. */
 internal object ReadingSources {
@@ -29,6 +34,30 @@ internal object ReadingSources {
         }.distinct().take(3)
     }
 
+    /** Only automatic adoption requires verifiable identity metadata on a secondary page.
+     * A URL slug or singer-search result alone is not proof of the recording's artist. */
+    internal fun matchesRecording(html: String, title: String, artist: String): Boolean {
+        fun string(node: JsonElement?): String = (node as? JsonPrimitive)?.content.orEmpty()
+        fun objects(node: JsonElement?): List<JsonObject> = when (node) {
+            is JsonObject -> listOf(node) + objects(node["@graph"])
+            is JsonArray -> node.flatMap { objects(it) }
+            else -> emptyList()
+        }
+        val doc = Jsoup.parse(html)
+        for (script in doc.select("script[type=application/ld+json]")) {
+            val parsed = runCatching { Json.parseToJsonElement(script.data()) }.getOrNull()
+            for (record in objects(parsed)) {
+                val type = record["@type"]
+                val types = if (type is JsonArray) type.map { string(it) } else listOf(string(type))
+                if (types.none { it.substringAfterLast('/') == "MusicRecording" }) continue
+                val performers = objects(record["byArtist"]).map { string(it["name"]) }
+                if (performers.size == 1 && UtaTenFurigana.sameArtist(artist, performers.single()) &&
+                    UtaTenFurigana.sameTitle(title, string(record["name"]))) return true
+            }
+        }
+        return false
+    }
+
     fun alternate(title: String, artist: String, client: OkHttpClient, lines: List<String>): UtaTenLookup? {
         if (title.isBlank() || artist.isBlank() || lines.none(JapaneseScript::hasRubyBase)) return null
         val start = System.nanoTime()
@@ -49,7 +78,9 @@ internal object ReadingSources {
             if (expired()) return false
             val source = if (url.startsWith("https://utaloid.com/")) "歌ロイド" else "marumaru"
             val entries = runCatching {
-                UtaTenFurigana.secondaryEntries(UtaTenFurigana.fetchHtml(reader, url), source)
+                val html = UtaTenFurigana.fetchHtml(reader, url)
+                if (!matchesRecording(html, title, artist)) emptyList()
+                else UtaTenFurigana.secondaryEntries(html, source)
             }.getOrNull() ?: return false
             if (entries.isEmpty()) return false
             val hit = UtaTenFurigana.verify(UtaTenLookup(entries, url, url), lines)

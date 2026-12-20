@@ -25,25 +25,30 @@ internal suspend fun lookupUtaTenWithWebView(
     metadataLines: List<String> = emptyList(),
 ): UtaTenLookup? = withTimeoutOrNull(24_000) {
     val visited = mutableSetOf<String>()
+    for (url in UtaTenFurigana.firstPages(title, artist)) {
+        if (!visited.add(url)) continue
+        val page = withTimeoutOrNull(6_000) { loadPublicHtml(context, url) } ?: continue
+        val found = UtaTenFurigana.verify(UtaTenFurigana.pageLookup(page, url, url, title, artist), lines)
+        if (found.successful) return@withTimeoutOrNull found
+    }
     for (search in UtaTenFurigana.advancedSearchUrls(title, artist, lines, metadataLines).take(5)) {
         val html = withTimeoutOrNull(6_000) { loadPublicHtml(context, search) } ?: continue
         for (url in UtaTenFurigana.lyricUrlsFromSearchHtml(html, title, artist).take(2)) {
             if (!visited.add(url)) continue
             val page = withTimeoutOrNull(6_000) { loadPublicHtml(context, url) } ?: continue
-            val found = UtaTenFurigana.verify(UtaTenLookup(UtaTenFurigana.entriesFromHtml(page), url, search), lines)
+            val found = UtaTenFurigana.verify(UtaTenFurigana.pageLookup(page, url, search, title, artist), lines)
             if (found.successful) return@withTimeoutOrNull found
         }
     }
     null
 }
 
-internal suspend fun lookupUtaTenFromUrlWithWebView(context: Context, url: String): UtaTenLookup? {
+internal suspend fun lookupUtaTenFromUrlWithWebView(context: Context, url: String, title: String = "", artist: String = ""): UtaTenLookup? {
     val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
     if (uri.scheme != "https" || uri.host !in setOf("utaten.com", "happy.utaten.com") ||
         !uri.path.orEmpty().startsWith("/lyric/")) return null
     val html = withTimeoutOrNull(9_000) { loadPublicHtml(context, url) } ?: return null
-    val entries = UtaTenFurigana.entriesFromHtml(html)
-    return if (entries.isEmpty()) null else UtaTenLookup(entries, url, url)
+    return UtaTenFurigana.pageLookup(html, url, url, title, artist)
 }
 
 @SuppressLint("SetJavaScriptEnabled")

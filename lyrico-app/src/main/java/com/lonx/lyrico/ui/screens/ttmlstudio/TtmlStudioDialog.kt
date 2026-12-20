@@ -407,10 +407,10 @@ internal fun TtmlStudioDialog(
         scope.launch {
             var lookup = withContext(Dispatchers.IO) {
                 val configured = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull()
-                if (configured != null) UtaTenFurigana.lookupUrl(url, configured) else UtaTenFurigana.lookupUrl(url)
+                if (configured != null) UtaTenFurigana.lookupUrl(url, configured, title.orEmpty(), artist.orEmpty()) else UtaTenFurigana.lookupUrl(url, title = title.orEmpty(), artist = artist.orEmpty())
             }
             if (!lookup.successful) {
-                lookupUtaTenFromUrlWithWebView(context, url)?.let { lookup = it }
+                lookupUtaTenFromUrlWithWebView(context, url, title.orEmpty(), artist.orEmpty())?.let { lookup = it }
             }
             lookup = UtaTenFurigana.verify(lookup, result?.previewLines.orEmpty().map { it.original }.filterIndexed { i, text -> !TtmlDomEditor.isNonSungLine(text, title, artist, i) })
             if (lookup.successful) {

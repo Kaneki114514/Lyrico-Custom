@@ -21,6 +21,7 @@ internal object JapaneseRubyPerKanjiResolver {
         val offline = mutableMapOf<Int, String>()
         val wordAt = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
         val boundaries = mutableMapOf<Int, String>()
+        val spellingDifferences = mutableMapOf<Int, String>()
         val flat = if (onlineEntries is UtaTenPageReadings) emptyList() else onlineEntries
         val entries = flat.filter { it.surface.isNotEmpty() }.groupBy { it.surface.first() }
         val local = (onlineEntries as? UtaTenPageReadings)?.lineMatches(lineText).orEmpty()
@@ -56,6 +57,9 @@ internal object JapaneseRubyPerKanjiResolver {
                         alignEntry(entry.copy(surface = entry.surface.map { if (it in "ヶヵケ") marker else it }.joinToString("")))
                     }.distinct().singleOrNull()
                 } else null
+                val alternate = (onlineEntries as? UtaTenPageReadings)?.alternateSpelling(lineText, cursor)
+                if (alternate != null) indices.forEach { spellingDifferences[it] =
+                    "网页写作 ${alternate.surface}（${alternate.reading}），本地写作 ${entry.surface} · 请核对整词" }
                 val parts = exact ?: partitionForDisplay(entry.surface, entry.reading) ?: run {
                     indices.forEach { boundaries[it] = "${entry.surface}（${entry.reading}）" }
                     null
@@ -65,7 +69,7 @@ internal object JapaneseRubyPerKanjiResolver {
                     if (reading != null && JapaneseScript.isRubyBase(lineText[at])) {
                         automaticByPosition[at] = reading
                         wordAt[at] = cursor to entry
-                        if (exact == null || lineText[at] != entry.surface[offset]) boundaries[at] = "${entry.surface}（${entry.reading}）"
+                        if (exact == null || lineText[at] != entry.surface[offset] || at in spellingDifferences) boundaries[at] = "${entry.surface}（${entry.reading}）"
                     }
                 }
                 advance = indices.last() - cursor + 1
@@ -104,7 +108,7 @@ internal object JapaneseRubyPerKanjiResolver {
             val hasIndividualEdit = leaf.text.indices.any { "$leafId:k$it" in overrides }
             // Preserve per-character editing when the parts reconstruct the supplied word.
             // A word without a reliable split still has one timed base and one complete note.
-            val needsWhole = whole != null && ("$leafId:word" in overrides || leaf.text.any { it in "々ヶヵケ〇" || it.isDigit() } ||
+            val needsWhole = whole != null && ("$leafId:word" in overrides || leaf.offset in spellingDifferences || leaf.text.any { it in "々ヶヵケ〇" || it.isDigit() } ||
                 leaf.text.indices.joinToString("") { automaticByPosition[leaf.offset + it].orEmpty() } != whole.reading)
             if (whole != null && needsWhole && !hasIndividualEdit && JapaneseScript.isReading(whole.reading)) {
                 val id = "$leafId:word"
@@ -114,7 +118,8 @@ internal object JapaneseRubyPerKanjiResolver {
                 candidates += TtmlReadingCandidate(id, lineKey, leafIndex, leaf.text,
                     reading.takeIf { valid }, valid, manual = override != null && valid,
                     sourceLeafId = leafId, position = leaf.offset, evidence = if (override != null) "人工指定" else source,
-                    review = override == null && (source != "UtaTen" || leaf.existingReading?.let { it != reading } == true),
+                    review = override == null && (source != "UtaTen" || leaf.offset in spellingDifferences || leaf.existingReading?.let { it != reading } == true),
+                    reason = spellingDifferences[leaf.offset].takeIf { override == null },
                     word = leaf.text, wordStart = leaf.offset)
                 if (valid) readingByLeaf[leafId] = reading
                 return@forEachIndexed
@@ -154,6 +159,7 @@ internal object JapaneseRubyPerKanjiResolver {
                             bestEffortGuess = manual == null && online == null && original == null && automatic != null,
                             reason = when {
                                 override != null && manual == null -> "手动读音必须仅包含假名"
+                                pos in spellingDifferences -> spellingDifferences[pos]
                                 pos in boundaries -> "网页整词 ${boundaries[pos]} · 请核对逐字分配"
                                 reading == null -> (onlineEntries as? UtaTenPageReadings)?.evidenceAt(lineText, pos)
                                     ?: "未能定位可靠读音，请核对来源或手动填写"

@@ -222,11 +222,70 @@ class UtaTenFuriganaTest {
         assertTrue(urls.none { it.contains("&artist=") || it.contains("&lyric=") })
     }
 
-    @Test fun readsTitleAndArtistFromSameResultRowAndRanksWithoutRejectingLyricHits() {
+    @Test fun readsTitleAndArtistFromSameResultRowAndRejectsOtherArtists() {
         val rows = """<table><tr><td><a href="/lyric/other/">Other</a></td><td>Other singer</td></tr>
             <tr><td><a href="/lyric/mi18032601/">Believe in… (TVアニメ)</a></td><td>結城アイラ</td>
             <td><a href="/lyric/mi18032601/">opening</a></td></tr></table>"""
         assertEquals("https://utaten.com/lyric/mi18032601/",
-            UtaTenFurigana.lyricUrlsFromSearchHtml(rows, "Believe in...", "結城アイラ").first())
+            UtaTenFurigana.lyricUrlsFromSearchHtml(rows, "Believe in...", "結城アイラ").single())
+    }
+
+    @Test fun recordingIdentityMustMatchBeforeLyricCoverageCanBeUsed() {
+        val original = "https://utaten.com/lyric/jb51104074/"
+        val cover = "https://utaten.com/lyric/yn16021706/"
+        val lines = listOf("青空へ向かう旅")
+        fun page(singer: String) = """<h2>only my railgun 歌詞 とある科学の超電磁砲 OP</h2>
+            <h3><a href="/artist/lyric/123/">$singer</a></h3>
+            <div class="lyricBody"><ruby>青空<rt>あおぞら</rt></ruby>へ向かう旅</div>
+            <h3><a href="/artist/lyric/6881/">fripSide</a></h3>"""
+        val wrong = UtaTenFurigana.verify(UtaTenFurigana.pageLookup(page("福原香織とRAB"),
+            cover, cover, "only my railgun", "fripSide"), lines)
+        assertTrue(!wrong.successful)
+        assertTrue(wrong.error!!.contains("歌手不匹配"))
+        assertEquals(cover, wrong.attemptedUrl)
+        val correct = UtaTenFurigana.verify(UtaTenFurigana.pageLookup(page("fripSide"),
+            original, original, "only my railgun", "fripSide"), lines)
+        assertTrue(correct.successful)
+        assertEquals(100, correct.matchedPercent)
+        assertTrue(!UtaTenFurigana.pageLookup(page("fripSide").replaceFirst("<h3>", "<div>").replaceFirst("</h3>", "</div>"),
+            original, original, "only my railgun", "fripSide").successful)
+        assertTrue(!UtaTenFurigana.pageLookup(page("fripSide cover"), cover, cover,
+            "only my railgun", "fripSide").successful)
+        assertTrue(!UtaTenFurigana.pageLookup(page("fripSide"), original, original,
+            "other song", "fripSide").successful)
+        assertTrue(UtaTenFurigana.sameTitle("Again and Again (eyes mix)", "Again and Again"))
+        assertEquals(listOf(original), UtaTenFurigana.firstPages("only my railgun", "fripSide"))
+        val rows = """<table><tr><td><a href="$cover">only my railgun</a></td><td>福原香織とRAB</td></tr>
+            <tr><td><a href="$original">only my railgun</a></td><td>fripSide</td></tr></table>"""
+        assertEquals(listOf(original), UtaTenFurigana.lyricUrlsFromSearchHtml(rows, "only my railgun", "fripSide"))
+    }
+
+    @Test fun spellingVariantIsAnEntireWordAndKeepsOriginalTimedLeaves() {
+        val line = "宇宙へ向かう旅の途中"
+        val html = """<div class="lyricBody"><ruby>宙<rt>そら</rt></ruby>へ向かう旅の途中</div>"""
+        val entries = UtaTenFurigana.entriesFromHtml(html)
+        val leaves = listOf(RubyLeaf("L:0", "宇", 0, false, null), RubyLeaf("L:1", "宙", 1, false, null))
+        val resolved = JapaneseRubyPerKanjiResolver.resolve("L", line, leaves, emptyMap(), entries)
+        assertEquals(listOf("そ", "ら"), resolved.readings.map { it.reading })
+        assertTrue(resolved.readings.all { it.word == "宇宙" && it.wordStart == 0 && it.review })
+        assertTrue(resolved.readings.all { it.reason.orEmpty().contains("网页写作 宙") })
+        assertEquals(listOf("そ", "ら"), resolved.readingById.values.toList())
+        val whole = JapaneseRubyPerKanjiResolver.resolve("L", line,
+            listOf(RubyLeaf("L:0", "宇宙", 0, false, null)), emptyMap(), entries)
+        assertEquals("そら", whole.readingById["L:0"])
+        assertTrue(whole.readings.single().review)
+        val conflict = UtaTenFurigana.entriesFromHtml(html.replace("</div>",
+            "<ruby>宙<rt>ちゅう</rt></ruby>へ向かう旅の途中</div>"))
+        val rejected = JapaneseRubyPerKanjiResolver.resolve("L", line, leaves, emptyMap(), conflict)
+        assertTrue(rejected.readings.all { it.reading == null })
+    }
+
+    @Test fun secondaryAutomaticSourcesRequireRecordingMetadata() {
+        val html = """<script type="application/ld+json">
+            {"@type":"MusicRecording","name":"only my railgun","byArtist":{"@type":"MusicGroup","name":"fripSide"}}
+            </script>"""
+        assertTrue(ReadingSources.matchesRecording(html, "only my railgun", "fripSide"))
+        assertTrue(!ReadingSources.matchesRecording(html, "only my railgun", "福原香織とRAB"))
+        assertTrue(!ReadingSources.matchesRecording("<h1>only my railgun</h1>", "only my railgun", "fripSide"))
     }
 }
