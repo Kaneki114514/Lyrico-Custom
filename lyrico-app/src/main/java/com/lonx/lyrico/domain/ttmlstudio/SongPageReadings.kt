@@ -63,8 +63,7 @@ internal class UtaTenPageReadings(
     fun project(lines: List<String>): UtaTenPageReadings {
         val target = lines.joinToString("") { songKey(it) }
         if (target.length < text.length && text.contains(target)) return this
-        if (target.isEmpty() || text == target || target.length.toLong() * text.length > 6000000L ||
-            text.isEmpty() || target.length > 12000 || text.length > 12000) return this
+        if (target.isEmpty() || text == target || text.isEmpty()) return this
         val x = LyricAlignment.foldKana(target)
         val y = LyricAlignment.foldKana(text)
         val mapped = OrderedAlignment.characters(x, y) ?: return this

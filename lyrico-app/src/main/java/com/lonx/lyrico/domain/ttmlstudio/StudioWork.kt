@@ -10,12 +10,31 @@ import kotlinx.coroutines.sync.withPermit
 internal object StudioWork {
     private val permits = Semaphore(Runtime.getRuntime().availableProcessors().coerceIn(1, 3))
 
+    // Synchronous parsers can observe cancellation without retaining their caller.
+    private val active = ThreadLocal<Job>()
+    fun checkpoint() { active.get()?.ensureActive() }
+
+    private val network = Semaphore(4)
+    suspend fun <T> request(block: suspend () -> T): T = withContext(Dispatchers.IO) {
+        network.withPermit {
+            ensureActive()
+            val result = block()
+            ensureActive()
+            result
+        }
+    }
+
     suspend fun <T> compute(block: () -> T): T = withContext(Dispatchers.Default) {
         permits.withPermit {
             ensureActive()
-            val value = block()
-            ensureActive()
-            value
+            active.set(coroutineContext[Job])
+            try {
+                val value = block()
+                ensureActive()
+                value
+            } finally {
+                active.remove()
+            }
         }
     }
 }
@@ -27,10 +46,10 @@ internal class StudioCache<K : Any, V : Any>(private val capacity: Int) {
     private val values = LinkedHashMap<K, V>(capacity, 0.75f, true)
     private val pending = mutableMapOf<K, Gate>()
 
-    suspend fun get(key: K, accept: (V) -> Boolean, load: suspend () -> V): V {
+    suspend fun get(key: K, accept: (V) -> Boolean, refresh: Boolean = false, load: suspend () -> V): V {
         currentCoroutineContext().ensureActive()
         val gate = synchronized(values) {
-            values[key]?.let { return it }
+            if (refresh) values.remove(key) else values[key]?.let { return it }
             pending.getOrPut(key) { Gate() }.also { it.users++ }
         }
         try {

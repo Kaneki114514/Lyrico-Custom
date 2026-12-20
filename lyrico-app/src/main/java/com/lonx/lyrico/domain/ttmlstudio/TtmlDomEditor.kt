@@ -50,6 +50,7 @@ internal object TtmlDomEditor {
         bestEffortReadings: Boolean = false,
         offlineReadingsEnabled: Boolean = false,
         applyColors: Boolean = true,
+        memo: StudioMemo? = null,
     ): DomEditOutcome {
 
         val all = document.allElements()
@@ -73,18 +74,20 @@ internal object TtmlDomEditor {
         var timedLeafCount = 0
         val untimed = linkedMapOf<String, Int>()
         var japaneseLineCount = 0
-        val previewLines = mutableListOf<TtmlPreviewLine>()
+        val lineKeys = ArrayList<String>(paragraphs.size)
 
         val vocalLines = paragraphs.mapIndexed { i, p ->
             val line = surfaceText(p)
             if (isNonSungLine(line, title, artist, i)) "" else line
         }
-        val page = (onlineReadings as? UtaTenPageReadings)?.project(vocalLines)
-        val sourceOffsets = page?.locateLines(vocalLines).orEmpty()
+        val cache = memo ?: StudioMemo()
+        val (page, sourceOffsets) = cache.begin(onlineReadings, vocalLines, readingOverrides)
         val lineTimed = all.none { it.localName == "span" && beginEnd(it) != null }
         paragraphs.forEachIndexed { paragraphIndex, paragraph ->
+            StudioWork.checkpoint()
             val lineKey = paragraph.attributeLocal(StudioNames.ITUNES, StudioNames.KEY)
                 ?.takeIf { it.isNotBlank() } ?: "L${paragraphIndex + 1}"
+            lineKeys.add(lineKey)
             // Existing Ruby is canonicalised first (textContainer/timed annotations are
             // flattened to exactly base + text; the timed base is kept).
             val originalRubyContainers = paragraph.descendants().filter { it.isRuby("container") }
@@ -144,21 +147,17 @@ internal object TtmlDomEditor {
             if (!japanese) {
                 // Existing Ruby is still normalised above, but no new automatic reading is added
                 // to Chinese credits, the title, or other non-Japanese display metadata.
-                previewLines += previewLine(translations[lineKey]?.firstOrNull()?.textContent?.trim(), paragraph, lineKey)
                 return@forEachIndexed
             }
 
-            val resolution = JapaneseRubyPerKanjiResolver.resolve(
-                lineKey,
-                collected.surface,
-                leaves,
-                readingOverrides,
-                page ?: onlineReadings,
-                bestEffortReadings,
-                offlineReadingsEnabled,
-                sourceStart = sourceOffsets[paragraphIndex],
-                kanaLine = if (offlineReadingsEnabled || onlineReadings.isNotEmpty()) kanaLines[lineKey] else null,
-            )
+            val start = sourceOffsets[paragraphIndex]
+            val kana = if (offlineReadingsEnabled || onlineReadings.isNotEmpty()) kanaLines[lineKey] else null
+            val resolution = cache.resolve(lineKey, collected.surface, leaves, kana, start,
+                offlineReadingsEnabled, bestEffortReadings) {
+                JapaneseRubyPerKanjiResolver.resolve(lineKey, collected.surface, leaves, readingOverrides,
+                    page ?: onlineReadings, bestEffortReadings, offlineReadingsEnabled,
+                    sourceStart = start, kanaLine = kana)
+            }
             val unbound = JapaneseScript.hanCount(collected.surface) - resolution.readings.sumOf { JapaneseScript.hanCount(it.base) }
             if (unbound > 0) untimed[lineKey] = unbound
             japaneseLineCount++
@@ -185,7 +184,6 @@ internal object TtmlDomEditor {
                     }
                 }
             }
-            previewLines += previewLine(translations[lineKey]?.firstOrNull()?.textContent?.trim(), paragraph, lineKey)
         }
 
         // Translation/transliteration sidecars are rendered text too, so colour the text
@@ -216,9 +214,9 @@ internal object TtmlDomEditor {
         return DomEditOutcome(
             document = document,
             readings = readings,
-            previewLines = if (!applyColors) previewLines else paragraphs.mapIndexed { index, p ->
-                val row = previewLines[index]
-                previewLine(row.translation, p, row.lineKey)
+            previewLines = paragraphs.mapIndexed { index, p ->
+                val key = lineKeys[index]
+                previewLine(translations[key]?.firstOrNull()?.textContent?.trim(), p, key)
             },
             rubyCount = paragraphs.sumOf { it.descendants().count { span -> span.isRuby("container") } },
             explicitColorNodeCount = colored,

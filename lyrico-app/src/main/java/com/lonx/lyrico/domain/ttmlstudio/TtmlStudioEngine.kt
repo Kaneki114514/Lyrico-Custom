@@ -13,8 +13,10 @@ import com.lonx.lyrico.domain.ttmlstudio.StudioReview.sortChecks
  * use Lyrico's existing format converter and then enter the same loss-aware DOM stage.
  */
 object TtmlStudioEngine {
-    fun convert(request: TtmlStudioRequest): TtmlStudioResult {
-        val (palette, paletteChecks) = StudioPalette.resolvePalette(request)
+    fun convert(request: TtmlStudioRequest): TtmlStudioResult = convert(request, null)
+
+    internal fun convert(request: TtmlStudioRequest, memo: StudioMemo?): TtmlStudioResult {
+        val (palette, paletteChecks) = memo?.palette(request) ?: StudioPalette.resolvePalette(request)
         if (request.rawLyrics.isBlank()) {
             return failure(
                 palette,
@@ -26,7 +28,7 @@ object TtmlStudioEngine {
             ?: return failure(palette, "无法识别歌词格式；支持普通/增强/逐字 LRC 与 TTML", TtmlTimePrecision.UNKNOWN)
                 .let { it.copy(report = TtmlStudioReport(sortChecks(paletteChecks + it.report.checks))) }
         return try {
-            convertDetected(request, sourceFormat, palette, paletteChecks)
+            convertDetected(request, sourceFormat, palette, paletteChecks, memo)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -40,6 +42,7 @@ object TtmlStudioEngine {
         sourceFormat: LyricsFormat,
         palette: LyricColorPalette,
         paletteChecks: List<TtmlQualityCheck>,
+        memo: StudioMemo?,
     ): TtmlStudioResult {
         val formatNote: String
         val baseTtml: String
@@ -71,7 +74,7 @@ object TtmlStudioEngine {
             }
         }
         val editedDocument = TtmlXml.parse(baseTtml)
-        val guard = TtmlStudioValidator.capture(editedDocument)
+        val guard = memo?.guard(baseTtml, editedDocument) ?: TtmlStudioValidator.capture(editedDocument)
         val isStrictTtml = sourceFormat == LyricsFormat.TTML
         val precision = if (TtmlStudioValidator.hasWordLevelTiming(editedDocument)) {
             TtmlTimePrecision.WORD_LEVEL
@@ -89,7 +92,9 @@ object TtmlStudioEngine {
             bestEffortReadings = request.bestEffortReadings,
             offlineReadingsEnabled = request.offlineReadingsEnabled,
             applyColors = request.applyColors,
+            memo = memo,
         )
+        StudioWork.checkpoint()
         val output = TtmlXml.write(editedDocument)
         return StudioReview.finish(request, sourceFormat, formatNote, precision, palette,
             paletteChecks, guard, outcome, output)

@@ -40,6 +40,13 @@ internal object FusionCandidates {
             UtaTenFurigana.sameArtist(artist, song.artist) &&
             songKey(title).isNotEmpty() && songKey(title) == songKey(song.title)
 
+    fun select(hits: List<FusionHit>, title: String, artist: String, album: String? = null): FusionHit? {
+        val matching = hits.filter { sameSong(it.song, title, artist) }
+        return matching.singleOrNull() ?: matching.singleOrNull {
+            !album.isNullOrBlank() && it.song.album.trim() == album.trim()
+        }
+    }
+
     suspend fun search(source: SearchSource, keyword: String, title: String, artist: String,
         region: String?, page: Int, bySong: Boolean, translation: Boolean, verifyTranslations: Boolean = false): List<FusionHit> {
         // Search QQ exactly as for originals. Fetch full lyrics only after version selection.
@@ -53,13 +60,15 @@ internal object FusionCandidates {
             currentCoroutineContext().ensureActive()
             val hits = try {
                 withTimeoutOrNull(if (probe && variants.size > 1) 6000L else 25000L) {
-                    if (bySong) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
-                    else {
-                        val combined = "$title $artist".trim()
-                        val seed = SongSearchResult("", source.id, source.name,
-                            if (query == combined) title else query,
-                            if (query == title && query != combined && probe) "" else artist)
-                        source.getLyricsCandidates(seed, page = page).map { FusionHit(it.song, it.lyrics) }
+                    StudioWork.request {
+                        if (bySong) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
+                        else {
+                            val combined = "$title $artist".trim()
+                            val seed = SongSearchResult("", source.id, source.name,
+                                if (query == combined) title else query,
+                                if (query == title && query != combined && probe) "" else artist)
+                            source.getLyricsCandidates(seed, page = page).map { FusionHit(it.song, it.lyrics) }
+                        }
                     }
                 } ?: run { failed = IllegalStateException("搜索超时"); emptyList() }
             } catch (e: Exception) {
@@ -69,7 +78,7 @@ internal object FusionCandidates {
             }
             for (hit in hits.sortedByDescending { sameSong(it.song, title, artist) }) {
                 val song = hit.song
-                if (probe && hit.payload != null && !hasTranslation(hit.payload)) continue
+                if (probe && hit.payload != null && !StudioWork.compute { hasTranslation(hit.payload) }) continue
                 val exact = sameSong(song, title, artist)
                 val candidate = if (verifyTranslations && probe && exact && hit.payload == null) {
                     if (song in checked || checked.size >= 4) continue

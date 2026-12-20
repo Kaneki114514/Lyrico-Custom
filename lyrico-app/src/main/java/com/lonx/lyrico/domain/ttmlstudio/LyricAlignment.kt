@@ -27,14 +27,77 @@ internal object LyricAlignment {
         return 100 - row[b.length] * 100 / maxOf(a.length, b.length)
     }
 
+    // Keep single destinations and review sentinels compatible with existing callers.
+    const val STRIDE = 32768
+    private fun span(first: Int, count: Int): Int =
+        if (first in 0..65534 && count in 2 until STRIDE) -2 - first * STRIDE - count else -1
+
+    // Identical vocal streams can be aligned in linear time, regardless of line breaks.
+    private fun exactRows(a: List<String>, b: List<String>): IntArray? {
+        if (a.joinToString("") != b.joinToString("")) return null
+        val result = IntArray(b.size) { -1 }
+        var i = 0
+        var used = 0
+        for ((j, text) in b.withIndex()) {
+            if (text.isEmpty()) continue
+            while (i < a.size && used == a[i].length) { i++; used = 0 }
+            val first = i
+            val startsAtBoundary = used == 0
+            var remaining = text.length
+            var middle = (remaining - 1) / 2
+            while (remaining > 0) {
+                val n = minOf(remaining, a[i].length - used)
+                if (middle in 0 until n) result[j] = i
+                middle -= n
+                used += n
+                remaining -= n
+                if (remaining > 0) { i++; used = 0 }
+            }
+            if (first < i && startsAtBoundary && used == a[i].length &&
+                (first..i).none { a[it].isEmpty() }) result[j] = span(first, i - first + 1)
+        }
+        return result
+    }
+
     // Monotone alignment of both ORIGINAL tracks. A translation is never split by character count.
     // Reject ambiguous repeated passages by comparing earliest and latest optimal paths.
     fun align(target: List<String>, donor: List<String>, ta: List<Long?> = emptyList(),
               tb: List<Long?> = emptyList()): IntArray {
-        require(target.size <= 1000 && donor.size <= 1000) { "行数过多，请分段处理" }
         val a = target.map(::normalize)
         val b = donor.map(::normalize)
         if (a == b) return IntArray(b.size) { it }
+        if (a.isEmpty() || b.isEmpty()) return IntArray(b.size) { -1 }
+        exactRows(a, b)?.let { return it }
+        if (maxOf(a.size, b.size) > 500) {
+            val result = IntArray(b.size) { -1 }
+            val left = a.withIndex().groupBy({ it.value }, { it.index })
+            val right = b.withIndex().groupBy({ it.value }, { it.index })
+            val anchor = left.asSequence().mapNotNull { (key, ids) ->
+                if (key.length < 3) return@mapNotNull null
+                val i = ids.singleOrNull() ?: return@mapNotNull null
+                val j = right[key]?.singleOrNull() ?: return@mapNotNull null
+                if (i !in a.size/4..3*a.size/4 || j !in b.size/4..3*b.size/4) null else i to j
+            }.minByOrNull { (i,j) -> kotlin.math.abs(i-a.size/2) + kotlin.math.abs(j-b.size/2) }
+            val (x, y) = anchor ?: (a.size / 2 to b.size / 2)
+            fun section(i: Int, end: Int, j: Int, stop: Int) {
+                if (i >= end || j >= stop) return
+                val part = align(target.subList(i, end), donor.subList(j, stop),
+                    if (ta.size >= end) ta.subList(i, end) else emptyList(),
+                    if (tb.size >= stop) tb.subList(j, stop) else emptyList())
+                part.forEachIndexed { k, dest ->
+                    result[j+k] = when {
+                        dest >= 0 -> i + dest
+                        dest < -2 -> span(i + (-2-dest)/STRIDE, (-2-dest)%STRIDE)
+                        else -> -1
+                    }
+                }
+            }
+            section(0, x, 0, y)
+            val skip = if (anchor != null) 1 else 0
+            if (skip == 1) result[y] = x
+            section(x+skip, a.size, y+skip, b.size)
+            return result
+        }
         fun groups(rows: List<String>) = rows.indices.map { start ->
             buildList {
                 var text = ""
@@ -63,6 +126,7 @@ internal object LyricAlignment {
         val y = groups(b)
         val scratch = IntArray(181)
         val grid = OrderedAlignment.blocks(a.size, b.size) { i, j, cell ->
+            if (j == 0) StudioWork.checkpoint()
             val dt = delta(i, j)
             val bonus = if (dt == null) 0 else (24 - (dt / 100).coerceAtMost(48).toInt())
             for (u in x[i].indices) for (v in y[j].indices) {
@@ -91,7 +155,7 @@ internal object LyricAlignment {
             grid.trace(latest) { i, j, targets, sources ->
                 if (sources == 1 && targets > 1) {
                     // Encode the entire matched span. Keep an indivisible translation intact.
-                    result[j] = -2 - i * 5 - targets
+                    result[j] = span(i, targets)
                 } else {
                     var prefix = 0
                     val size = y[j][sources - 1].length

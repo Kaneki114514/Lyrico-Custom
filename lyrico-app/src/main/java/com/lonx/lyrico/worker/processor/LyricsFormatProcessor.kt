@@ -49,7 +49,7 @@ class LyricsFormatProcessor(
             }
             val checkpoint = studio.checkpoint(item, tags.copy(lyrics = input.raw), config)
             val output = studio.prepare(tags, input.raw.removePrefix("\uFEFF"), config, checkpoint)
-            io.save(item, input, output)
+            io.save(item, input, output.xml)
             checkpoint.clear()
             return BatchTaskProcessResult()
         }
@@ -64,7 +64,8 @@ class LyricsFormatProcessor(
                 throw BatchTaskSkippedException("其他内嵌歌词 · 请在歌词栏核对")
             studio.checkEmbedded(song.uri, lyrics)
             val checkpoint = studio.checkpoint(item, tags, config)
-            val output = studio.prepare(tags, lyrics, config, checkpoint)
+            val prepared = studio.prepare(tags, lyrics, config, checkpoint)
+            val output = prepared.xml
             currentCoroutineContext().ensureActive()
             studio.backup(item, lyrics)
             val before = audioTagRepository.read(song.uri, AudioTagReadOptions(strict = true, readPictures = false))
@@ -77,7 +78,7 @@ class LyricsFormatProcessor(
             val checkBack = audioTagRepository.read(song.uri, AudioTagReadOptions(strict = true, readPictures = false))
             check(checkBack.lyrics == output) { "回读不一致，已保留原歌词备份" }
             checkpoint.clear()
-            return BatchTaskProcessResult()
+            return BatchTaskProcessResult(resultJson = prepared.notice)
         }
 
         val columnEdit = if (config.legacyColumnEdits.isEmpty()) null else {

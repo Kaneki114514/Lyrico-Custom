@@ -29,7 +29,7 @@ internal object FusionPipeline {
                          checkLookup: (UtaTenLookup) -> Unit = {}): Pair<TtmlStudioResult, UtaTenLookup?> {
         val title = song.title.orEmpty()
         val artist = song.artist.orEmpty()
-        val lookup = if (song.needsReadings && !tracks.translationOnly) withContext(Dispatchers.IO) {
+        val lookup = if (song.needsReadings && !tracks.translationOnly) StudioWork.request {
             resources.lookup(title, artist, song.original) {
                 ReadingSources.lookup(title, artist, client, song.sung, song.original)
             }

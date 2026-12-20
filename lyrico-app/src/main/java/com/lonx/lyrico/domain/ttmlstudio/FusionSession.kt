@@ -19,7 +19,7 @@ internal class FusionSession(sources: List<SearchSource>) {
         if (supplied != null && (!donor || StudioWork.compute { FusionCandidates.hasTranslation(supplied) }))
             return supplied
         val raw = candidates.get(song, { it.isNotEmpty() }) {
-            withContext(Dispatchers.IO) {
+            StudioWork.request {
                 withTimeout(18000L) { source.getLyricsCandidates(song).toList() }
             }
         }

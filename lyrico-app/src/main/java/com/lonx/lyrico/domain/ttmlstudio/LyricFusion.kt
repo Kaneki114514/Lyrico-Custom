@@ -49,7 +49,7 @@ internal object LyricFusion {
     internal fun splitAcross(original: String, text: String, target: List<String>, occupied: Set<Int>,
                              start: Int, end: Int): Map<Int, String>? {
         val parts = text.split(boundary).filter { it.isNotBlank() }
-        if (parts.size !in 2..4 || parts.joinToString("") != text) return null
+        if (parts.size !in 2..target.size || parts.joinToString("") != text) return null
         val key = normalize(original)
         if (key.isEmpty()) return null
         val hit = (start..end - parts.size).singleOrNull { i ->
@@ -72,8 +72,8 @@ internal object LyricFusion {
             val text = (edits[index] ?: row.translation)?.takeIf(::isTranslation) ?: return@forEachIndexed
             val dest = assigned[index] ?: mapping[index]
             if (dest < SKIP) {
-                val start = (-dest - 2) / 5
-                val count = (-dest - 2) % 5
+                val start = (-dest - 2) / LyricAlignment.STRIDE
+                val count = (-dest - 2) % LyricAlignment.STRIDE
                 if ((start until start + count).any { it in occupied }) {
                     issues += Unmatched(index, "${row.original}\n$text")
                 } else {

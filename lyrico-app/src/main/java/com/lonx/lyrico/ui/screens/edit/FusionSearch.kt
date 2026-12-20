@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lonx.lyrico.domain.ttmlstudio.StudioCache
+import com.lonx.lyrico.domain.ttmlstudio.StudioWork
 import com.lonx.lyrico.domain.ttmlstudio.FusionSession
 import com.lonx.lyrico.data.lyrics.FusionOrder
 import com.lonx.lyrico.data.plugin.PluginSourceType
@@ -107,7 +109,7 @@ internal fun FusionSearch(
     tagsOnly: Boolean, dismiss: () -> Unit, apply: (SongSearchResult?, String?, Boolean, String, String?) -> Unit,
 ) {
     val prefs = FusionOrder(LocalContext.current)
-    val scope = rememberCoroutineScope()
+    val scope = androidx.compose.runtime.key(title, artist, tracks, tagsOnly) { rememberCoroutineScope() }
     fun options(part: Part) = if (part == Part.Tags) metadata else lyrics
     val slots = remember(title, artist, tracks, tagsOnly) {
         Part.entries.map { part ->
@@ -115,7 +117,7 @@ internal fun FusionSearch(
             Slot(part, "$title $artist".trim(), order.firstOrNull().takeIf { tagsOnly == (part == Part.Tags) && (part != Part.Translation || tracks.translated) })
         }
     }
-    val cache = remember(title, artist, tracks, tagsOnly) { mutableMapOf<Pair<String, String>, Deferred<Result<List<Hit>>>>() }
+    val cache = remember(title, artist, tracks, tagsOnly) { StudioCache<Pair<String, String>, List<Hit>>(16) }
     fun search(slot: Slot, automatic: Boolean = false, page: Int = 1) {
         slot.page = page
         val region = slot.region
@@ -137,23 +139,18 @@ internal fun FusionSearch(
                     slot.source = source.id
                     val role = if (source.id == FusionCandidates.QQ && !tagsOnly) Part.Original else slot.part
                     val key = "$role/${source.id}/$region/$page" to keyword
-                    if (cache.size >= 16) cache.entries.firstOrNull { it.value.isCompleted }?.let { cache.remove(it.key) }
-                    val request = cache.getOrPut(key) {
-                        scope.async(Dispatchers.IO) {
-                            runCatching {
-                                withTimeout(if (source.id == APPLE || slot.part == Part.Translation) 26000L else 15000L) {
-                                    FusionCandidates.search(source, keyword, title, artist, region, page,
-                                        tagsOnly || source.capabilities.usesSongSearchForLyricsCandidates(),
-                                        role == Part.Translation, verifyTranslations = role == Part.Translation)
-                                }
+                    val response = runCatching {
+                        cache.get(key, { it.isNotEmpty() }) {
+                            withTimeout(if (source.id == APPLE || slot.part == Part.Translation) 26000L else 15000L) {
+                                FusionCandidates.search(source, keyword, title, artist, region, page,
+                                    tagsOnly || source.capabilities.usesSongSearchForLyricsCandidates(),
+                                    role == Part.Translation, verifyTranslations = role == Part.Translation)
                             }
                         }
                     }
-                    val response = request.await()
                     ensureActive()
                     val hits = response.getOrNull().orEmpty()
                     if (hits.isEmpty()) {
-                        cache.remove(key, request)
                         val reason = when (response.exceptionOrNull()) {
                             null -> if (slot.part == Part.Translation) "未找到可用译文" else "无结果"
                             is TimeoutCancellationException -> "超时"
@@ -172,9 +169,7 @@ internal fun FusionSearch(
                     slot.hits = hits
                     slot.status = ""
                     if ((keyword == "$title $artist".trim() || keyword == title.trim()) && title.isNotBlank() && artist.isNotBlank()) {
-                        slot.selected = hits.singleOrNull {
-                            FusionCandidates.sameSong(it.song, title, artist)
-                        }
+                        slot.selected = FusionCandidates.select(hits, title, artist)
                     }
                     if (slot.selected == null) slot.status = "请选择对应版本"
                     break
@@ -226,7 +221,7 @@ internal fun FusionSearch(
             currentCoroutineContext().ensureActive()
             plan = currentPlan
             problem = currentPlan.notice
-            preview = withContext(Dispatchers.Default) { currentPlan.applyEdits(assigned, edits) }
+            preview = StudioWork.compute { currentPlan.applyEdits(assigned, edits) }
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             problem = if (e is TimeoutCancellationException) "歌词获取超时" else e.message ?: "暂时无法合并"
@@ -243,15 +238,14 @@ internal fun FusionSearch(
         val draft = preview ?: return@LaunchedEffect
         finishing = true
         try {
-            available = withContext(Dispatchers.Default) { tracks.output(draft.xml) }
+            available = StudioWork.compute { tracks.output(draft.xml) }
             delay(180L)
-            finished = withContext(Dispatchers.Default) {
-                FusionPipeline.finish(draft, title, artist, client, resources.artwork { decodeAlbumArtwork(coverBytes) }, tracks, resources)
-            }
+            val cover = StudioWork.compute { resources.artwork { decodeAlbumArtwork(coverBytes) } }
+            finished = FusionPipeline.finish(draft, title, artist, client, cover, tracks, resources)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             problem = e.message ?: "合并失败"
-        } finally { finishing = false }
+        } finally { if (currentCoroutineContext().isActive) finishing = false }
     }
     val result = preview
     val draftXml = if (localOnly) local else finished?.xml ?: available

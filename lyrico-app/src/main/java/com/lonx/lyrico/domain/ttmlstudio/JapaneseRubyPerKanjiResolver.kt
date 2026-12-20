@@ -21,6 +21,7 @@ internal object JapaneseRubyPerKanjiResolver {
         val reference = if (kanaLine != null) alignKanaLine(lineText, kanaLine) else emptyMap()
         val offline = mutableMapOf<Int, String>()
         val wordAt = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
+        val timedWords = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
         val silentKana = mutableSetOf<Int>()
         val boundaries = mutableMapOf<Int, String>()
         val spellingDifferences = mutableMapOf<Int, String>()
@@ -67,9 +68,23 @@ internal object JapaneseRubyPerKanjiResolver {
                     if (mixed[k] == null) silentKana += at
                 }
                 val parts = exact ?: mixed ?: partitionForDisplay(entry.surface, entry.reading) ?: run {
+                    // A reading may have fewer morae than characters but still align
+                    // to the actual timed leaves. Never rewrite a timestamp or repeat kana.
+                    val stop = cursor + entry.surface.length
+                    val group = leaves.filter { it.offset in cursor until stop }
+                    val notes = if (group.size >= 2 && entry.surface.all(JapaneseScript::isRubyBase) &&
+                        group.joinToString("") { it.text } == entry.surface &&
+                        group.first().offset == cursor && group.last().offset + group.last().text.length == stop &&
+                        group.none { it.alreadyAnnotated })
+                        partitionForDisplay(entry.surface.take(group.size), entry.reading) else null
+                    if (notes != null) {
+                        group.forEach { timedWords[it.offset] = cursor to entry }
+                        group.forEachIndexed { k, leaf -> automaticByPosition[leaf.offset] = notes[k] }
+                        advance = entry.surface.length
+                    }
                     indices.forEach { boundaries[it] = "${entry.surface}（${entry.reading}）" }
                     null
-                } ?: continue
+                } ?: if (advance > 1) break else continue
                 parts.forEachIndexed { offset, reading ->
                     val at = indices[offset]
                     if (reading != null && JapaneseScript.isRubyBase(lineText[at])) {
@@ -96,6 +111,19 @@ internal object JapaneseRubyPerKanjiResolver {
         leaves.forEachIndexed { leafIndex, leaf ->
             if (!JapaneseScript.hasRubyBase(leaf.text)) return@forEachIndexed
             val leafId = "$lineKey:$leafIndex"
+            val timed = timedWords[leaf.offset]
+            if (timed != null) {
+                val id = "$leafId:word"
+                val manual = overrides[id]?.trim()
+                val note = manual ?: automaticByPosition.getValue(leaf.offset)
+                val valid = JapaneseScript.isReading(note)
+                candidates += TtmlReadingCandidate(id, lineKey, leafIndex, leaf.text, note.takeIf { valid },
+                    valid, manual = manual != null && valid, sourceLeafId = leafId, position = leaf.offset,
+                    wordStart = timed.first, word = timed.second.surface, review = manual == null,
+                    evidence = if (manual != null) "人工指定" else source, reason = boundaries[leaf.offset])
+                if (valid) readingByLeaf[leafId] = note
+                return@forEachIndexed
+            }
             // Preserve an authoritative whole-word reading when the original timed leaf
             // already spans the entire word. No invented per-character boundaries.
             val grouped = leaf.text.indices.all { i ->

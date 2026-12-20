@@ -86,6 +86,12 @@ final class OrderedAlignment {
 
     /** Preserve original LCS tie rules: identical units first, then skip target. */
     static int[] characters(String target, String source) {
+        if ((long)target.length() * source.length() > 6000000L) {
+            int[] result = new int[target.length()];
+            Arrays.fill(result, -1);
+            int matches = project(target, 0, target.length(), source, 0, source.length(), result);
+            return matches * 2L >= Math.max(target.length(), source.length()) ? result : null;
+        }
         OrderedAlignment grid = new OrderedAlignment(target.length(), source.length(), 1, false);
         grid.fill((i, j, cell) -> {
             if (target.charAt(i) == source.charAt(j)) {
@@ -98,5 +104,43 @@ final class OrderedAlignment {
         Arrays.fill(result, -1);
         grid.trace(false, (i, j, u, v) -> result[i] = j);
         return result;
+    }
+
+    // Long pages: trim common edges, then split at unique matching phrases.
+    // Uncertain gaps stay unmapped. Never allocate a whole-page quadratic grid.
+    private static int project(String a, int lo, int hi, String b, int start, int end, int[] result) {
+        int matches = 0;
+        while (lo < hi && start < end && a.charAt(lo) == b.charAt(start)) {
+            result[lo++] = start++;
+            matches++;
+        }
+        while (lo < hi && start < end && a.charAt(hi-1) == b.charAt(end-1)) {
+            result[--hi] = --end;
+            matches++;
+        }
+        if (lo == hi || start == end) return matches;
+        if ((long)(hi-lo)*(end-start) <= 6000000L) {
+            int[] local = characters(a.substring(lo, hi), b.substring(start, end));
+            if (local != null) for (int i = 0; i < local.length; i++) {
+                if (local[i] < 0) continue;
+                result[lo+i] = start + local[i];
+                matches++;
+            }
+            return matches;
+        }
+        String region = b.substring(start, end);
+        for (int k = 0; k < 33; k++) {
+            int step = (k % 2 == 0 ? k : -k-1);
+            int pivot = lo + (int)((hi-lo)*(64L+step)/128);
+            if (pivot + 12 >= hi) continue;
+            String phrase = a.substring(pivot, pivot+12);
+            int pos = region.indexOf(phrase);
+            if (pos < 0 || pos != region.lastIndexOf(phrase)) continue;
+            if (a.indexOf(phrase, lo) != pivot || a.lastIndexOf(phrase, hi-12) != pivot) continue;
+            int cut = start + pos;
+            return matches + project(a, lo, pivot, b, start, cut, result)
+                + project(a, pivot, hi, b, cut, end, result);
+        }
+        return matches;
     }
 }

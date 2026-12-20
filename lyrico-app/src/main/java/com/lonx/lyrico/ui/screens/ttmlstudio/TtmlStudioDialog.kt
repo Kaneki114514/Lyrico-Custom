@@ -55,7 +55,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.platform.LocalUriHandler
-import com.lonx.lyrico.domain.ttmlstudio.StudioDraft
 import com.lonx.lyrico.domain.ttmlstudio.TtmlDomEditor
 import com.lonx.lyrico.domain.ttmlstudio.CoverImage
 import com.lonx.lyrico.domain.ttmlstudio.JapaneseScript
@@ -65,11 +64,9 @@ import com.lonx.lyrico.domain.ttmlstudio.TtmlColorSource
 import com.lonx.lyrico.domain.ttmlstudio.TtmlQaStatus
 import com.lonx.lyrico.domain.ttmlstudio.TtmlQualityCheck
 import com.lonx.lyrico.domain.ttmlstudio.TtmlReadingCandidate
-import com.lonx.lyrico.domain.ttmlstudio.TtmlStudioEngine
 import com.lonx.lyrico.domain.ttmlstudio.TtmlStudioRequest
 import com.lonx.lyrico.domain.ttmlstudio.TtmlStudioResult
 import com.lonx.lyrico.domain.ttmlstudio.TtmlTimePrecision
-import com.lonx.lyrico.domain.ttmlstudio.UtaTenFurigana
 import com.lonx.lyrico.domain.ttmlstudio.UtaTenLookup
 import com.lonx.lyrico.domain.ttmlstudio.normalizeHex
 import com.lonx.lyrico.ui.components.button.PillButton
@@ -82,9 +79,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import org.koin.core.context.GlobalContext
 
 private data class StudioLook(
     val background: Color,
@@ -161,7 +157,7 @@ internal fun TtmlStudioDialog(
         return
     }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val scope = androidx.compose.runtime.key(rawLyrics, title, artist, coverBytes) { rememberCoroutineScope() }
     var decodedCover by remember { mutableStateOf<CoverImage?>(null) }
     var coverRequested by remember { mutableStateOf(false) }
     var searchTitle by remember(title) { mutableStateOf(title.orEmpty()) }
@@ -195,13 +191,12 @@ internal fun TtmlStudioDialog(
     var draftOriginal by remember { mutableStateOf("") }
     var draftTranslation by remember { mutableStateOf("") }
     val sourceKey = remember(rawLyrics, title, artist, coverBytes) { Any() }
+    val session = remember(sourceKey) { EditorSession(context, title, artist, coverBytes, lookupOverride) }
     LaunchedEffect(sourceKey, networkAttempt) {
         busy = true
         message = null
         if (networkAttempt == 0) {
-            val baseline = withContext(Dispatchers.Default) {
-                TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, applyColors = false))
-            }
+            val baseline = session.initial(working)
             onlineLookup = null
             decodedCover = null
             coverRequested = false
@@ -224,65 +219,20 @@ internal fun TtmlStudioDialog(
             it.foregroundHex != foregroundDraft || it.glowHex != glowDraft
         } == true
         val cachedCover = decodedCover
-        val artwork = async(Dispatchers.Default) {
-            cachedCover ?: if (auto) runCatching { decodeCoverForTtmlStudio(coverBytes) }.getOrNull() else null
-        }
-        val allLines = result?.previewLines.orEmpty().map { it.original }
-        val lines = allLines.filterIndexed { i, text -> !TtmlDomEditor.isNonSungLine(text, title, artist, i) }
-        val needKana = TtmlDomEditor.hasJapaneseVocals(allLines, title, artist) && lines.any(JapaneseScript::hasRubyBase)
-        val fresh = if (!needKana) UtaTenLookup() else if (auto && onlineLookup?.successful == true &&
-            searchTitle == title.orEmpty() && searchArtist == artist.orEmpty())
-            requireNotNull(onlineLookup) else if (lookupOverride != null) lookupOverride(lines) else try {
-            var lookup = withContext(Dispatchers.IO) {
-                // Reuse Lyrico's configured proxy/network client when the real app is running.
-                // Unit/preview compositions without Koin simply use the standalone HTTPS client.
-                val configuredClient = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull()
-                if (configuredClient != null) {
-                    UtaTenFurigana.lookup(searchTitle, searchArtist, configuredClient, lines, allLines)
-                } else {
-                    UtaTenFurigana.lookup(searchTitle, searchArtist, lines = lines, metadataLines = allLines)
-                }
-            }
-            if (!lookup.successful && searchTitle.isNotBlank() && searchArtist.isNotBlank()) {
-                val browserLookup = lookupUtaTenWithWebView(context, searchTitle, searchArtist, lines, allLines)
-                lookup = browserLookup ?: lookup.copy(error = (lookup.error ?: "联网获取失败") + "；WebView 回退也未取得")
-            }
-            if (!lookup.successful && lines.isNotEmpty()) {
-                val fallback = withContext(Dispatchers.IO) {
-                    val client = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull() ?: OkHttpClient()
-                    com.lonx.lyrico.domain.ttmlstudio.ReadingSources.alternate(searchTitle, searchArtist, client, lines)
-                }
-                if (fallback != null) lookup = fallback
-            }
-            lookup
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            UtaTenLookup(error = "读音搜索失败，可稍后重试")
-        }
+        val artwork = async { cachedCover ?: if (auto) session.artwork() else null }
+        val rows = result?.previewLines.orEmpty()
+        val needKana = com.lonx.lyrico.domain.ttmlstudio.StudioSong(title, artist, rows).needsReadings
+        val fresh = session.lookup(rows, searchTitle, searchArtist, refresh = !auto)
         val cover = artwork.await()
         decodedCover = cover
         if (cover != null) coverRequested = true
         val lookup = if (fresh.successful) fresh else onlineLookup?.takeIf { it.successful } ?: fresh
         if (needKana && !fresh.successful) message = if (lookup.successful) "刷新失败，已保留上次读音" else "未取得可靠读音，已保留原注和手动修改"
         if (auto && !coverRequested) message = listOfNotNull(message, "没有可用封面，保留原配色").joinToString(" · ")
-        val retained = readingDrafts.filter { (id, value) ->
-            value.isNotBlank() && value != automaticReadings[id]
-        }
-        val converted = withContext(Dispatchers.Default) {
-            TtmlStudioEngine.convert(
-                TtmlStudioRequest(
-                    rawLyrics = working,
-                    title = title,
-                    artist = artist,
-                    cover = cover,
-                    applyColors = coverRequested,
-                    onlineReadings = lookup.entries,
-                    bestEffortReadings = false,
-                    offlineReadingsEnabled = offline,
-                )
-            )
-        }
+        val retained = session.overrides(readingDrafts, automaticReadings)
+        val request = TtmlStudioRequest(working, title, artist, cover, applyColors = coverRequested,
+            onlineReadings = lookup.entries, offlineReadingsEnabled = offline)
+        val converted = session.convert(request)
         result = converted
         coverPalette = converted.palette
         if (!manualColors) {
@@ -293,23 +243,15 @@ internal fun TtmlStudioDialog(
         readingDrafts = automaticReadings + retained
         val changedColors = foregroundDraft != converted.palette.foregroundHex || glowDraft != converted.palette.glowHex
         if (retained.isNotEmpty() || changedColors) {
-            result = withContext(Dispatchers.Default) {
-                TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, cover,
-                    applyColors = coverRequested,
-                    offlineReadingsEnabled = offline, readingOverrides = retained, onlineReadings = lookup.entries,
-                    manualForegroundHex = if (changedColors) normalizeHex(foregroundDraft) else null,
-                    manualGlowHex = if (changedColors) normalizeHex(glowDraft) else null,
-                ))
-            }
+            result = session.convert(request.copy(readingOverrides = retained,
+                manualForegroundHex = if (changedColors) normalizeHex(foregroundDraft) else null,
+                manualGlowHex = if (changedColors) normalizeHex(glowDraft) else null))
         }
         onlineLookup = lookup
         busy = false
     }
 
-    fun currentOverrides(): Map<String, String> = readingDrafts.filter { (id, value) ->
-        val typed = value.trim()
-        typed.isNotBlank() && typed != automaticReadings[id].orEmpty()
-    }.mapValues { it.value.trim() }
+    fun currentOverrides() = session.overrides(readingDrafts, automaticReadings)
 
     fun launchConversion(
         foreground: String?,
@@ -330,23 +272,10 @@ internal fun TtmlStudioDialog(
         busy = true
         message = null
         scope.launch {
-            val converted = withContext(Dispatchers.Default) {
-                TtmlStudioEngine.convert(
-                    TtmlStudioRequest(
-                        rawLyrics = working,
-                        title = title,
-                        artist = artist,
-                        cover = decodedCover,
-                        applyColors = coverRequested,
-                        readingOverrides = overrides,
-                        manualForegroundHex = foreground,
-                        manualGlowHex = glow,
-                        onlineReadings = onlineLookup?.entries.orEmpty(),
-                        bestEffortReadings = false,
-                        offlineReadingsEnabled = offline,
-                    )
-                )
-            }
+            val converted = session.convert(TtmlStudioRequest(working, title, artist, decodedCover,
+                applyColors = coverRequested, readingOverrides = overrides,
+                manualForegroundHex = foreground, manualGlowHex = glow,
+                onlineReadings = onlineLookup?.entries.orEmpty(), offlineReadingsEnabled = offline))
             historyField = null
             result = converted
             automaticReadings = converted.readings.filterNot { it.manual }.associate { it.id to it.reading.orEmpty() }
@@ -354,11 +283,10 @@ internal fun TtmlStudioDialog(
                 item.id to (if (item.manual) submittedDrafts[item.id].orEmpty().trim() else item.reading.orEmpty())
             }
             if (onDone != null && converted.report.canExport && tracks != null) {
-                val output = withContext(Dispatchers.Default) {
-                    runCatching { tracks.output(converted.outputTtml) }
-                }
+                val output = runCatching { session.output(converted, tracks) }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 busy = false
-                output.onSuccess { onDone(converted.copy(outputTtml = it)) }
+                output.onSuccess { onDone(it) }
                     .onFailure { message = "无法应用歌词设置，已保留草稿" }
             } else { busy = false; onDone?.invoke(converted) }
         }
@@ -427,19 +355,11 @@ internal fun TtmlStudioDialog(
         busy = true
         message = null
         scope.launch {
-            var lookup = withContext(Dispatchers.IO) {
-                val configured = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull()
-                if (configured != null) UtaTenFurigana.lookupUrl(url, configured, title.orEmpty(), artist.orEmpty()) else UtaTenFurigana.lookupUrl(url, title = title.orEmpty(), artist = artist.orEmpty())
-            }
-            if (!lookup.successful) {
-                lookupUtaTenFromUrlWithWebView(context, url, title.orEmpty(), artist.orEmpty())?.let { lookup = it }
-            }
-            lookup = UtaTenFurigana.verify(lookup, result?.previewLines.orEmpty().map { it.original }.filterIndexed { i, text -> !TtmlDomEditor.isNonSungLine(text, title, artist, i) })
+            val lookup = session.lookup(result?.previewLines.orEmpty(), title.orEmpty(), artist.orEmpty(), true, url)
             if (lookup.successful) {
                 onlineLookup = lookup
-                val baseline = withContext(Dispatchers.Default) {
-                    TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, decodedCover, onlineReadings = lookup.entries, applyColors = coverRequested))
-                }
+                val baseline = session.convert(TtmlStudioRequest(working, title, artist, decodedCover,
+                    onlineReadings = lookup.entries, applyColors = coverRequested))
                 val edits = currentOverrides()
                 automaticReadings = baseline.readings.associate { it.id to it.reading.orEmpty() }
                 readingDrafts = automaticReadings + edits
@@ -673,13 +593,10 @@ internal fun TtmlStudioDialog(
                                                 busy = true
                                                 val edits = currentOverrides()
                                                 scope.launch {
-                                                    val saved = withContext(Dispatchers.Default) {
-                                                        runCatching {
-                                                            val base = TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, applyColors = false))
-                                                            require(base.report.canExport) { "原文件检查未通过" }
-                                                            StudioDraft.edit(base.outputTtml, line, draftOriginal, draftTranslation)
-                                                        }
+                                                    val saved = runCatching {
+                                                        session.edit(working, line, draftOriginal, draftTranslation)
                                                     }
+                                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                                     busy = false
                                                     saved.onSuccess { xml ->
                                                         if (undo.size >= 12) undo.removeAt(0)
@@ -754,8 +671,8 @@ internal fun TtmlStudioDialog(
                                 coverRequested = true
                                 scope.launch {
                                     busy = true
-                                    decodedCover = withContext(Dispatchers.Default) { decodeCoverForTtmlStudio(coverBytes) }
-                                    val palette = withContext(Dispatchers.Default) { TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, decodedCover)).palette }
+                                    decodedCover = session.artwork()
+                                    val palette = session.palette(decodedCover)
                                     coverPalette = palette
                                     foregroundDraft = palette.foregroundHex
                                     glowDraft = palette.glowHex
@@ -909,15 +826,16 @@ private fun WordEditor(row: List<TtmlReadingCandidate>, drafts: Map<String, Stri
         val groups = mutableListOf<MutableList<TtmlReadingCandidate>>()
         for (c in row) {
             val prev = groups.lastOrNull()?.lastOrNull()
-            if (prev == null || prev.position + prev.base.length != c.position) groups.add(mutableListOf())
+            if (prev == null || prev.position + prev.base.length != c.position ||
+                prev.wordStart != c.wordStart) groups.add(mutableListOf())
             groups.last().add(c)
         }
-        groups.filter { it.size > 1 && it.all { c -> c.base.length == 1 } }
+        groups.filter { it.size > 1 && it.all { c -> c.base.all(JapaneseScript::isRubyBase) } }
     }
     for (group in runs) {
         val word = group.joinToString("") { it.base }
         var input by remember(group, drafts) { mutableStateOf(group.joinToString("") { drafts[it.id].orEmpty() }) }
-        val pieces = JapaneseRubyPerKanjiResolver.partitionForDisplay(word, input.trim())
+        val pieces = JapaneseRubyPerKanjiResolver.partitionForDisplay(word.take(group.size), input.trim())
         OutlinedTextField(input, { input = it }, label = { Text("整词读音 · $word") }, singleLine = true,
             enabled = enabled, modifier = Modifier.fillMaxWidth())
         val single = group.map { it.sourceLeafId }.distinct().size == 1 && group.first().id.endsWith(":k0") &&
@@ -982,7 +900,10 @@ private fun glyphs(text: String, row: List<TtmlReadingCandidate>, drafts: Map<St
         }
         var end = (i + first.base.length).coerceAtMost(text.length)
         if (first.wordStart == i && first.word != null) {
-            while (end < text.length && indexed[end]?.wordStart == i) end++
+            while (end < text.length) {
+                val next = indexed[end]?.takeIf { it.wordStart == i && it.base.isNotEmpty() } ?: break
+                end = (end + next.base.length).coerceAtMost(text.length)
+            }
         }
         val members = (i until end).mapNotNull { indexed[it] }
         val note = members.joinToString("") {
@@ -997,7 +918,8 @@ private fun glyphs(text: String, row: List<TtmlReadingCandidate>, drafts: Map<St
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RubyLine(line: TtmlPreviewLine, row: List<TtmlReadingCandidate>, drafts: Map<String, String>, palette: LyricColorPalette) {
-    if (line.runs.isNotEmpty() && row.all { it.resolved && drafts.getOrDefault(it.id, it.reading.orEmpty()) == it.reading }) {
+    val grouped = row.any { it.wordStart >= 0 && it.wordStart != it.position }
+    if (!grouped && line.runs.isNotEmpty() && line.runs.none { it.color != null && !it.color.equals(palette.foregroundHex, true) } && row.all { it.resolved && drafts.getOrDefault(it.id, it.reading.orEmpty()) == it.reading }) {
         com.lonx.lyrico.ui.screens.edit.StyledDraftLine(line, Color.White, true)
         return
     }

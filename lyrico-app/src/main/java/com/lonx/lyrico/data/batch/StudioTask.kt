@@ -11,7 +11,7 @@ internal fun BatchTaskEntity.isStudioTask(): Boolean =
     }.getOrDefault(false)
 
 internal fun BatchTaskItemEntity.studioGroup(): String = when (status) {
-    BatchTaskStatus.SUCCEEDED -> "已写入并回读"
+    BatchTaskStatus.SUCCEEDED -> if (resultJson?.startsWith("部分完成 · ") == true) "部分完成 · 已写入并回读" else "已写入并回读"
     BatchTaskStatus.FAILED -> "处理失败"
     BatchTaskStatus.SKIPPED -> resultJson?.substringBefore(" · ")?.takeIf { it.isNotBlank() } ?: "其他跳过"
     BatchTaskStatus.RUNNING -> "处理中"
