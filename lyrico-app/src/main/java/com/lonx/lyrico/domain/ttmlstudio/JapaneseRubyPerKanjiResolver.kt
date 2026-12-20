@@ -75,7 +75,7 @@ internal object JapaneseRubyPerKanjiResolver {
                     val notes = if (group.size >= 2 && entry.surface.all(JapaneseScript::isRubyBase) &&
                         group.joinToString("") { it.text } == entry.surface &&
                         group.first().offset == cursor && group.last().offset + group.last().text.length == stop &&
-                        group.none { it.alreadyAnnotated })
+                        group.all { it.text.isNotEmpty() })
                         partitionForDisplay(entry.surface.take(group.size), entry.reading) else null
                     if (notes != null) {
                         group.forEach { timedWords[it.offset] = cursor to entry }
@@ -119,7 +119,7 @@ internal object JapaneseRubyPerKanjiResolver {
                 val valid = JapaneseScript.isReading(note)
                 candidates += TtmlReadingCandidate(id, lineKey, leafIndex, leaf.text, note.takeIf { valid },
                     valid, manual = manual != null && valid, sourceLeafId = leafId, position = leaf.offset,
-                    wordStart = timed.first, word = timed.second.surface, review = manual == null,
+                    wordStart = timed.first, word = timed.second.surface, review = manual == null && source != "UtaTen",
                     evidence = if (manual != null) "人工指定" else source, reason = boundaries[leaf.offset])
                 if (valid) readingByLeaf[leafId] = note
                 return@forEachIndexed
@@ -133,8 +133,14 @@ internal object JapaneseRubyPerKanjiResolver {
                     ch in "ヶヵケカがか" && i > 0 && i < leaf.text.lastIndex &&
                         JapaneseScript.isRubyBase(leaf.text[i - 1]) && JapaneseScript.isRubyBase(leaf.text[i + 1])
             }
+            val stored = leaf.existingReading?.takeIf(JapaneseScript::isReading)
+            val mapped = leaf.text.indices.any { leaf.offset + it in automaticByPosition }
+            val restoreWord = grouped && !mapped && stored != null && leaf.text.length > 1 &&
+                leaf.text.all(JapaneseScript::isRubyBase) && local[leaf.offset] == null &&
+                entries[leaf.text.first()].orEmpty().none { it.surface == leaf.text }
             val whole = if (grouped && leaf.text.length > 1 && leaf.text.all(JapaneseScript::isRubyBase) &&
                 "$leafId:word" in overrides) JapaneseReadingEntry(leaf.text, overrides.getValue("$leafId:word"))
+            else if (restoreWord) JapaneseReadingEntry(leaf.text, requireNotNull(stored))
             else if (grouped) {
                 if (onlineEntries is UtaTenPageReadings) local[leaf.offset]?.takeIf { it.surface.length == leaf.text.length }
                 else onlineEntries.filter { it.surface == leaf.text }.distinctBy { it.reading }.singleOrNull()
@@ -151,8 +157,8 @@ internal object JapaneseRubyPerKanjiResolver {
                 val valid = JapaneseScript.isReading(reading)
                 candidates += TtmlReadingCandidate(id, lineKey, leafIndex, leaf.text,
                     reading.takeIf { valid }, valid, manual = override != null && valid,
-                    sourceLeafId = leafId, position = leaf.offset, evidence = if (override != null) "人工指定" else source,
-                    review = override == null && (source != "UtaTen" || leaf.offset in spellingDifferences || leaf.existingReading?.let { it != reading } == true),
+                    sourceLeafId = leafId, position = leaf.offset, evidence = if (override != null) "人工指定" else if (restoreWord) "已保存注音" else source,
+                    review = override == null && !restoreWord && (source != "UtaTen" || leaf.offset in spellingDifferences),
                     reason = spellingDifferences[leaf.offset].takeIf { override == null },
                     word = leaf.text, wordStart = leaf.offset)
                 if (valid) readingByLeaf[leafId] = reading
@@ -160,11 +166,16 @@ internal object JapaneseRubyPerKanjiResolver {
             }
             val outputReading = StringBuilder()
             var complete = true
-            val existingSegments = if (leaf.alreadyAnnotated && leaf.existingReading != null &&
-                leaf.text.all(JapaneseScript::isRubyBase)) {
-                KanjiFallbackReading.segmentWord(leaf.text, leaf.existingReading)
-                    ?: partitionForDisplay(leaf.text, leaf.existingReading)
-            } else null
+            // Saved TTML frequently times a kanji and its okurigana as one base.
+            // Extract only the Han portion for editing and keep the original note on reopen.
+            val savedEntry = stored?.let { JapaneseReadingEntry(leaf.text, it) }
+            val existingSegments = savedEntry?.let { entry ->
+                alignEntry(entry) ?: partitionForDisplay(entry.surface, entry.reading)
+                    ?: SongReadingAlignment.mixedParts(entry)?.also {
+                        if (!mapped) leaf.text.indices.filter { k -> JapaneseScript.isKana(leaf.text[k]) }
+                            .forEach { k -> silentKana += leaf.offset + k }
+                    }
+            }
 
             leaf.text.forEachIndexed { charIndex, ch ->
                 when {
@@ -177,7 +188,8 @@ internal object JapaneseRubyPerKanjiResolver {
                                 leaf.existingReading?.takeIf(JapaneseScript::isReading) else null
                         val sidecar = reference[pos]
                         val automatic = online ?: original ?: sidecar ?: offline[pos]
-                        val conflict = listOfNotNull(online, sidecar, original)
+                        val authoritative = online != null && source == "UtaTen"
+                        val conflict = !authoritative && listOfNotNull(online, sidecar, original)
                             .map { it.map(JapaneseScript::hiragana) }.distinct().size > 1
                         val override = overrides[id]?.trim()
                         val manual = override?.takeIf(JapaneseScript::isReading)
@@ -194,7 +206,7 @@ internal object JapaneseRubyPerKanjiResolver {
                             reason = when {
                                 override != null && manual == null -> "手动读音必须仅包含假名"
                                 pos in spellingDifferences -> spellingDifferences[pos]
-                                pos in boundaries -> "网页整词 ${boundaries[pos]} · 请核对逐字分配"
+                                pos in boundaries && !authoritative -> "网页整词 ${boundaries[pos]} · 请核对逐字分配"
                                 reading == null -> (onlineEntries as? UtaTenPageReadings)?.evidenceAt(lineText, pos)
                                     ?: "未能定位可靠读音，请核对来源或手动填写"
                                 else -> null
@@ -205,14 +217,15 @@ internal object JapaneseRubyPerKanjiResolver {
                             originalReading = original,
                             wordStart = wordAt[pos]?.first ?: -1,
                             word = wordAt[pos]?.second?.surface,
-                            review = manual == null && (conflict || online == null || pos in boundaries || source != "UtaTen"),
+                            review = manual == null && (conflict || pos in spellingDifferences ||
+                                !authoritative && (original == null || online != null || onlineEntries.isNotEmpty())),
                             evidence = when {
                                 manual != null -> "人工指定"
                                 online != null && sidecar != null && !conflict -> "网页与音译一致"
                                 online != null -> source
                                 original == null && sidecar != null -> "文件音译 · 待核对"
                                 original == null && offline[pos] != null -> "离线词典 · 待核对"
-                                original != null -> "原有注音 · 未核对"
+                                original != null -> "已保存注音"
                                 else -> "缺少可靠读音"
                             } + if (manual == null && conflict) listOfNotNull(
                                 original?.let { "原注 $it" }, sidecar?.let { "音译 $it" }
@@ -226,7 +239,9 @@ internal object JapaneseRubyPerKanjiResolver {
                     else -> Unit
                 }
             }
-            if (complete && outputReading.isNotEmpty() && JapaneseScript.isReading(outputReading.toString())) {
+            if (!mapped && stored != null && !hasIndividualEdit) {
+                readingByLeaf[leafId] = stored
+            } else if (complete && outputReading.isNotEmpty() && JapaneseScript.isReading(outputReading.toString())) {
                 readingByLeaf[leafId] = outputReading.toString()
             }
         }

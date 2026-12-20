@@ -36,7 +36,12 @@ internal class EditorSession(
 
     suspend fun initial(raw: String): TtmlStudioResult {
         base?.takeIf { it.first == raw }?.let { return it.second }
-        val result = convert(TtmlStudioRequest(raw, title, artist, applyColors = false))
+        val parsed = convert(TtmlStudioRequest(raw, title, artist, applyColors = false))
+        val runs = parsed.previewLines.asSequence().flatMap { it.runs.asSequence() }
+        val foreground = runs.firstNotNullOfOrNull { normalizeHex(it.color) }
+        val glow = runs.firstNotNullOfOrNull { normalizeHex(it.noteColor) }
+        val result = if (foreground == null) parsed else parsed.copy(palette = parsed.palette.copy(
+            foregroundHex = foreground, glowHex = glow ?: foreground, source = TtmlColorSource.MANUAL))
         if (result.report.canExport) base = raw to result
         return result
     }
@@ -72,8 +77,7 @@ internal class EditorSession(
                     found = lookupUtaTenWithWebView(context, name, singer, song.sung, song.original) ?: primary
                 }
                 if (url != null) UtaTenFurigana.verify(found, song.sung)
-                else if (found.successful || song.sung.isEmpty()) found
-                else StudioWork.request { ReadingSources.alternate(name, singer, client, song.sung) } ?: found
+                else found
             }
         } catch (e: CancellationException) {
             throw e
@@ -88,4 +92,17 @@ internal class EditorSession(
 
     suspend fun output(result: TtmlStudioResult, tracks: StudioTracks) =
         StudioWork.compute { result.copy(outputTtml = tracks.output(result.outputTtml)) }
+}
+
+
+// Kept by the parent editing screen, never shared across songs or written to the audio file.
+internal class StudioResume {
+    var saved: Snapshot? = null
+    data class Snapshot(
+        val input: String, val working: String, val result: TtmlStudioResult,
+        val lookup: UtaTenLookup?, val cover: CoverImage?, val colored: Boolean,
+        val originalPalette: LyricColorPalette?, val foreground: String, val glow: String,
+        val drafts: Map<String, String>, val automatic: Map<String, String>,
+        val offline: Boolean, val selected: String?, val original: String, val translation: String,
+    )
 }

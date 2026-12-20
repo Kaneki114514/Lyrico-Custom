@@ -43,20 +43,47 @@ internal object LyricFusion {
         return Plan(target.outputTtml, target.previewLines, rows, vocals, mapping)
     }
 
-    // Split only at punctuation already present in the translation. Keep each character,
-    // including the punctuation. One unambiguous contiguous original must match exactly.
+    // Split only inside an already aligned range. Prefer explicit clause breaks,
+    // then CJK phrase spacing. Never cut a Chinese word at an arbitrary character.
     private val boundary = Regex("""(?<=[，。！？；、!?;])|(?<=[,.])(?=\s)|(?<=\n)""")
+    private val phraseSpace = Regex("""[\s\p{Z}]+""")
+    private val connector = Regex("""(?=但是|可是|然而|所以|因为|如果|就算|即使|在我们|在你们|在他们|而我|而你)""")
+
+    private fun clauses(text: String, count: Int): List<String>? {
+        if (count < 2) return null
+        fun valid(parts: List<String>): Boolean = parts.size == count &&
+            parts.all { it.any(Char::isLetterOrDigit) } &&
+            parts.joinToString("").filterNot { it.isWhitespace() } == text.filterNot { it.isWhitespace() }
+        val parts = text.split(boundary).filter(String::isNotBlank)
+        if (valid(parts)) return parts
+        if (!JapaneseScript.containsHan(text)) return null
+        val phrases = text.trim().split(phraseSpace)
+        if (valid(phrases)) return phrases
+        val linked = text.split(connector).filter(String::isNotBlank)
+        if (valid(linked) && linked.all { it.trim().length >= 2 }) return linked
+        return null
+    }
+
     internal fun splitAcross(original: String, text: String, target: List<String>, occupied: Set<Int>,
                              start: Int, end: Int): Map<Int, String>? {
-        val parts = text.split(boundary).filter { it.isNotBlank() }
-        if (parts.size !in 2..target.size || parts.joinToString("") != text) return null
         val key = normalize(original)
         if (key.isEmpty()) return null
-        val hit = (start..end - parts.size).singleOrNull { i ->
-            (i until i + parts.size).all { it !in occupied && target[it].isNotEmpty() } &&
-                target.subList(i, i + parts.size).joinToString("") == key
-        } ?: return null
-        return parts.indices.associate { hit + it to parts[it] }
+        var hit: Map<Int, String>? = null
+        for (i in start until end - 1) {
+            var length = 0
+            for (j in i until end) {
+                val part = target[j]
+                if (j in occupied || part.isEmpty() || !key.startsWith(part, length)) break
+                length += part.length
+                if (length == key.length) {
+                    val pieces = clauses(text, j - i + 1) ?: break
+                    if (hit != null) return null
+                    hit = pieces.indices.associate { i + it to pieces[it] }
+                    break
+                }
+            }
+        }
+        return hit
     }
 
     private fun merge(plan: Plan, assigned: Map<Int, Int>, edits: Map<Int, String>): Preview {
@@ -77,8 +104,8 @@ internal object LyricFusion {
                 if ((start until start + count).any { it in occupied }) {
                     issues += Unmatched(index, "${row.original}\n$text")
                 } else {
-                    val pieces = text.split(boundary).filter(String::isNotBlank)
-                    if (pieces.size == count && pieces.joinToString("") == text)
+                    val pieces = clauses(text, count)
+                    if (pieces != null)
                         pieces.forEachIndexed { k, part -> additions.getOrPut(start + k) { mutableListOf() }.add(part) }
                     else additions.getOrPut(start) { mutableListOf() }.add(text)
                     occupied.addAll(start until start + count)
@@ -90,7 +117,19 @@ internal object LyricFusion {
                     issues += Unmatched(index, "${row.original}\n$text")
                     return@forEachIndexed
                 }
-                additions.getOrPut(dest) { mutableListOf() }.add(text)
+                // Some QQ versions already split the original but attach both
+                // translated phrases to the first timestamp, leaving the second empty.
+                val next = index + 1
+                val pair = if (index !in assigned && next !in assigned && mapping.getOrNull(next) == dest + 1 &&
+                    dest + 1 in target.indices && !isTranslation(rows[next].translation.orEmpty()) &&
+                    !isTranslation(target[dest+1].translation.orEmpty()) && previous == null &&
+                    normalized[dest].isNotEmpty() && normalized[dest+1].isNotEmpty() &&
+                    normalize(vocals[index]) == normalized[dest] && normalize(vocals[next]) == normalized[dest+1] &&
+                    mapping.getOrNull(next+1) != dest+1 && dest+1 !in assigned.values &&
+                    dest+1 !in additions && dest !in additions && JapaneseScript.containsHan(text) &&
+                    phraseSpace.containsMatchIn(text.trim())) clauses(text, 2) else null
+                if (pair == null) additions.getOrPut(dest) { mutableListOf() }.add(text)
+                else pair.forEachIndexed { k, part -> additions.getOrPut(dest + k) { mutableListOf() }.add(part) }
             } else {
                 val start = (index - 1 downTo 0).firstOrNull { mapping[it] >= 0 }?.let { mapping[it] + 1 } ?: 0
                 val end = (index + 1 until rows.size).firstOrNull { mapping[it] >= 0 }?.let { mapping[it] } ?: target.size

@@ -1059,9 +1059,16 @@ fun EditMetadataScreen(
             }
         )
     }
+    val studioResume = remember(songFileUri, editingTagData?.title, editingTagData?.artist, tracks,
+        editingTagData?.pictures?.frontCoverOrFallback()?.data) {
+        com.lonx.lyrico.ui.screens.ttmlstudio.StudioResume()
+    }
+    androidx.compose.runtime.LaunchedEffect(raw, studioResume) {
+        if (studioResume.saved?.input != raw) studioResume.saved = null
+    }
     if (showTtmlStudio && tracks != null) {
         TtmlStudioDialog(
-            tracks = tracks, initialLineKey = focusLyricKey,
+            tracks = tracks, initialLineKey = focusLyricKey, resume = studioResume,
             rawLyrics = editingTagData?.lyrics.orEmpty(),
             title = editingTagData?.title,
             artist = editingTagData?.artist,

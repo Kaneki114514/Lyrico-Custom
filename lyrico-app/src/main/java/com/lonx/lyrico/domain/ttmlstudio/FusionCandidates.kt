@@ -28,6 +28,7 @@ internal object FusionCandidates {
         val name = title.trim()
         val singer = artist.trim()
         if (q.isBlank()) return emptyList()
+        if (name.isBlank()) return listOf(q)
         if (q != name && q != "$name $singer".trim()) return listOf(q)
         val plain = Normalizer.normalize(name, Normalizer.Form.NFKC)
             .replace(Regex("""\s*[（(][^()（）]*[）)]\s*$"""), "").trim()
@@ -65,7 +66,7 @@ internal object FusionCandidates {
                         else {
                             val combined = "$title $artist".trim()
                             val seed = SongSearchResult("", source.id, source.name,
-                                if (query == combined) title else query,
+                                if (query == combined && title.isNotBlank()) title else query,
                                 if (query == title && query != combined && probe) "" else artist)
                             source.getLyricsCandidates(seed, page = page).map { FusionHit(it.song, it.lyrics) }
                         }

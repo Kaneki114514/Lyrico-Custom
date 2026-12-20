@@ -40,8 +40,10 @@ private enum class Part(val label: String, val preferred: String) {
 
 
 
-private class Slot(val part: Part, keyword: String, initial: String?) {
-    var query by mutableStateOf(keyword)
+private class Slot(val part: Part, title: String, artist: String, initial: String?) {
+    var name by mutableStateOf(title)
+    var singer by mutableStateOf(artist)
+    val query get() = name.trim() to singer.trim()
     var source by mutableStateOf(initial)
     var hits by mutableStateOf<List<Hit>>(emptyList())
     var selected by mutableStateOf<Hit?>(null)
@@ -114,15 +116,16 @@ internal fun FusionSearch(
     val slots = remember(title, artist, tracks, tagsOnly) {
         Part.entries.map { part ->
             val order = prefs.read(part.name, part.preferred)
-            Slot(part, "$title $artist".trim(), order.firstOrNull().takeIf { tagsOnly == (part == Part.Tags) && (part != Part.Translation || tracks.translated) })
+            Slot(part, title, artist, order.firstOrNull().takeIf { tagsOnly == (part == Part.Tags) && (part != Part.Translation || tracks.translated) })
         }
     }
-    val cache = remember(title, artist, tracks, tagsOnly) { StudioCache<Pair<String, String>, List<Hit>>(16) }
+    val cache = remember(title, artist, tracks, tagsOnly) { StudioCache<Triple<String, String, String>, List<Hit>>(16) }
     fun search(slot: Slot, automatic: Boolean = false, page: Int = 1) {
         slot.page = page
         val region = slot.region
         slot.reset()
-        val keyword = slot.query.trim().takeIf { it.isNotEmpty() } ?: return
+        val (queryTitle, queryArtist) = slot.query
+        val keyword = "$queryTitle $queryArtist".trim().takeIf { it.isNotEmpty() } ?: return
         val ids = if (automatic) prefs.read(slot.part.name, slot.part.preferred) else listOfNotNull(slot.source)
         val chain = ids.mapNotNull { id -> options(slot.part).firstOrNull { it.id == id } }
         if (chain.isEmpty()) {
@@ -138,11 +141,11 @@ internal fun FusionSearch(
                     ensureActive()
                     slot.source = source.id
                     val role = if (source.id == FusionCandidates.QQ && !tagsOnly) Part.Original else slot.part
-                    val key = "$role/${source.id}/$region/$page" to keyword
+                    val key = Triple("$role/${source.id}/$region/$page", queryTitle, queryArtist)
                     val response = runCatching {
                         cache.get(key, { it.isNotEmpty() }) {
                             withTimeout(if (source.id == APPLE || slot.part == Part.Translation) 26000L else 15000L) {
-                                FusionCandidates.search(source, keyword, title, artist, region, page,
+                                FusionCandidates.search(source, keyword, queryTitle, queryArtist, region, page,
                                     tagsOnly || source.capabilities.usesSongSearchForLyricsCandidates(),
                                     role == Part.Translation, verifyTranslations = role == Part.Translation)
                             }
@@ -161,15 +164,15 @@ internal fun FusionSearch(
                         continue
                     }
                     if (automatic && slot.part == Part.Translation && hits.none {
-                            FusionCandidates.sameSong(it.song, title, artist)
+                            FusionCandidates.sameSong(it.song, queryTitle, queryArtist)
                         }) {
                         if (fallback == null) fallback = source.id to hits
                         continue
                     }
                     slot.hits = hits
                     slot.status = ""
-                    if ((keyword == "$title $artist".trim() || keyword == title.trim()) && title.isNotBlank() && artist.isNotBlank()) {
-                        slot.selected = FusionCandidates.select(hits, title, artist)
+                    if (queryTitle.isNotBlank() && queryArtist.isNotBlank()) {
+                        slot.selected = FusionCandidates.select(hits, queryTitle, queryArtist)
                     }
                     if (slot.selected == null) slot.status = "请选择对应版本"
                     break
@@ -192,7 +195,7 @@ internal fun FusionSearch(
     val original = slots[1].selected.takeIf { slots[1].enabled }
     val right = slots[2]
     val follow = original != null && right.enabled && !right.explicitVersion &&
-        right.source == original.song.pluginId && right.query.trim() == slots[1].query.trim() &&
+        right.source == original.song.pluginId && right.query == slots[1].query &&
         right.region == slots[1].region && right.page == slots[1].page
     val translation = if (follow) original else right.selected.takeIf { right.enabled }
     val localOnly = !tagsOnly && !slots[1].enabled && !right.enabled && local.isNotBlank()
@@ -317,9 +320,13 @@ internal fun FusionSearch(
                                     }
                                 } else if (slot.enabled) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedTextField(slot.query, { slot.reset(); slot.query = it }, Modifier.weight(1f),
-                                            label = { Text("歌名或歌手") }, maxLines = 2)
-                                        TextButton(onClick = { search(slot) }, enabled = !slot.busy) { Text("搜索") }
+                                        OutlinedTextField(slot.name, { slot.reset(); slot.name = it }, Modifier.weight(1.25f),
+                                            label = { Text("歌名") }, singleLine = true)
+                                        Spacer(Modifier.width(6.dp))
+                                        OutlinedTextField(slot.singer, { slot.reset(); slot.singer = it }, Modifier.weight(1f),
+                                            label = { Text("歌手") }, singleLine = true)
+                                        TextButton(onClick = { search(slot) }, enabled = !slot.busy &&
+                                            (slot.name.isNotBlank() || slot.singer.isNotBlank())) { Text("搜索") }
                                     }
                                     val regions = choices.firstOrNull { it.id == slot.source }?.storefronts().orEmpty()
                                     if (regions.isNotEmpty()) {

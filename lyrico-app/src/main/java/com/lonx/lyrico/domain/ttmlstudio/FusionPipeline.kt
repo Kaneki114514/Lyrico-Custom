@@ -31,7 +31,7 @@ internal object FusionPipeline {
         val artist = song.artist.orEmpty()
         val lookup = if (song.needsReadings && !tracks.translationOnly) StudioWork.request {
             resources.lookup(title, artist, song.original) {
-                ReadingSources.lookup(title, artist, client, song.sung, song.original)
+                UtaTenFurigana.lookup(title, artist, client, song.sung, song.original)
             }
         } else null
         currentCoroutineContext().ensureActive()

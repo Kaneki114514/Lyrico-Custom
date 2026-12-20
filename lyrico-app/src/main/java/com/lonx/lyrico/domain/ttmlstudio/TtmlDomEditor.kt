@@ -131,7 +131,6 @@ internal object TtmlDomEditor {
                 // Keep the styled outer span and its original timed child.
                 for (ruby in canonicalRubies) {
                     val base = ruby.container.childElements().singleOrNull { it.isRuby("base") } ?: continue
-                    if (beginEnd(base) == null) continue
                     ruby.container.removeChild(ruby.note)
                     ruby.container.removeAttributeNS(StudioNames.TTS, "ruby")
                     base.removeAttributeNS(StudioNames.TTS, "ruby")
@@ -151,7 +150,7 @@ internal object TtmlDomEditor {
             }
 
             val start = sourceOffsets[paragraphIndex]
-            val kana = if (offlineReadingsEnabled || onlineReadings.isNotEmpty()) kanaLines[lineKey] else null
+            val kana = if (offlineReadingsEnabled && onlineReadings.isEmpty()) kanaLines[lineKey] else null
             val resolution = cache.resolve(lineKey, collected.surface, leaves, kana, start,
                 offlineReadingsEnabled, bestEffortReadings) {
                 JapaneseRubyPerKanjiResolver.resolve(lineKey, collected.surface, leaves, readingOverrides,
@@ -309,6 +308,7 @@ internal object TtmlDomEditor {
         }
         newBase.textContent = baseText
         val newNote = document.createElementNS(StudioNames.TTML, "span")
+        annotations.firstOrNull()?.attributeLocal(StudioNames.TTS, "color")?.let { newNote.setTts("color", it) }
         newNote.setTts("ruby", "text")
         newNote.setAttribute("style", StudioNames.RUBY_STYLE_ID)
         newNote.textContent = reading
@@ -418,7 +418,7 @@ internal object TtmlDomEditor {
         java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC), ""))
 
     private val credits = Regex(
-        """^(?:[©℗]|(?:制作人|製作人|制作统筹|制作統括|制作|監製|监制|混音|母带|录音|吉他|贝斯|和声|出品|发行|企划|编写|翻译|翻訳|原唱|歌手|歌名|专辑|作詞作曲|作词作曲|プロデュース|プロデューサー|編曲者|作曲者|作詞者|produced|written|mixed|mastered|arranged|composed|lyrics|music|producer|artist|title|album|copyright|vocal|作詞|作曲|編曲|作词|编曲)(?:\s*[:：／/・|｜-]|\s+by\s+|\s{2,}))""",
+        """^(?:[©℗]|(?:乐曲协力|樂曲協力|楽曲協力|楽曲制作|乐曲制作|樂曲製作|制作协力|制作協力|製作協力|制作协助|音乐制作|音楽制作|音乐监制|音乐总监|音乐制作人|音楽プロデューサー|制作担当|制作公司|制作团队|制作助理|製作|制作人|製作人|制作统筹|制作統括|制作|監製|监制|混音|母带|录音|吉他|贝斯|和声|出品|发行|企划|编写|翻译|翻訳|原唱|歌手|歌名|专辑|作詞作曲|作词作曲|プロデュース|プロデューサー|編曲者|作曲者|作詞者|produced|written|mixed|mastered|arranged|composed|lyrics|music|producer|artist|title|album|copyright|vocal|作詞|作曲|編曲|作词|编曲)(?:\s*[:：／/・|｜-]|\s+by\s+|\s{2,}))""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -428,7 +428,7 @@ internal object TtmlDomEditor {
         artist: String?,
         paragraphIndex: Int = 0,
     ): Boolean {
-        val normalized = line.trim()
+        val normalized = line.trim().trimStart('\uFEFF', '\u200B').trimStart()
         if (normalized.isEmpty() || credits.containsMatchIn(normalized.trimStart('【', '[', '(', '（', ' '))) return true
         val t = title?.trim().orEmpty()
         val a = artist?.trim().orEmpty()
