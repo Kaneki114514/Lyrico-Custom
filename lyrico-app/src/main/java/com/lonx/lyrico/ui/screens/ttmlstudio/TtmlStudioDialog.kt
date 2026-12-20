@@ -222,13 +222,13 @@ internal fun TtmlStudioDialog(
                 // Unit/preview compositions without Koin simply use the standalone HTTPS client.
                 val configuredClient = runCatching { GlobalContext.get().get<OkHttpClient>() }.getOrNull()
                 if (configuredClient != null) {
-                    UtaTenFurigana.lookup(searchTitle, searchArtist, configuredClient, lines)
+                    UtaTenFurigana.lookup(searchTitle, searchArtist, configuredClient, lines, allLines)
                 } else {
-                    UtaTenFurigana.lookup(searchTitle, searchArtist, lines = lines)
+                    UtaTenFurigana.lookup(searchTitle, searchArtist, lines = lines, metadataLines = allLines)
                 }
             }
             if (!lookup.successful && searchTitle.isNotBlank() && searchArtist.isNotBlank()) {
-                val browserLookup = lookupUtaTenWithWebView(context, searchTitle, searchArtist, lines)
+                val browserLookup = lookupUtaTenWithWebView(context, searchTitle, searchArtist, lines, allLines)
                 lookup = browserLookup ?: lookup.copy(error = (lookup.error ?: "联网获取失败") + "；WebView 回退也未取得")
             }
             if (!lookup.successful && lines.isNotEmpty()) {

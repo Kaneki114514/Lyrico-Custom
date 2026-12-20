@@ -57,7 +57,7 @@ object UtaTenFurigana {
     }
 
     fun lookup(title: String, artist: String, client: OkHttpClient = http,
-               lines: List<String> = emptyList()): UtaTenLookup {
+               lines: List<String> = emptyList(), metadataLines: List<String> = emptyList()): UtaTenLookup {
         val t = title.trim()
         val a = artist.trim()
         if (t.isEmpty() && a.isEmpty()) return UtaTenLookup(error = "缺少歌名和歌手")
@@ -65,7 +65,7 @@ object UtaTenFurigana {
         var best: UtaTenLookup? = null
         var rejected: UtaTenLookup? = null
         val failure = "未找到与这首歌匹配的注音"
-        val reader = client.newBuilder().callTimeout(7, TimeUnit.SECONDS).build()
+        val reader = client.newBuilder().callTimeout(4, TimeUnit.SECONDS).build()
         val start = System.nanoTime()
         fun expired() = System.nanoTime() - start > 24_000_000_000L
         fun consider(url: String, from: String): Boolean {
@@ -80,34 +80,21 @@ object UtaTenFurigana {
             if (best == null || (candidate.matchedPercent ?: 0) > (best?.matchedPercent ?: 0)) best = candidate
             return (candidate.matchedPercent ?: 100) >= 90
         }
-        for (url in firstPages(t, a)) if (consider(url, url)) return requireNotNull(best)
-        // Try the actual results endpoint for each spelling before legacy routes.
-        val queries = searchQueries(t, a)
-        for (endpoint in 0..1) {
-          for ((queryTitle, queryArtist) in queries) {
-            val search = searchUrls(queryTitle, queryArtist).getOrNull(endpoint) ?: continue
+        val deferred = linkedMapOf<String, String>()
+        for (search in advancedSearchUrls(t, a, lines, metadataLines)) {
             if (expired()) break
             val html = runCatching { fetchHtml(reader, search) }.getOrNull() ?: continue
-            for (url in lyricUrlsFromSearchHtml(html, queryTitle, queryArtist).take(5)) {
-                if (consider(url, search)) return requireNotNull(best)
-            }
-          }
-          if (expired()) break
+            val urls = lyricUrlsFromSearchHtml(html, t, a).take(3)
+            for (url in urls.drop(1)) deferred.putIfAbsent(url, search)
+            if (urls.firstOrNull()?.let { consider(it, search) } == true) return requireNotNull(best)
         }
-        if (best == null && lines.isNotEmpty() && !expired()) {
-            val fragment = lines.map { it.trim() }.firstOrNull { it.length in 6..60 && JapaneseScript.containsHan(it) }
-            if (fragment != null) {
-                val search = HttpUrl.Builder().scheme("https").host("utaten.com")
-                    .addPathSegment("searchresults.html").addQueryParameter("artist", a)
-                    .addQueryParameter("lyric", fragment).build().toString()
-                val html = runCatching { fetchHtml(reader, search) }.getOrNull()
-                if (html != null) for (url in lyricUrlsFromSearchHtml(html, "", a).take(5)) {
-                    if (consider(url, search)) break
-                }
-            }
-        }
-        if (best == null) for (url in candidateUrls(t, a)) {
+        // Previously verified pages remain a fallback, never bypass lyric verification.
+        if (best == null) for (url in firstPages(t, a)) {
             if (consider(url, url)) break
+        }
+        for ((url, from) in deferred) {
+            if (expired()) break
+            if (consider(url, from)) break
         }
         return best ?: rejected ?: UtaTenLookup(error = failure)
     }
@@ -126,25 +113,56 @@ object UtaTenFurigana {
             .filter { (t, a) -> t.isNotBlank() || a.isNotBlank() }.distinct()
     }
 
-    /** UtaTen's current search form is served by /searchresults.html. Keep legacy
-     * endpoints as fallbacks, but try the real results page first. */
-    fun searchUrls(title: String, artist: String): List<String> {
-        val t = title.trim()
-        val a = artist.trim()
-        if (t.isEmpty() && a.isEmpty()) return emptyList()
-        fun url(path: String, titleKey: String, artistKey: String): String {
-            val builder = HttpUrl.Builder().scheme("https").host("utaten.com").addPathSegments(path)
-            if (t.isNotEmpty()) builder.addQueryParameter(titleKey, t)
-            if (a.isNotEmpty()) builder.addQueryParameter(artistKey, a)
-            return builder.build().toString()
+    /** Field names and endpoint verified against UtaTen's public advanced search form. */
+    internal fun advancedSearchUrl(
+        title: String = "", artist: String = "", beginning: String = "", body: String = "",
+        lyricist: String = "", composer: String = "", tieIn: String = "", tag: String = "",
+    ): String {
+        val builder = HttpUrl.Builder().scheme("https").host("utaten.com").addPathSegment("search")
+        listOf("title" to title, "artist_name" to artist, "beginning" to beginning,
+            "body" to body, "lyricist" to lyricist, "composer" to composer,
+            "sub_title" to tieIn, "tag" to tag).forEach { (field, value) ->
+            if (value.isNotBlank()) builder.addQueryParameter(field, value.trim())
         }
-        return listOf(
-            url("searchresults.html", "title", "artist"),
-            url("search", "title", "artist"),
-            url("search.html", "title", "artist"),
-            url("search", "song", "artist"),
-            url("search", "keyword", "keyword"),
-        ).distinct()
+        return builder.addQueryParameter("sort", "popular_sort_asc")
+            .addQueryParameter("show_artists", "1").build().toString()
+    }
+
+    fun searchUrls(title: String, artist: String): List<String> =
+        if (title.isBlank() && artist.isBlank()) emptyList()
+        else listOf(advancedSearchUrl(title = title, artist = artist))
+
+    /** Use short fragments only; no audio, file paths or full lyrics are sent. */
+    internal fun advancedSearchUrls(title: String, artist: String, lines: List<String>,
+        metadataLines: List<String> = emptyList()): List<String> {
+        fun credit(label: String): String = metadataLines.asSequence().mapNotNull {
+            Regex("^\\s*(?:$label)\\s*[:：]\\s*(.{1,100})$",
+                RegexOption.IGNORE_CASE).matchEntire(it.trim())?.groupValues?.get(1)?.trim()
+        }.distinct().toList().singleOrNull().orEmpty()
+        val opening = lines.firstOrNull()?.trim().orEmpty().take(8)
+        val fragment = lines.drop(1).firstOrNull { JapaneseScript.containsHan(it) && it.trim().length >= 5 }
+            ?.trim()?.take(8).orEmpty()
+        val variants = searchQueries(title, artist).filter { it.first.isNotBlank() && it.second.isNotBlank() }
+            .map { it.first }.distinct()
+        return buildList {
+            if (title.isNotBlank() || artist.isNotBlank()) add(advancedSearchUrl(title, artist))
+            if (opening.isNotBlank()) add(advancedSearchUrl(artist = artist, beginning = opening.take(4)))
+            if (fragment.isNotBlank()) add(advancedSearchUrl(artist = artist, body = fragment))
+            for (name in variants.drop(1).take(3)) add(advancedSearchUrl(name, artist))
+            if (opening.length > 4) add(advancedSearchUrl(artist = artist, beginning = opening))
+            val lyricist = credit("作詞|作词|詞|词|lyricist")
+            val composer = credit("作曲|曲|composer")
+            val tieIn = credit("タイアップ|tie-in|动画|アニメ")
+            val tag = credit("ハッシュタグ|hashtag")
+            if (lyricist.isNotBlank()) add(advancedSearchUrl(title = title, lyricist = lyricist))
+            if (composer.isNotBlank()) add(advancedSearchUrl(title = title, composer = composer))
+            if (tieIn.isNotBlank()) add(advancedSearchUrl(title = title, tieIn = tieIn))
+            if (tag.isNotBlank()) add(advancedSearchUrl(title = title, tag = tag))
+            if (opening.isNotBlank()) add(advancedSearchUrl(beginning = opening))
+            if (fragment.isNotBlank()) add(advancedSearchUrl(body = fragment))
+            if (title.isNotBlank()) add(advancedSearchUrl(title = variants.lastOrNull() ?: title))
+            if (artist.isNotBlank()) add(advancedSearchUrl(artist = artist))
+        }.distinct()
     }
 
     /** Candidate public lyric pages for fallback when UtaTen's search form changes. */
@@ -169,38 +187,28 @@ object UtaTenFurigana {
         return "$host/lyric/${encode(artist)}/${encode(title)}/"
     }
 
-    private fun lyricUrlsFromSearchHtml(html: String, title: String, artist: String): List<String> {
-        val anchor = Regex(
-            """<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>(.*?)</a>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-        )
-        val candidates = anchor.findAll(html).mapNotNull { match ->
-            val href = decodeHtml(match.groupValues[1]).trim()
-            val absolute = when {
-                href.startsWith("https://utaten.com/lyric/") -> href
-                href.startsWith("//utaten.com/lyric/") -> "https:$href"
-                href.startsWith("/lyric/") -> "https://utaten.com$href"
-                else -> return@mapNotNull null
-            }.substringBefore('#')
-            // UtaTen places the title and artist in adjacent links in a result row.
-            // Inspect the surrounding row instead of only the title anchor's own text.
-            val from = (match.range.first - 500).coerceAtLeast(0)
-            val to = (match.range.last + 900).coerceAtMost(html.length - 1)
-            val context = decodeHtml(html.substring(from, to).replace(Regex("<[^>]+>"), " "))
-            val label = decodeHtml(match.groupValues[2].replace(Regex("<[^>]+>"), " ")).trim()
-            val normalizedTitle = title.substringBefore(" - ").trim()
-            val normalizedArtist = artist.substringBefore(" / ").trim()
-            val titleHit = normalizedTitle.isBlank() ||
-                context.contains(normalizedTitle, true) || label.contains(normalizedTitle, true) ||
-                    (songKey(normalizedTitle).isNotBlank() && songKey(label).contains(songKey(normalizedTitle)))
-            val artistHit = normalizedArtist.isBlank() || context.contains(normalizedArtist, true)
-            val exact = normalizedTitle.isNotBlank() && songKey(label) == songKey(normalizedTitle)
-            if (!titleHit && normalizedTitle.isNotBlank()) return@mapNotNull null
-            Triple(absolute, if (exact) 10 else if (titleHit) 2 else 0, artistHit)
-        }.distinctBy { it.first }.toList()
-        return candidates.sortedByDescending { (_, titleHit, artistHit) ->
-            titleHit + (if (artistHit) 4 else 0)
-        }.map { it.first }.take(20)
+    internal fun lyricUrlsFromSearchHtml(html: String, title: String, artist: String): List<String> {
+        val doc = Jsoup.parse(html, "https://utaten.com/")
+        val song = songKey(title)
+        val singer = songKey(artist)
+        fun url(link: Element): String? {
+            val uri = runCatching { URI(link.absUrl("href")) }.getOrNull() ?: return null
+            if (uri.scheme != "https" || uri.host != "utaten.com" || uri.userInfo != null ||
+                uri.port !in setOf(-1,443) || !uri.path.matches(Regex("/lyric/[a-zA-Z0-9]+/?"))) return null
+            return "https://utaten.com" + uri.path
+        }
+        val matches = doc.select("table tr").mapNotNull { row ->
+            val cells = row.select("td")
+            if (cells.size < 2) return@mapNotNull null
+            val titleLink = cells[0].select("a[href]").firstOrNull { url(it) != null } ?: return@mapNotNull null
+            val key = songKey(titleLink.text())
+            val artistKey = songKey(cells[1].text())
+            val score = (if (song.isNotEmpty() && key == song) 20 else if (song.isNotEmpty() && key.contains(song)) 10 else 0) +
+                (if (singer.isNotEmpty() && artistKey.contains(singer)) 5 else 0)
+            (url(titleLink) ?: return@mapNotNull null) to score
+        }
+        return if (matches.isNotEmpty()) matches.sortedByDescending { it.second }.map { it.first }.distinct().take(20)
+        else doc.select("a[href]").mapNotNull { url(it) }.distinct().take(5)
     }
 
     /** Only parse explicitly selected public lyric pages. Never send the local song to these hosts. */

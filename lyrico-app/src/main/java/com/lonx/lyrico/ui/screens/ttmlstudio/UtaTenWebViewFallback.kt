@@ -22,14 +22,19 @@ internal suspend fun lookupUtaTenWithWebView(
     title: String,
     artist: String,
     lines: List<String> = emptyList(),
-): UtaTenLookup? {
-    for (url in (UtaTenFurigana.firstPages(title, artist) + UtaTenFurigana.candidateUrls(title, artist)).take(2)) {
-        val html = withTimeoutOrNull(9_000) { loadPublicHtml(context, url) } ?: continue
-        val entries = UtaTenFurigana.entriesFromHtml(html)
-        val found = UtaTenFurigana.verify(UtaTenLookup(entries, url, url), lines)
-        if (found.successful) return found
+    metadataLines: List<String> = emptyList(),
+): UtaTenLookup? = withTimeoutOrNull(24_000) {
+    val visited = mutableSetOf<String>()
+    for (search in UtaTenFurigana.advancedSearchUrls(title, artist, lines, metadataLines).take(5)) {
+        val html = withTimeoutOrNull(6_000) { loadPublicHtml(context, search) } ?: continue
+        for (url in UtaTenFurigana.lyricUrlsFromSearchHtml(html, title, artist).take(2)) {
+            if (!visited.add(url)) continue
+            val page = withTimeoutOrNull(6_000) { loadPublicHtml(context, url) } ?: continue
+            val found = UtaTenFurigana.verify(UtaTenLookup(UtaTenFurigana.entriesFromHtml(page), url, search), lines)
+            if (found.successful) return@withTimeoutOrNull found
+        }
     }
-    return null
+    null
 }
 
 internal suspend fun lookupUtaTenFromUrlWithWebView(context: Context, url: String): UtaTenLookup? {

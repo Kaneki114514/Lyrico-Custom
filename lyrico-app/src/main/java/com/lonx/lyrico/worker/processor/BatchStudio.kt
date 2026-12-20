@@ -113,7 +113,7 @@ internal class BatchStudio(
             input = preview.xml
         }
         val lookup = if (japanese && sung.any(JapaneseScript::hasRubyBase)) {
-            ReadingSources.lookup(title, artist, client, sung).also {
+            ReadingSources.lookup(title, artist, client, sung, original).also {
                 if (!it.successful) skip("注音来源 · ${it.error.orEmpty()}")
                 if ((it.matchedPercent ?: 0) < 90) skip("网页匹配度不足 · ${it.matchedPercent}%")
             }

@@ -8,8 +8,8 @@ import org.jsoup.Jsoup
 
 /** Only title/artist go to fallback sites. Never accept a page without local lyric agreement. */
 internal object ReadingSources {
-    fun lookup(title: String, artist: String, client: OkHttpClient, lines: List<String>): UtaTenLookup {
-        val primary = UtaTenFurigana.lookup(title, artist, client, lines)
+    fun lookup(title: String, artist: String, client: OkHttpClient, lines: List<String>, metadataLines: List<String> = emptyList()): UtaTenLookup {
+        val primary = UtaTenFurigana.lookup(title, artist, client, lines, metadataLines)
         if (primary.successful) return primary
         return alternate(title, artist, client, lines) ?: primary
     }

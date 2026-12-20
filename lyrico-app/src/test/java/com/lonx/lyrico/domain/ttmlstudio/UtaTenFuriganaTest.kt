@@ -50,10 +50,10 @@ class UtaTenFuriganaTest {
     @Test
     fun automaticSearchBuildsUtaTenSearchUrlsWithoutManualLyricUrl() {
         val urls = UtaTenFurigana.searchUrls("正体", "Aimer")
-        assertTrue(urls.any { it.startsWith("https://utaten.com/searchresults.html?") })
+        assertTrue(urls.any { it.startsWith("https://utaten.com/search?") })
         assertTrue(urls.any { it.startsWith("https://utaten.com/search?") })
         assertTrue(urls.any { it.contains("title=%E6%AD%A3%E4%BD%93") })
-        assertTrue(urls.any { it.contains("artist=Aimer") })
+        assertTrue(urls.any { it.contains("artist_name=Aimer") })
     }
 
     @Test
@@ -206,5 +206,27 @@ class UtaTenFuriganaTest {
         assertEquals(0, rejected.matchedPercent)
         assertTrue(!rejected.successful)
         assertEquals("https://utaten.com/lyric/test/", rejected.attemptedUrl)
+    }
+
+    @Test fun advancedFormUsesVerifiedFieldNamesAndPrioritizesLyricSearch() {
+        val urls = UtaTenFurigana.advancedSearchUrls("Believe in...", "結城アイラ",
+            listOf("綴られた", "青空へ飛んで"), listOf("作曲：Evan Call", "作詞：結城アイラ",
+                "タイアップ：アニメ", "ハッシュタグ：J-POP"))
+        assertTrue(urls[1].contains("beginning="))
+        assertTrue(urls[1].contains("artist_name="))
+        assertTrue(urls[2].contains("body="))
+        assertTrue(urls.any { it.contains("lyricist=") })
+        assertTrue(urls.any { it.contains("composer=") })
+        assertTrue(urls.any { it.contains("sub_title=") })
+        assertTrue(urls.any { it.contains("tag=") })
+        assertTrue(urls.none { it.contains("&artist=") || it.contains("&lyric=") })
+    }
+
+    @Test fun readsTitleAndArtistFromSameResultRowAndRanksWithoutRejectingLyricHits() {
+        val rows = """<table><tr><td><a href="/lyric/other/">Other</a></td><td>Other singer</td></tr>
+            <tr><td><a href="/lyric/mi18032601/">Believe in… (TVアニメ)</a></td><td>結城アイラ</td>
+            <td><a href="/lyric/mi18032601/">opening</a></td></tr></table>"""
+        assertEquals("https://utaten.com/lyric/mi18032601/",
+            UtaTenFurigana.lyricUrlsFromSearchHtml(rows, "Believe in...", "結城アイラ").first())
     }
 }
