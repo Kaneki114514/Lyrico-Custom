@@ -17,9 +17,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -58,7 +55,7 @@ internal fun EditMetadataPageMiuix(
     onBack: () -> Unit,
     onSave: () -> Unit,
     snackbarHost: @Composable () -> Unit,
-    fields: LazyListScope.(@Composable () -> Unit) -> Unit,
+    fields: EditorPages,
     onCalculateReplayGain: () -> Unit,
     onCancelReplayGain: () -> Unit,
     searchFab: @Composable BoxScope.() -> Unit,
@@ -70,7 +67,7 @@ internal fun EditMetadataPageMiuix(
         }
         return
     }
-    val topBarListState = rememberLazyListState()
+    val topBarListState = fields.lists[fields.active]
     val topAppBarScrollBehavior = rememberPageScrollBehavior { topBarListState.canScrollBackward }
     GlassFabBackdrop(
         background = {
@@ -98,17 +95,14 @@ internal fun EditMetadataPageMiuix(
                     )
                 },
             ) { paddingValues ->
-                LazyColumn(
-                    state = topBarListState,
+                fields.Content(
                     modifier = Modifier.imePadding().pageScroll(topAppBarScrollBehavior),
-                    contentPadding = scaffoldContentPadding(paddingValues, bottomExtra = fabBottomPadding),
+                    padding = scaffoldContentPadding(paddingValues, bottomExtra = fabBottomPadding),
                 ) {
-                    fields {
-                        ReplayGainHeaderMiuix(
-                            uiState, uiState.replayGainCalculateProgress,
-                            onCalculateReplayGain, onCancelReplayGain,
-                        )
-                    }
+                    ReplayGainHeaderMiuix(
+                        uiState, uiState.replayGainCalculateProgress,
+                        onCalculateReplayGain, onCancelReplayGain,
+                    )
                 }
             }
         },

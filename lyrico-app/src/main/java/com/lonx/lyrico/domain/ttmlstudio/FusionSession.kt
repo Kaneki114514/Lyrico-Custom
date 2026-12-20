@@ -42,74 +42,74 @@ internal class FusionSession(sources: List<SearchSource>) {
                     choices.filter { it.song.id.isBlank() } else choices
             }
             if (unique && options.size > 1) error("歌词存在多个版本")
-            if (song.pluginId == FusionCandidates.QQ && options.size > 1)
+            if ((song.pluginId == FusionCandidates.QQ || matching.isNotEmpty()) && options.size > 1)
                 (options.firstOrNull { FusionCandidates.hasTranslation(it.lyrics) } ?: options.firstOrNull())?.lyrics
             else options.firstOrNull()?.lyrics
         } ?: error(if (donor) "此版本没有译文，请更换版本或来源" else "该版本没有可用歌词")
     }
 
-    suspend fun prepare(original: FusionHit?, translation: FusionHit?, local: String,
-        title: String, artist: String, tracks: StudioTracks, keepCredits: Boolean = true): LyricFusion.Plan = withContext(Dispatchers.IO) {
-        suspend fun fetch(hit: FusionHit?, donor: Boolean): Result<Track>? {
-            if (hit == null) return null
-            return try {
-                val payload = load(hit, donor && hit.song.pluginId != FusionCandidates.QQ)
-                Result.success(StudioWork.compute {
-                    StudioAssembly.render(hit.song.pluginId, payload, donor, !donor && tracks.roman)
-                })
-            } catch (e: Exception) {
-                currentCoroutineContext().ensureActive()
-                Result.failure(e)
-            }
+    /** Search only. Raw plugin responses are shared with load(); changing the
+     * visible side does not issue another request or align a song with itself. */
+    internal class Version(
+        val song: SongSearchResult?,
+        val original: LyricFusion.Plan,
+        val full: LyricFusion.Plan,
+    ) {
+        val translated = full.lines.any { LyricFusion.isTranslation(it.translation.orEmpty()) }
+        val translation by lazy {
+            require(translated) { "这个版本没有译文" }
+            val xml = StudioTracks(false, true, true).translatedRowsOnly(full.xml)
+            val rows = StudioDraft.displayLines(xml)
+            require(rows.isNotEmpty()) { "没有可用的译文" }
+            full.copy(xml = xml, lines = rows, notice = "")
         }
-        if (tracks.translated && original != null && translation != null &&
-            FusionCandidates.sameVersion(original, translation)) {
-            val chosen = if (translation.payload != null && (original.payload == null ||
-                StudioWork.compute { FusionCandidates.hasTranslation(translation.payload) })) translation else original
-            val full = load(chosen, false)
-            return@withContext StudioWork.compute {
-                val pair = try {
-                    StudioAssembly.render(original.song.pluginId, full, true, tracks.roman)
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    val primary = StudioAssembly.render(original.song.pluginId, full, false, tracks.roman)
-                    return@compute LyricFusion.prepare(primary.xml, null, title, artist)
-                        .copy(notice = "译轨无法读取，保留原文 · " + e.message.orEmpty())
+    }
+
+    private data class VersionKey(val hit: FusionHit?, val local: String, val roman: Boolean,
+                                  val title: String, val artist: String)
+    private val versions = StudioCache<VersionKey, Version>(6)
+
+    suspend fun version(hit: FusionHit?, local: String, title: String, artist: String, roman: Boolean): Version {
+        val key = VersionKey(hit, if (hit == null) local else "", roman, title, artist)
+        return versions.get(key, { true }) {
+            val payload = hit?.let { load(it, donor = false) }
+            StudioWork.compute {
+                val plan = if (payload == null || hit == null) {
+                    require(local.isNotBlank()) { "没有本地歌词" }
+                    LyricFusion.prepare(local, null, title, artist)
+                } else {
+                    fun render(bilingual: Boolean) = LyricFusion.prepare(
+                        StudioAssembly.render(hit.song.pluginId, payload, bilingual, roman).xml, null, title, artist)
+                    try {
+                        render(true)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        render(false).copy(notice = "该版本的译文无法读取")
+                    }
                 }
-                val hasTranslation = StudioDraft.translationTexts(pair.xml).any(LyricFusion::isTranslation)
-                LyricFusion.prepare(pair.xml, null, title, artist).copy(
-                    notice = if (hasTranslation) "已使用同一版本的原文和翻译" else "该版本没有译文，已保留原文")
-            }
-        }
-        val left = async { fetch(original, false) }
-        val right = async { fetch(translation?.takeIf { tracks.translated }, true) }
-        val primary = left.await()
-        val secondary = right.await()
-        StudioWork.compute {
-            val track = primary?.getOrNull()
-            val donor = secondary?.getOrNull()
-            val base = track?.xml?.takeIf { it.isNotBlank() } ?: local
-            val notes = listOfNotNull(primary?.exceptionOrNull()?.let { "原文获取失败" },
-                secondary?.exceptionOrNull()?.let { "译文获取失败" })
-            if (base.isBlank()) {
-                val xml = donor?.xml
-                require(!xml.isNullOrBlank()) { notes.joinToString(" · ").ifBlank { "可手动输入歌词" } }
-                val only = StudioTracks(false, true, true).output(xml)
-                return@compute LyricFusion.prepare(only, null, title, artist).copy(notice = "仅使用译文及其时间轴")
-            }
-            val input = if (track == null && donor != null && base.trimStart().removePrefix("\uFEFF").trimStart().startsWith("<"))
-                StudioDraft.normalizeDonor(StudioTracks(tracks.roman, true, false).output(base)) else base
-            try {
-                val credits = keepCredits && original != null && translation != null &&
-                    (FusionCandidates.sameSong(translation.song, original.song.title, original.song.artist) ||
-                        (songKey(original.song.title).isNotEmpty() &&
-                        songKey(original.song.title) == songKey(translation.song.title) &&
-                        (artistAliases(original.song.artist) intersect artistAliases(translation.song.artist)).isNotEmpty()))
-                StudioAssembly.plan(track, donor, input, title, artist, credits, notes)
-            } catch (e: Exception) {
-                if (donor == null || e is CancellationException) throw e
-                LyricFusion.prepare(base, null, title, artist).copy(notice = "已保留原文 · " + e.message.orEmpty())
+                val primary = if (plan.lines.none { !it.translation.isNullOrBlank() } &&
+                    !plan.xml.contains("translation", ignoreCase = true)) plan else plan.copy(
+                    xml = StudioTracks(roman, false, false).output(plan.xml),
+                    lines = plan.lines.map { it.copy(translation = null) })
+                Version(hit?.song, primary, plan)
             }
         }
     }
+
+    private data class PairKey(val left: Version, val right: Version, val credits: Boolean)
+    private val pairs = StudioCache<PairKey, LyricFusion.Plan>(4)
+
+    suspend fun combine(left: Version, right: Version, title: String, artist: String, keepCredits: Boolean): LyricFusion.Plan =
+        pairs.get(PairKey(left, right, keepCredits), { true }) {
+            StudioWork.compute {
+                val original = left.song
+                val donor = requireNotNull(right.song)
+                val credits = keepCredits && original != null &&
+                    (FusionCandidates.sameSong(donor, original.title, original.artist) ||
+                        (songKey(original.title).isNotEmpty() && songKey(original.title) == songKey(donor.title) &&
+                            (artistAliases(original.artist) intersect artistAliases(donor.artist)).isNotEmpty()))
+                StudioAssembly.plan(Track(original?.pluginId.orEmpty(), left.original.xml),
+                    Track(donor.pluginId, right.full.xml), left.original.xml, title, artist, credits)
+            }
+        }
 }

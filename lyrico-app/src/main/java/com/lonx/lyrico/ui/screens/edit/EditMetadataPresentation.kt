@@ -87,7 +87,7 @@ internal class EditMetadataFieldsActions(
     val onShowLyricsOptions: () -> Unit,
     val restoreLyrics: (String) -> Unit,
     val onSyncEdit: (Int, String) -> Unit,
-    val onEditStudio: () -> Unit = onShowLyricsOptions,
+    val onEditLine: (String) -> Unit,
 )
 
 internal fun LazyListScope.editMetadataFieldItems(
@@ -97,10 +97,8 @@ internal fun LazyListScope.editMetadataFieldItems(
     page: Int,
     preview: List<TtmlPreviewLine>?,
     tagSummary: String, lyricSummary: String,
-    openSearch: (Int) -> Unit,
-    selectPage: (Int) -> Unit,
 ) {
-    state.fieldBlocks.filter { it.kind == EditFieldKind.Cover }.forEach { cover ->
+    if (page == 0) state.fieldBlocks.filter { it.kind == EditFieldKind.Cover }.forEach { cover ->
         item(key = cover.key) { EditMetadataFieldBlock(state, actions, cover) }
     }
     val sections = state.fieldBlocks.filterNot { it.kind == EditFieldKind.Cover }.groupBy {
@@ -110,52 +108,12 @@ internal fun LazyListScope.editMetadataFieldItems(
             else -> 0
         }
     }
-    val active = page.takeIf { it in sections } ?: sections.keys.minOrNull() ?: return
-    item(key = "editor-sections") {
-        val base = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.highlight else MiuixTheme.colorScheme.primary
-        val accent by androidx.compose.animation.animateColorAsState(base, label = "albumAccent")
-        val ink = if (accent.luminance() > 0.179f) Color.Black else Color.White
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(CircleShape).background(accent.copy(alpha = 0.12f)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("数据", "歌词", "回放增益").forEachIndexed { i, label ->
-                if (i in sections) PillButton(label, { selectPage(i) }, Modifier.weight(1f),
-                    selected = active == i, colors = PillButtonDefaults.colors(selectedContainerColor = accent, selectedContentColor = ink), style = PillButtonDefaults.style(PillButtonSize.Small))
-            }
-        }
+    val active = page
+    val summary = when (page) { 0 -> tagSummary; 1 -> lyricSummary; else -> "" }
+    if (summary.isNotBlank()) item("source-$page") {
+        Text(summary, Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            color = com.lonx.lyrico.ui.components.Workbench.ink.copy(alpha = .7f), fontSize = 12.sp)
     }
-    if (active != 2) item("section-search-$active") {
-        val label = if (active == 0) "歌曲数据" else "歌词"
-        val details = if (active == 0) tagSummary else lyricSummary
-        val ink = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
-        if (active == 1 && (!state.embedded || state.uiState.syncLyrics == null)) {
-            val lyrics = state.editingTagData?.lyrics.orEmpty()
-            val changed = !lyrics.isEqualIgnoringBlank(state.originalTagData?.lyrics)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val small = PillButtonDefaults.style(PillButtonSize.Small)
-                    if (changed) PillButton("还原", actions.onLyricsRevert, style = small)
-                    state.fieldUndo.restoreAction("lyrics")?.let { PillButton("撤销", it, style = small) }
-                    PillButton("更多", actions.onShowLyricsOptions, style = small)
-                    if (lyrics.isNotBlank()) PillButton("清空", { actions.restoreLyrics("") }, style = small)
-                }
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("歌词编辑", actions.onEditStudio, Modifier.weight(1f), selected = true)
-                    PillButton("搜索", { openSearch(1) }, Modifier.weight(1f), selected = true)
-                }
-                if (details.isNotBlank()) Text(details, color = ink.copy(alpha = .7f), fontSize = 12.sp)
-            }
-        } else {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(label, color = ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                if (details.isNotBlank()) Text(details, color = ink.copy(alpha = .7f), fontSize = 12.sp)
-            }
-            PillButton("搜索", { openSearch(active) }, selected = true, style = PillButtonDefaults.style(PillButtonSize.Small))
-        }
-        }
-    }
-    if (active == 1 && sections[1].isNullOrEmpty()) return
     sections[active].orEmpty().forEach { block ->
         item(key = block.key) {
             Column {
@@ -176,7 +134,11 @@ internal fun LazyListScope.editMetadataFieldItems(
         } else items(preview.size, key = { "lyric-row-$it" }, contentType = { "lyric-row" }) { i ->
             val line = preview[i]
             val ink = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
-            StyledDraftLine(line, ink, colored)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
+                .clip(com.lonx.lyrico.ui.components.Workbench.card)
+                .clickable(onClickLabel = "编辑第 ${i + 1} 行") { actions.onEditLine(line.lineKey) }) {
+                StyledDraftLine(line, ink, colored, number = i + 1)
+            }
         }
     }
 }

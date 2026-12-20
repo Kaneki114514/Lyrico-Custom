@@ -59,7 +59,8 @@ import org.koin.compose.viewmodel.koinActivityViewModel
 @Composable
 fun SongsPage(
     navigator: DestinationsNavigator,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val viewModel: SongListViewModel = koinActivityViewModel()
     val selectionViewModel: SongSelectionViewModel = koinViewModel()
@@ -88,7 +89,6 @@ fun SongsPage(
         null
     }
     val hasFolders by viewModel.hasFolders.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
     val alphabetScrollController = rememberAlphabetSideBarScrollController(listState)
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -202,7 +202,7 @@ fun SongsPage(
                         overscrollEffect = appearance.overscrollEffect(),
                         contentPadding = scaffoldContentPadding(
                             paddingValues = paddingValues,
-                            bottomExtra = LocalLibraryBottomContentPadding.current,
+                            bottomExtra = LocalLibraryBottomContentPadding.current + 84.dp,
                         ),
                     ) {
                         items(

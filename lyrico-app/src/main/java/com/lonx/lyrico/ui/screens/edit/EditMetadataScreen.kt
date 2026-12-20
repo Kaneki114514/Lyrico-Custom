@@ -19,7 +19,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.lonx.lyrico.data.editfield.EditFieldKind
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
@@ -856,10 +857,26 @@ fun EditMetadataScreen(
         },
         setEmbedded = { embedded = it },
         onShowLyricsOptions = { showLyricsActionBottomSheet = true },
-        onEditStudio = { showTtmlStudio = true },
+        onEditLine = { key -> focusLyricKey = key; showTtmlStudio = true },
         onSyncEdit = viewModel::updateSyncLyrics,
     )
-    var editorPage by androidx.compose.runtime.saveable.rememberSaveable(songFileUri) { mutableStateOf(0) }
+    val sections = remember(fieldBlocks) {
+        fieldBlocks.map { block -> when {
+            block.kind == EditFieldKind.ReplayGain -> 2
+            block.kind != EditFieldKind.Cover && block.fields.firstOrNull()?.code == "lyrics" -> 1
+            else -> 0
+        } }.distinct().sorted().ifEmpty { listOf(0) }
+    }
+    val editorPager = androidx.compose.runtime.key(songFileUri, sections) { rememberPagerState { sections.size } }
+    val editorPage = sections[editorPager.currentPage.coerceIn(sections.indices)]
+    val lists = androidx.compose.runtime.key(songFileUri) {
+        listOf(rememberLazyListState(), rememberLazyListState(), rememberLazyListState())
+    }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(editorPage) {
+        isFabMenuExpanded = false
+        focusManager.clearFocus()
+    }
     val raw = editingTagData?.lyrics.orEmpty()
     val preview by androidx.compose.runtime.key(songFileUri, raw) {
         produceState<List<TtmlPreviewLine>?>(null, editorPage) {
@@ -870,9 +887,8 @@ fun EditMetadataScreen(
             }
         }
     }
-    val fields: LazyListScope.(@Composable () -> Unit) -> Unit = { replayGainHeader ->
-        editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader, editorPage, preview,
-            tagSummary, lyricSummary, { searchSection = it }, { editorPage = it })
+    val fields = EditorPages(editorPager, sections, lists) { section, replayGainHeader ->
+        editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader, section, preview, tagSummary, lyricSummary)
     }
     val title = uiState.songInfo?.tagData?.title
         ?: uiState.songInfo?.tagData?.fileName
@@ -880,17 +896,29 @@ fun EditMetadataScreen(
     val onBack = {
         if (externalEditRequestId == null || !uiState.isSaving) closeEditor(saved = uiState.saveSuccess == true)
     }
-    val fabMenuItemCount = remember(editingTagData) {
-        var count = 3 // 固定项：添加自定义标签、播放、字段显示设置
-        if (editingTagData != null) count += 3 // 歌词操作、封面操作、艺术家图片操作
-        count
+    val lyricPage = editorPage == 1
+    val canEditLyrics = lyricPage && (!embedded || uiState.syncLyrics == null)
+    val changedLyrics = raw != originalTagData?.lyrics.orEmpty()
+    val undoLyrics = fieldUndo.restoreAction("lyrics")
+    val fabMenuItemCount = when {
+        canEditLyrics -> 2 + (if (raw.isNotBlank()) 3 else 0) +
+            (if (changedLyrics) 1 else 0) + (if (undoLyrics != null) 1 else 0)
+        lyricPage -> 2
+        editorPage == 0 && editingTagData != null -> 5
+        editorPage == 0 -> 3
+        else -> 2
     }
     val snackbarHost: @Composable () -> Unit = { SnackbarHost(snackbarHostState) }
     val fabStyle = ExpandableFabMenuStyle.default()
-    val actionsFabBottomOffset = 48.dp
+    val actionsFabBottomOffset = 0.dp
     val fabBottomPadding = actionsFabBottomOffset +
         ExpandableFabMenuPosition.BottomEnd.edgePadding.calculateBottomPadding() + fabStyle.mainFabSize + 16.dp
     val fab: @Composable BoxScope.() -> Unit = {
+    if (isFloatingToolbarVisible && editorPage != 2 && editingTagData != null) {
+        EditorDock(lyricPage, fabStyle.mainFabSize, if (canEditLyrics && raw.isNotBlank()) {
+            { focusLyricKey = null; showTtmlStudio = true }
+        } else null) { searchSection = editorPage }
+    }
     ExpandableFabMenu(
         modifier = Modifier
             .padding(bottom = actionsFabBottomOffset),
@@ -903,50 +931,49 @@ fun EditMetadataScreen(
             isFabMenuExpanded = expanded
         }
     ) {
-        FabMenuItem(
-            label = stringResource(R.string.action_add_custom_tag),
-            icon = LucideIcons.Plus,
-            iconTint = FabIconColors.blue,
-            onClick = {
-                isFabMenuExpanded = false
-                showAddCustomTagDialog = true
+        if (canEditLyrics) {
+            FabMenuItem(label = stringResource(R.string.action_import_lyrics), icon = LucideIcons.FileDown,
+                iconTint = FabIconColors.blue, onClick = {
+                    isFabMenuExpanded = false
+                    lyricsFileLauncher.launch(arrayOf("*/*"))
+                })
+            if (raw.isNotBlank()) {
+                FabMenuItem(label = "格式、偏移与整理", icon = LucideIcons.SlidersHorizontal,
+                    iconTint = FabIconColors.violet, onClick = {
+                        isFabMenuExpanded = false
+                        showLyricsActionBottomSheet = true
+                    })
+                FabMenuItem(label = stringResource(R.string.action_export_lyrics), icon = LucideIcons.FileUp,
+                    iconTint = FabIconColors.emerald, onClick = {
+                        isFabMenuExpanded = false
+                        showLyricsExportDestinationSheet = true
+                    })
             }
-        )
-
-        if (editingTagData != null) {
-            FabMenuItem(
-                label = stringResource(R.string.action_lyrics_options),
-                icon = LucideIcons.Captions,
-                iconTint = FabIconColors.violet,
-                onClick = {
+            if (changedLyrics) FabMenuItem(label = "还原歌词", icon = LucideIcons.RefreshCw,
+                iconTint = FabIconColors.amber, onClick = {
                     isFabMenuExpanded = false
-                    showLyricsActionBottomSheet = true
-                }
-            )
+                    fieldsActions.onLyricsRevert()
+                })
+            if (undoLyrics != null) FabMenuItem(label = "撤销上一步", icon = LucideIcons.ArrowLeft,
+                iconTint = FabIconColors.cyan, onClick = { isFabMenuExpanded = false; undoLyrics() })
+            if (raw.isNotBlank()) FabMenuItem(label = "清空歌词草稿", icon = LucideIcons.RemoveLines,
+                iconTint = FabIconColors.rose, onClick = {
+                    isFabMenuExpanded = false
+                    revertField("lyrics", raw, "", { it?.lyrics.orEmpty() }) { copy(lyrics = it) }
+                })
+        } else if (lyricPage) {
+            FabMenuItem(label = stringResource(R.string.action_lyrics_options), icon = LucideIcons.Captions,
+                iconTint = FabIconColors.violet, onClick = { isFabMenuExpanded = false; showLyricsActionBottomSheet = true })
+        } else if (editorPage == 0) {
+            FabMenuItem(label = stringResource(R.string.action_add_custom_tag), icon = LucideIcons.Plus,
+                iconTint = FabIconColors.blue, onClick = { isFabMenuExpanded = false; showAddCustomTagDialog = true })
+            if (editingTagData != null) {
+                FabMenuItem(label = stringResource(R.string.label_cover_options), icon = LucideIcons.Image,
+                    iconTint = FabIconColors.emerald, onClick = { isFabMenuExpanded = false; showCoverOptionsSheet = true })
+                FabMenuItem(label = stringResource(R.string.label_artist_image_options), icon = LucideIcons.Users,
+                    iconTint = FabIconColors.rose, onClick = { isFabMenuExpanded = false; artistPosterMenu.open() })
+            }
         }
-
-        if (editingTagData != null) {
-            FabMenuItem(
-                label = stringResource(R.string.label_cover_options),
-                icon = LucideIcons.Image,
-                iconTint = FabIconColors.emerald,
-                onClick = {
-                    isFabMenuExpanded = false
-                    showCoverOptionsSheet = true
-                }
-            )
-            FabMenuItem(
-                label = stringResource(R.string.label_artist_image_options),
-                icon = LucideIcons.Users,
-                iconTint = FabIconColors.rose,
-                onClick = {
-                    isFabMenuExpanded = false
-                    // 通用入口沿用当前海报位；在封面页时由用户选择目标。
-                    artistPosterMenu.open()
-                }
-            )
-        }
-
         FabMenuItem(
             label = stringResource(R.string.menu_play_music),
             icon = LucideIcons.Play,
@@ -957,7 +984,7 @@ fun EditMetadataScreen(
             }
         )
 
-        FabMenuItem(
+        if (!lyricPage) FabMenuItem(
             label = stringResource(R.string.edit_field_settings_title),
             icon = LucideIcons.Settings,
             iconTint = FabIconColors.cyan,
@@ -984,6 +1011,7 @@ fun EditMetadataScreen(
     // 歌词操作
     LyricsActionSheet(
         show = showLyricsActionBottomSheet,
+        toolsOnly = canEditLyrics,
         onDismissRequest = { showLyricsActionBottomSheet = false },
         hasLyricsSearchSources = lyricsSearchSources.isNotEmpty(),
         onSearchLyrics = {
@@ -1058,7 +1086,11 @@ fun EditMetadataScreen(
                 }
                 if (xml != null && xml != raw) viewModel.updateTag { copy(lyrics = xml) }
                 searchSection = null
-                editorPage = if (section == 0) 0 else 1
+                scope.launch {
+                    val target = sections.indexOf(section)
+                    if (target >= 0) editorPager.scrollToPage(target)
+                    lists[section].scrollToItem(0)
+                }
                 showTtmlStudio = openStudio
             }
         )
@@ -1298,7 +1330,7 @@ private fun EditMetadataPage(
     onBack: () -> Unit = {},
     onSave: () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
-    fields: LazyListScope.(@Composable () -> Unit) -> Unit = {},
+    fields: EditorPages,
     onCalculateReplayGain: () -> Unit = {},
     onCancelReplayGain: () -> Unit = {},
     searchFab: @Composable BoxScope.() -> Unit = {},

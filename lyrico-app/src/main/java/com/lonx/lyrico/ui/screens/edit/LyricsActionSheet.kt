@@ -32,11 +32,12 @@ internal fun LyricsActionSheet(
     onOrganizeLyrics: (LyricsOperation) -> Unit,
     onViewPlainLyrics: () -> Unit,
     onOpenTtmlStudio: () -> Unit,
+    toolsOnly: Boolean = false,
 ) {
     EditorSheet(
         show = show,
         enableNestedScroll = false,
-        title = stringResource(R.string.action_lyrics_options),
+        title = if (toolsOnly) "格式、偏移与整理" else stringResource(R.string.action_lyrics_options),
         onDismissRequest = onDismissRequest,
     ) {
         Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -45,7 +46,7 @@ internal fun LyricsActionSheet(
                     hasLyricsSearchSources, onSearchLyrics, onImportLyrics, hasLyrics,
                     onExportLyrics, onConvertSimplifiedToTraditional, onConvertTraditionalToSimplified,
                     onAdjustOffset, onConvertFormat, onOrganizeLyrics, onViewPlainLyrics,
-                    onOpenTtmlStudio,
+                    onOpenTtmlStudio, toolsOnly,
                 )
             }
         }
@@ -66,23 +67,24 @@ internal fun LyricsActionItems(
     onOrganizeLyrics: (LyricsOperation) -> Unit,
     onViewPlainLyrics: () -> Unit,
     onOpenTtmlStudio: () -> Unit,
+    toolsOnly: Boolean = false,
 ) {
-    if (hasLyricsSearchSources) {
+    if (!toolsOnly && hasLyricsSearchSources) {
         ItemMenuAction(
             icon = LucideIcons.Search, tone = PreferenceIconTone.Appearance,
             title = stringResource(R.string.action_search_lyrics), onClick = onSearchLyrics,
         )
     }
-    ItemMenuAction(
+    if (!toolsOnly) ItemMenuAction(
         icon = LucideIcons.FileDown, tone = PreferenceIconTone.Tools,
         title = stringResource(R.string.action_import_lyrics), onClick = onImportLyrics,
     )
     if (hasLyrics) {
-        ItemMenuAction(
+        if (!toolsOnly) ItemMenuAction(
             icon = LucideIcons.Convert, tone = PreferenceIconTone.Pink,
             title = stringResource(R.string.ttml_studio_entry), onClick = onOpenTtmlStudio,
         )
-        ItemMenuAction(
+        if (!toolsOnly) ItemMenuAction(
             icon = LucideIcons.FileUp, tone = PreferenceIconTone.Library,
             title = stringResource(R.string.action_export_lyrics), onClick = onExportLyrics,
         )

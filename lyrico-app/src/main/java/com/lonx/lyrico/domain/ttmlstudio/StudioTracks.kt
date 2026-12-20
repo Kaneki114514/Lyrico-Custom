@@ -21,7 +21,16 @@ internal data class StudioTracks(val roman: Boolean, val translated: Boolean, va
         private fun Element.drop() { parentNode?.removeChild(this) }
     }
 
-    fun output(xml: String): String {
+    fun output(xml: String): String = project(xml, strict = false)
+
+    // Search can select just the translated track. Missing translations should
+    // leave a gap in the timeline, never a line of the deselected original.
+    fun translatedRowsOnly(xml: String): String {
+        require(translated && translationOnly)
+        return project(xml, strict = true)
+    }
+
+    private fun project(xml: String, strict: Boolean): String {
         if (xml.isBlank() || roman && translated && !translationOnly) return xml
         val doc = TtmlXml.parse(xml)
         val root = doc.documentElement
@@ -52,7 +61,10 @@ internal data class StudioTracks(val roman: Boolean, val translated: Boolean, va
                         p.childrenNamed("span").filter { it.role() == "x-translation" } +
                         byTime[p.getAttribute("begin")].orEmpty()
                     val text = options.map { it.textContent.trim() }.firstOrNull(LyricFusion::isTranslation)
-                        ?: return@forEachIndexed
+                    if (text == null) {
+                        if (strict) p.drop()
+                        return@forEachIndexed
+                    }
                     // Translated syllables have no reliable correspondence to the original syllables.
                     // Preserve line boundaries, deriving them from the timed spans only if absent.
                     val spans = p.childrenNamed("span").filter { it.hasAttribute("begin") && it.hasAttribute("end") }

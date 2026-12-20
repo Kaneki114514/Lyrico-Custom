@@ -533,19 +533,12 @@ internal fun TtmlStudioDialog(
                         current.readings.isEmpty() -> if (current.timePrecision == TtmlTimePrecision.LINE_LEVEL) "仅有逐行时间" else "无可编辑汉字"
                         else -> "已填 ${current.readings.size - missing} / ${current.readings.size} 项    待补 $missing    复核 $review"
                     }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(18.dp)).background(ink.copy(alpha = 0.075f)).padding(4.dp)) {
-                        listOf(1 to "预览", 2 to "配色").forEach { (index, label) ->
-                            Box(Modifier.weight(1f).clip(RoundedCornerShape(15.dp))
-                                .background(androidx.compose.animation.animateColorAsState(if (tab == index) look.accent else Color.Transparent, label = "studio-tab").value)
-                                .clickable(enabled = !busy && !dirty) {
-                                    selectedLine = null
-                                    tab = index
-                                }.heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
-                                Text(label, color = if (tab == index) look.onAccent else ink,
-                                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            }
-                        }
+                    com.lonx.lyrico.ui.components.WorkbenchTabs(
+                        listOf("预览", "配色"), tab - 1, Modifier.padding(horizontal = 12.dp),
+                        ink = ink, enabled = !busy && !dirty, tint = look.accent
+                    ) { index ->
+                        selectedLine = null
+                        tab = index + 1
                     }
                     Row(Modifier.fillMaxWidth().clickable(enabled = japanese && !dirty) {
                         tab = 1
@@ -961,11 +954,12 @@ private fun RubyLine(line: TtmlPreviewLine, row: List<TtmlReadingCandidate>, dra
         com.lonx.lyrico.ui.screens.edit.StyledDraftLine(line, Color.White, true)
         return
     }
-    val ink = parseColorOr(palette.foregroundHex, Color.White)
-    val glow = parseColorOr(palette.glowHex, Color.White)
+    val base = parseColorOr(palette.foregroundHex, Color.White)
+    val background = if (base.luminance() < .18f) Color(0xFFF7F6FA) else Color(0xFF242128)
+    val ink = com.lonx.lyrico.ui.screens.edit.readableInk(base, background)
+    val glow = com.lonx.lyrico.ui.screens.edit.readableInk(parseColorOr(palette.glowHex, Color.White), background)
     val amber = if (ink.luminance() < .18f) Color(0xFF905100) else Color(0xFFFFC77A)
-    val darkInk = ink.luminance() < .18f
-    Column(Modifier.fillMaxWidth().background(if (darkInk) Color(0xFFF7F6FA) else Color(0xFF242128))
+    Column(Modifier.fillMaxWidth().background(background)
         .padding(horizontal = 10.dp, vertical = 7.dp)) {
         if (row.isEmpty()) {
             Text(line.original, color = ink, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium)

@@ -7,6 +7,18 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.LaunchedEffect
+import com.lonx.lyrico.ui.components.fab.ExpandableFabMenu
+import com.lonx.lyrico.ui.components.fab.FabMenuItem
+import com.lonx.lyrico.ui.components.fab.FabIconColors
+import com.lonx.lyrico.ui.components.icons.LucideIcons
+import com.ramcosta.composedestinations.generated.destinations.BatchTaskListDestination
+import com.ramcosta.composedestinations.generated.destinations.FolderManagerDestination
+import com.ramcosta.composedestinations.generated.destinations.SettingsSearchDestination
+import com.ramcosta.composedestinations.generated.destinations.SettingsEditingDestination
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
@@ -62,6 +74,12 @@ fun LibraryHomeScreen(navigator: DestinationsNavigator) {
     var isFabMenuExpanded by remember { mutableStateOf(false) }
     var bottomBarPadding by remember { mutableStateOf(0.dp) }
 
+    val songList = rememberLazyListState()
+    var shortcuts by remember { mutableStateOf(false) }
+    val allowSwipe = rememberUpdatedState(!isSelectionMode && !artistSelectionMode && !isFabMenuExpanded && !shortcuts)
+    LaunchedEffect(pagerState.currentPage, isSelectionMode, artistSelectionMode) {
+        shortcuts = false
+    }
     val pagerContent =
         remember(tabs, pagerState, navigator, artistSelectionViewModel, artistEditor) {
             movableContentOf<Modifier> { modifier ->
@@ -71,6 +89,8 @@ fun LibraryHomeScreen(navigator: DestinationsNavigator) {
                     navigator,
                     artistSelectionViewModel,
                     artistEditor,
+                    songList,
+                    allowSwipe.value,
                     modifier,
                 )
             }
@@ -100,6 +120,7 @@ fun LibraryHomeScreen(navigator: DestinationsNavigator) {
                 selectionViewModel.exitSelectionMode()
                 artistSelectionViewModel.exitSelectionMode()
                 isFabMenuExpanded = false
+                shortcuts = false
                 pagerState.animateScrollToPage(tab.ordinal)
             }
         }
@@ -117,6 +138,23 @@ fun LibraryHomeScreen(navigator: DestinationsNavigator) {
                 )
             },
             overlay = {
+                if (selectedTab == LibraryTab.Songs && !isSelectionMode) {
+                    ExpandableFabMenu(
+                        visible = !pagerState.isScrollInProgress && (!songList.isScrollInProgress || shortcuts),
+                        expanded = shortcuts, enabled = true, itemCount = 4,
+                        modifier = Modifier.padding(bottom = bottomBarPadding),
+                        onExpandedChange = { shortcuts = it },
+                    ) {
+                        FabMenuItem(label = "音乐文件夹", icon = LucideIcons.Folder, iconTint = FabIconColors.blue,
+                            onClick = { shortcuts = false; navigator.navigate(FolderManagerDestination()) })
+                        FabMenuItem(label = "搜索来源", icon = LucideIcons.Plug, iconTint = FabIconColors.violet,
+                            onClick = { shortcuts = false; navigator.navigate(SettingsSearchDestination()) })
+                        FabMenuItem(label = "标签与歌词", icon = LucideIcons.Tags, iconTint = FabIconColors.emerald,
+                            onClick = { shortcuts = false; navigator.navigate(SettingsEditingDestination()) })
+                        FabMenuItem(label = "批量任务", icon = LucideIcons.ClipboardList, iconTint = FabIconColors.amber,
+                            onClick = { shortcuts = false; navigator.navigate(BatchTaskListDestination()) })
+                    }
+                }
                 ArtistBatchSelectionActions(
                     selection = artistSelectionViewModel,
                     editor = artistEditor,
@@ -150,11 +188,13 @@ private fun LibraryHomePager(
     navigator: DestinationsNavigator,
     artistSelectionViewModel: com.lonx.lyrico.ui.screens.artist.ArtistSelectionViewModel,
     artistEditor: com.lonx.lyrico.ui.screens.artist.poster.ArtistPosterEditViewModel,
+    songList: LazyListState,
+    allowSwipe: Boolean,
     modifier: Modifier = Modifier,
 ) {
     HorizontalPager(
         state = pagerState,
-        userScrollEnabled = false,
+        userScrollEnabled = allowSwipe,
         modifier = modifier,
     ) { page ->
         val pageOffset =
@@ -170,7 +210,7 @@ private fun LibraryHomePager(
                 }
         ) {
             when (tabs[page]) {
-                LibraryTab.Songs -> SongsPage(navigator = navigator)
+                LibraryTab.Songs -> SongsPage(navigator = navigator, listState = songList)
                 LibraryTab.Artists ->
                     ArtistsPage(
                         navigator = navigator,

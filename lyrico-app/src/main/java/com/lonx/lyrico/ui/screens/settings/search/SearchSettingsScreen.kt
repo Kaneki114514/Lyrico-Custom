@@ -16,6 +16,7 @@ import com.lonx.lyrico.ui.theme.LocalUiEngine
 import com.ramcosta.composedestinations.annotation.Destination
 import com.ramcosta.composedestinations.annotation.RootGraph
 import com.ramcosta.composedestinations.generated.destinations.PluginManagerDestination
+import com.ramcosta.composedestinations.generated.destinations.SettingsEditingDestination
 import com.ramcosta.composedestinations.navigation.DestinationsNavigator
 import kotlin.math.roundToInt
 
@@ -62,8 +63,15 @@ fun SearchSettingsScreen(navigator: DestinationsNavigator) {
             }
         }
         item(key = "fusion-defaults") {
-            SectionTitle(text = "主搜索优先级 · 展开后点来源置顶")
-            com.lonx.lyrico.ui.screens.edit.FusionDefaults()
+            SectionTitle(text = "默认搜索来源")
+            Group {
+                com.lonx.lyrico.ui.screens.edit.FusionDefaults()
+                Action(
+                    icon = LucideIcons.Captions, tone = PreferenceIconTone.Lyrics,
+                    title = "歌词与标签写入设置", summary = "选择保留的翻译、罗马音和标签字段",
+                    onClick = { navigator.navigate(SettingsEditingDestination()) },
+                )
+            }
         }
         item(key = "results") {
             SectionTitle(text = stringResource(R.string.section_search))

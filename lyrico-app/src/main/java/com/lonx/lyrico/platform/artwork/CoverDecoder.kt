@@ -3,26 +3,50 @@ package com.lonx.lyrico.platform.artwork
 import android.graphics.BitmapFactory
 import com.lonx.lyrico.domain.ttmlstudio.CoverImage
 
-/** Android image boundary for the pure-JVM Oklab colour implementation. */
+// Only the immutable sampling grid is needed for Oklab. A digest also
+// reuses the grid across tracks that share the same embedded cover.
+private val grids = LinkedHashMap<String, CoverImage>(32, .75f, true)
+
 internal fun decodeAlbumArtwork(bytes: ByteArray?): CoverImage? {
     if (bytes == null || bytes.isEmpty() || !hasKnownRasterSignature(bytes)) return null
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toString(Charsets.ISO_8859_1)
+    // Don't decode several large covers in parallel in a batch.
+    return synchronized(grids) {
+        grids[digest] ?: sampleCover(bytes)?.also {
+            grids[digest] = it
+            if (grids.size > 32) grids.remove(grids.keys.first())
+        }
+    }
+}
+
+private fun sampleCover(bytes: ByteArray): CoverImage? {
     return runCatching {
-        val options = BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888 }
-        options.inSampleSize = 1
-        options.inJustDecodeBounds = true
+        val options = BitmapFactory.Options().apply {
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+            inScaled = false
+            inJustDecodeBounds = true
+        }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        if (options.outWidth <= 0 || options.outHeight <= 0) return null
-        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 512) {
+        if (options.outWidth !in 1..16384 || options.outHeight !in 1..16384) return null
+        // The reference picks the accent BEFORE making its 512 px thumbnail.
+        // Preserve that grid for normal covers. Bound oversized decodes to 64 MiB.
+        while ((options.outWidth.toLong() / options.inSampleSize) *
+            (options.outHeight.toLong() / options.inSampleSize) > 16L * 1024 * 1024) {
             options.inSampleSize *= 2
         }
         options.inJustDecodeBounds = false
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
         try {
-            val width = bitmap.width
-            val height = bitmap.height
-            if (width <= 0 || height <= 0) return null
+            val step = (maxOf(bitmap.width, bitmap.height) + 95) / 96
+            val width = (bitmap.width + step - 1) / step
+            val height = (bitmap.height + step - 1) / step
             val pixels = IntArray(width * height)
-            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            val row = IntArray(bitmap.width)
+            for (y in 0 until height) {
+                bitmap.getPixels(row, 0, row.size, 0, y * step, row.size, 1)
+                for (x in 0 until width) pixels[y * width + x] = row[x * step]
+            }
+            // max(width,height) <= 96, so AmllCoverColor now uses step 1.
             CoverImage(width, height, pixels)
         } finally {
             bitmap.recycle()

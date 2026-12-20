@@ -30,59 +30,70 @@ fun SettingsScreen(navigator: DestinationsNavigator) {
         initialized = true,
         onBack = { navigator.popBackStack() },
     ) {
-        item(key = "preferences") {
-            SectionTitle(text = stringResource(R.string.settings_section_preferences))
+        item(key = "library") {
+            SectionTitle(text = "音乐库与外观")
             Group {
-                Action(
-                    title = stringResource(R.string.settings_category_appearance),
-                    icon = LucideIcons.SwatchBook, tone = PreferenceIconTone.Appearance,
-                    onClick = { navigator.navigate(SettingsAppearanceDestination()) },
-                )
                 Action(
                     title = stringResource(R.string.settings_category_library),
                     icon = LucideIcons.LibraryBig, tone = PreferenceIconTone.Library,
+                    summary = "音乐文件夹、扫描和列表显示",
                     onClick = { navigator.navigate(SettingsLibraryDestination()) },
                 )
                 Action(
+                    title = stringResource(R.string.settings_category_appearance),
+                    icon = LucideIcons.SwatchBook, tone = PreferenceIconTone.Appearance,
+                    summary = "主题色、界面风格与玻璃效果",
+                    onClick = { navigator.navigate(SettingsAppearanceDestination()) },
+                )
+            }
+        }
+        item(key = "edit") {
+            SectionTitle(text = "搜索与编辑")
+            Group {
+                Action(
                     title = stringResource(R.string.settings_category_search),
                     icon = LucideIcons.Search, tone = PreferenceIconTone.Tools,
+                    summary = "来源优先级、插件与搜索结果",
                     onClick = { navigator.navigate(SettingsSearchDestination()) },
                 )
                 Action(
                     title = stringResource(R.string.settings_category_editing),
                     icon = LucideIcons.Tags, tone = PreferenceIconTone.Lyrics,
+                    summary = "标签字段、歌词内容与回放增益",
                     onClick = { navigator.navigate(SettingsEditingDestination()) },
+                )
+                Action(
+                    title = stringResource(R.string.settings_category_network),
+                    icon = LucideIcons.Globe, tone = PreferenceIconTone.Tools,
+                    summary = "网络连接与请求设置",
+                    onClick = { navigator.navigate(SettingsNetworkDestination()) },
+                )
+            }
+        }
+        item(key = "storage") {
+            SectionTitle(text = "任务与存储")
+            Group {
+                Action(
+                    icon = LucideIcons.ClipboardList, tone = PreferenceIconTone.Library,
+                    title = stringResource(R.string.batch_task_list_title),
+                    summary = "进度、记录和处理结果",
+                    onClick = { navigator.navigate(BatchTaskListDestination()) }
                 )
                 Action(
                     title = stringResource(R.string.settings_category_data),
                     icon = LucideIcons.Database, tone = PreferenceIconTone.Pink,
                     onClick = { navigator.navigate(SettingsDataDestination()) },
                 )
-                Action(
-                    title = stringResource(R.string.settings_category_network),
-                    icon = LucideIcons.Globe, tone = PreferenceIconTone.Tools,
-                    onClick = { navigator.navigate(SettingsNetworkDestination()) },
-                )
             }
         }
-        item(key = "tools") {
-            SectionTitle(text = stringResource(R.string.settings_section_tools))
+        item(key = "help") {
+            SectionTitle(text = "帮助与诊断")
             Group {
-                Action(
-                    icon = LucideIcons.ClipboardList, tone = PreferenceIconTone.Library,
-                    title = stringResource(R.string.batch_task_list_title),
-                    onClick = { navigator.navigate(BatchTaskListDestination()) }
-                )
                 Action(
                     title = stringResource(R.string.settings_category_diagnostics),
                     icon = LucideIcons.LifeBuoy, tone = PreferenceIconTone.Appearance,
                     onClick = { navigator.navigate(SettingsDiagnosticsDestination()) },
                 )
-            }
-        }
-        item(key = "help") {
-            SectionTitle(text = stringResource(R.string.settings_section_help))
-            Group {
                 Action(
                     title = stringResource(R.string.user_guide),
                     icon = LucideIcons.NotebookPen, tone = PreferenceIconTone.Library,
