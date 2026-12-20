@@ -213,6 +213,7 @@ class BatchLyricsFormatViewModel(
                     studioOrder = if (state.studioMode == "fusion" && appContext != null)
                         com.lonx.lyrico.data.lyrics.FusionOrder(appContext).snapshot() else emptyMap(),
                     studioMode = state.studioMode,
+                    lyricRenderConfig = if (state.studioMode == "fusion") settingsRepository.getLyricRenderConfig() else null,
                     operation = state.operation
                 )
             )

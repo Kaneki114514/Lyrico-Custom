@@ -8,7 +8,6 @@ import com.lonx.lyrico.data.plugin.PluginSourceType
 import com.lonx.lyrico.data.lyrics.FusionOrder
 import com.lonx.lyrico.data.lyrics.LyricsFormatConfig
 import com.lonx.lyrico.data.plugin.PluginCapability
-import com.lonx.lyrico.data.song.search.SongSearchResult
 import com.lonx.lyrico.domain.ttmlstudio.*
 import com.lonx.lyrico.plugin.source.*
 import com.lonx.lyrico.platform.artwork.decodeAlbumArtwork
@@ -32,7 +31,7 @@ internal class BatchStudio(
     }
 
     fun checkpoint(item: BatchTaskItemEntity, tags: AudioTagData, config: LyricsFormatConfig): StudioCheckpoint {
-        val identity = listOf(tags.title, tags.artist, tags.album, config.studioMode, config.studioOrder,
+        val identity = listOf(tags.title, tags.artist, tags.album, config.studioMode, config.studioOrder, config.lyricRenderConfig,
             StudioCheckpoint.digest(tags.lyrics.orEmpty())).joinToString("\u0000")
         return StudioCheckpoint(context, item.itemId, identity)
     }
@@ -49,13 +48,14 @@ internal class BatchStudio(
         val japanese = TtmlDomEditor.hasJapaneseVocals(original, title, artist)
         val sung = original.filterIndexed { i, s -> !TtmlDomEditor.isNonSungLine(s, title, artist, i) }
         if (sung.isEmpty()) skip("未识别到唱词")
+        val tracks = config.lyricRenderConfig?.let { StudioTracks.from(it) } ?: StudioTracks.bilingual
         var input = raw
         if (japanese && config.studioMode == "fusion") {
             if (base.previewLines.any { it.rubies.isNotEmpty() || !it.translation.isNullOrBlank() } ||
                 raw.contains("transliteration", ignoreCase = true)) skip("已有注音、译文或音译，请在主搜索核对")
             val order = config.studioOrder.ifEmpty { FusionOrder(context).snapshot() }
             val available = sources.getSources(PluginSourceType.LYRICS).associateBy { it.id }
-            val fetched = mutableMapOf<String, com.lonx.lyrico.data.lyrics.LyricsResult>()
+            val session = FusionSession(available.values.toList())
             suspend fun fetch(part: String, translation: Boolean): String? {
                 val ids = order[part].orEmpty()
                 if (ids.isEmpty()) return null
@@ -72,19 +72,14 @@ internal class BatchStudio(
                     checkpoint.get(stage)?.let { return it }
                     try {
                         val xml = withTimeoutOrNull(if (id == APPLE) 26000L else 14000L) {
-                            val payload = fetched[id] ?: run {
-                                val candidate = if (PluginCapability.SEARCH_SONGS in source.capabilities) {
-                                    val hits = source.findVersions("$title $artist", title, artist).filter {
-                                        it.title.trim().equals(title.trim(), true) && it.artist.trim().equals(artist.trim(), true)
-                                    }
-                                    hits.singleOrNull() ?: hits.singleOrNull {
-                                        it.album.isNotBlank() && it.album == tags.album
-                                    } ?: error("无唯一版本")
-                                } else SongSearchResult("", source.id, source.name, title, artist)
-                                source.getLyricsCandidates(candidate).singleOrNull()?.lyrics
-                                    ?.also { fetched[id] = it } ?: error("歌词缺失或多版本")
-                            }
-                            LyricFusion.render(payload, translation).also { result ->
+                            val hits = FusionCandidates.search(source, "$title $artist", title, artist,
+                                null, 1, PluginCapability.SEARCH_SONGS in source.capabilities, translation,
+                                verifyTranslations = false).filter { FusionCandidates.sameSong(it.song, title, artist) }
+                            val hit = hits.singleOrNull() ?: hits.singleOrNull {
+                                it.song.album.isNotBlank() && it.song.album == tags.album
+                            } ?: error("无唯一版本")
+                            val payload = session.load(hit, donor = translation, unique = true)
+                            LyricFusion.render(payload, translation, roman = tracks.roman && !translation).also { result ->
                                 require(result.isNotBlank()) { "歌词为空" }
                                 if (translation) require(StudioDraft.translationTexts(result).isNotEmpty()) { "没有翻译" }
                             }
@@ -104,7 +99,7 @@ internal class BatchStudio(
             }
             val preview = withTimeoutOrNull(45000L) {
                 val text = fetch("Original", false) ?: raw
-                val donor = fetch("Translation", true)
+                val donor = if (tracks.translated) fetch("Translation", true) else null
                 LyricFusion.preview(text, donor, title, artist)
             } ?: skip("插件请求超时")
             if (preview.review.isNotEmpty()) skip("译文待对齐 · ${preview.review.size} 行")
@@ -124,8 +119,9 @@ internal class BatchStudio(
         if (!output.report.canExport) skip("校验失败 · ${output.report.blockers.first().title}")
         if (output.unresolvedCount > 0) skip("缺少假名 · ${output.unresolvedCount} 处")
         output.report.reviews.firstOrNull { it.code != "PLAYER_IMPORT_NOT_TESTED" }?.let { skip("待复核 · ${it.title}") }
-        if (output.outputTtml == raw) skip("歌词无变化")
-        output.outputTtml
+        val xml = if (japanese && config.studioMode == "fusion") tracks.output(output.outputTtml) else output.outputTtml
+        if (xml == raw) skip("歌词无变化")
+        xml
     }
 
     suspend fun backup(item: BatchTaskItemEntity, raw: String) =

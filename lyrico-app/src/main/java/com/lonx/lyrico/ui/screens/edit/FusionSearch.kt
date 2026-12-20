@@ -12,7 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.lonx.lyrico.data.lyrics.LyricsResult
+import com.lonx.lyrico.domain.ttmlstudio.FusionSession
 import com.lonx.lyrico.data.lyrics.FusionOrder
 import com.lonx.lyrico.data.plugin.PluginSourceType
 import com.lonx.lyrico.data.song.search.SearchSource
@@ -112,7 +112,7 @@ internal fun FusionSearch(
             Slot(part, "$title $artist".trim(), order.firstOrNull().takeIf { tagsOnly == (part == Part.Tags) && (part != Part.Translation || tracks.translated) })
         }
     }
-    val cache = remember { mutableMapOf<Pair<String, String>, Deferred<Result<List<Hit>>>>() }
+    val cache = remember(title, artist, tracks, tagsOnly) { mutableMapOf<Pair<String, String>, Deferred<Result<List<Hit>>>>() }
     fun search(slot: Slot, automatic: Boolean = false, page: Int = 1) {
         slot.page = page
         val region = slot.region
@@ -128,6 +128,7 @@ internal fun FusionSearch(
         slot.job = scope.launch {
             try {
                 val issues = mutableListOf<String>()
+                var fallback: Pair<String, List<Hit>>? = null
                 for (source in chain) {
                     ensureActive()
                     slot.source = source.id
@@ -138,7 +139,7 @@ internal fun FusionSearch(
                                 withTimeout(if (source.id == APPLE || slot.part == Part.Translation) 26000L else 15000L) {
                                     FusionCandidates.search(source, keyword, title, artist, region, page,
                                         tagsOnly || source.capabilities.usesSongSearchForLyricsCandidates(),
-                                        slot.part == Part.Translation)
+                                        slot.part == Part.Translation, verifyTranslations = slot.part == Part.Translation)
                                 }
                             }
                         }
@@ -149,12 +150,18 @@ internal fun FusionSearch(
                     if (hits.isEmpty()) {
                         cache.remove(key, request)
                         val reason = when (response.exceptionOrNull()) {
-                            null -> "无结果"
+                            null -> if (slot.part == Part.Translation) "未找到可用译文" else "无结果"
                             is TimeoutCancellationException -> "超时"
                             else -> "请求失败"
                         }
                         issues += "${source.name} $reason"
                         slot.status = issues.joinToString(" · ")
+                        continue
+                    }
+                    if (automatic && slot.part == Part.Translation && hits.none {
+                            FusionCandidates.sameSong(it.song, title, artist)
+                        }) {
+                        if (fallback == null) fallback = source.id to hits
                         continue
                     }
                     slot.hits = hits
@@ -166,6 +173,11 @@ internal fun FusionSearch(
                     }
                     if (slot.selected == null) slot.status = "请选择对应版本"
                     break
+                }
+                if (slot.hits.isEmpty()) fallback?.let { (id, alternatives) ->
+                    slot.source = id
+                    slot.hits = alternatives
+                    slot.status = "未找到完全匹配的版本，请核对歌手"
                 }
             } finally {
                 if (isActive) slot.busy = false
@@ -189,7 +201,7 @@ internal fun FusionSearch(
     var loading by remember { mutableStateOf(false) }
     val ready = slots.all { !it.enabled || it.selected != null }
     val needsLyrics = !tagsOnly && (slots[1].enabled || slots[2].enabled || local.isNotBlank())
-    val payloads = remember { java.util.concurrent.ConcurrentHashMap<Pair<SongSearchResult, Boolean>, LyricsResult>() }
+    val session = remember(lyrics, title, artist) { FusionSession(lyrics) }
     LaunchedEffect(original, translation, needsLyrics, lyricsReady, assigned, edits, tracks, local) {
         preview = null
         loading = false
@@ -197,27 +209,7 @@ internal fun FusionSearch(
         if (!needsLyrics || !lyricsReady) return@LaunchedEffect
         loading = true
         try {
-            val currentPlan = plan ?: withContext(Dispatchers.IO) {
-                suspend fun load(hit: Hit, donor: Boolean = false): LyricsResult {
-                    hit.payload?.let { return it }
-                    val song = hit.song
-                    val key = song to donor
-                    payloads[key]?.let { return it }
-                    val source = lyrics.firstOrNull { it.id == song.pluginId } ?: error("来源已停用")
-                    val result = withTimeout(18000L) {
-                        source.getLyricsCandidates(song).firstOrNull {
-                            !donor || FusionCandidates.hasTranslation(it.lyrics)
-                        }?.lyrics
-                    } ?: error(if (donor) "此版本没有译文，请更换版本或来源" else "该版本没有可用歌词")
-                    ensureActive()
-                    payloads[key] = result
-                    return result
-                }
-                val base = original?.let { LyricFusion.render(load(it), false, tracks.roman) } ?: local
-                require(base.isNotBlank()) { "请指定带时间轴的原文" }
-                val donor = translation?.let { LyricFusion.render(load(it, true), true) }
-                LyricFusion.prepare(if (original == null && donor != null && base.trimStart().startsWith("<")) StudioTracks(tracks.roman, false, false).output(base) else base, donor, title, artist)
-            }
+            val currentPlan = plan ?: session.prepare(original, translation, local, title, artist, tracks)
             plan = currentPlan
             preview = withContext(Dispatchers.Default) { currentPlan.applyEdits(assigned, edits) }
         } catch (e: Exception) {

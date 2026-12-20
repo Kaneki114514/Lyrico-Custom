@@ -138,21 +138,36 @@ internal object StudioDraft {
         val keys = lines.mapIndexed { i, p -> key(p, i) }
         require(keys.distinct().size == keys.size) { "行标识重复，无法关联译文" }
         val ns = StudioNames.ITUNES
-        val root = doc.documentElement
-        val head = root.elements("head").firstOrNull() ?: doc.createElementNS(StudioNames.TTML, "head").also {
-            root.insertBefore(it, root.firstChild)
+        val tracks = doc.elements("translation")
+        require(tracks.size <= 1) { "存在多条译轨，请先选择要编辑的译轨" }
+        val track = tracks.singleOrNull() ?: run {
+            val root = doc.documentElement
+            val head = root.elements("head").firstOrNull() ?: doc.createElementNS(StudioNames.TTML, "head").also {
+                root.insertBefore(it, root.firstChild)
+            }
+            val group = head.elements("iTunesMetadata").firstOrNull()
+                ?: head.child(StudioNames.TTML, "metadata").child(ns, "iTunesMetadata")
+            val translations = group.child(ns, "translations")
+            val track = doc.createElementNS(ns, "translation")
+            track.setAttribute("type", "subtitle")
+            track.setAttributeNS(StudioNames.XML, "xml:lang", "zh-Hans")
+            translations.insertBefore(track, translations.firstChild)
+            track
         }
-        val group = head.elements("iTunesMetadata").firstOrNull()
-            ?: head.child(StudioNames.TTML, "metadata").child(ns, "iTunesMetadata")
-        val translations = group.child(ns, "translations")
-        val track = doc.createElementNS(ns, "translation")
-        track.setAttribute("type", "subtitle")
-        track.setAttributeNS(StudioNames.XML, "xml:lang", "zh-Hans")
-        translations.insertBefore(track, translations.firstChild)
+        val existing = track.elements("text").groupBy { it.getAttribute("for") }
         for ((i, value) in rows.toSortedMap()) {
             val p = lines[i]
             if (!p.hasAttributeNS(ns, "key") && !p.hasAttributeNS(StudioNames.ITUNES_LEGACY, "key")) {
                 p.setAttributeNS(ns, "itunes:key", keys[i])
+            }
+            val matches = existing[keys[i]].orEmpty()
+            require(matches.size <= 1) { "同一行存在多条译文" }
+            val old = matches.singleOrNull()
+            if (old != null) {
+                if (old.textContent == value) continue
+                require(old.elements("*").isEmpty()) { "不能覆盖带有逐字标记的译文" }
+                old.textContent = value
+                continue
             }
             val text = doc.createElementNS(ns, "text")
             text.setAttribute("for", keys[i])

@@ -30,10 +30,12 @@ internal object FusionCandidates {
             songKey(title).isNotEmpty() && songKey(title) == songKey(song.title)
 
     suspend fun search(source: SearchSource, keyword: String, title: String, artist: String,
-        region: String?, page: Int, bySong: Boolean, translation: Boolean): List<FusionHit> {
+        region: String?, page: Int, bySong: Boolean, translation: Boolean, verifyTranslations: Boolean = false): List<FusionHit> {
         val variants = if (translation && page == 1) queries(keyword, title, artist) else listOf(keyword)
         val found = linkedMapOf<List<String>, FusionHit>()
         var failed: Exception? = null
+        val checked = mutableSetOf<SongSearchResult>()
+        val session = FusionSession(listOf(source))
         for (query in variants) {
             currentCoroutineContext().ensureActive()
             val hits = try {
@@ -52,10 +54,24 @@ internal object FusionCandidates {
                 failed = e
                 continue
             }
-            for (hit in hits) {
+            for (hit in hits.sortedByDescending { sameSong(it.song, title, artist) }) {
                 val song = hit.song
                 if (translation && hit.payload != null && !hasTranslation(hit.payload)) continue
-                found.putIfAbsent(listOf(song.id, song.title, song.artist, song.album, song.duration.toString()), hit)
+                val exact = sameSong(song, title, artist)
+                val candidate = if (verifyTranslations && translation && exact && hit.payload == null) {
+                    if (song in checked || checked.size >= 4) continue
+                    checked += song
+                    val payload = try {
+                        withTimeoutOrNull(4000L) { session.load(hit, donor = true) }
+                            ?: run { failed = IllegalStateException("译文请求超时"); null }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        if (e !is IllegalStateException) failed = e
+                        null
+                    } ?: continue
+                    hit.copy(payload = payload)
+                } else hit
+                found.putIfAbsent(listOf(song.id, song.title, song.artist, song.album, song.duration.toString()), candidate)
             }
             if (found.values.any { sameSong(it.song, title, artist) }) break
         }

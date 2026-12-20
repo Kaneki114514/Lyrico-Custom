@@ -84,6 +84,7 @@ internal object LyricFusion {
         if (rows.isEmpty()) return Preview(xml, target, emptyList())
         val normalized = target.map { normalize(it.original) }
         val occupied = mapping.filter { it >= 0 }.toMutableSet().apply { addAll(assigned.values) }
+        occupied.addAll(target.indices.filter { isTranslation(target[it].translation.orEmpty()) })
         val additions = linkedMapOf<Int, MutableList<String>>()
         val issues = mutableListOf<Unmatched>()
         rows.forEachIndexed { index, row ->
@@ -91,6 +92,12 @@ internal object LyricFusion {
             val text = (edits[index] ?: row.translation)?.takeIf(::isTranslation) ?: return@forEachIndexed
             val dest = assigned[index] ?: mapping[index]
             if (dest in target.indices) {
+                val previous = target[dest].translation?.trim()?.takeIf(::isTranslation)
+                if (previous == text.trim()) return@forEachIndexed
+                if (previous != null && index !in assigned) {
+                    issues += Unmatched(index, "${row.original}\n$text")
+                    return@forEachIndexed
+                }
                 additions.getOrPut(dest) { mutableListOf() }.add(text)
             } else {
                 val start = (index - 1 downTo 0).firstOrNull { mapping[it] >= 0 }?.let { mapping[it] + 1 } ?: 0
@@ -103,7 +110,10 @@ internal object LyricFusion {
                 }
             }
         }
-        val merged = additions.mapValues { it.value.joinToString(" ") }
+        val merged = additions.mapValues { (i, incoming) ->
+            val previous = target[i].translation?.trim()?.takeIf(::isTranslation)
+            (listOfNotNull(previous) + incoming.map { it.trim() }).distinct().joinToString(" ")
+        }
         val lines = target.mapIndexed { i, line ->
             merged[i]?.let { line.copy(translation = it) } ?: line
         }
