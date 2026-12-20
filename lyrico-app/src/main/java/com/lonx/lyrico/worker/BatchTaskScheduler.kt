@@ -8,6 +8,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.await
 import com.lonx.lyrico.data.batch.BatchTaskRepository
+import com.lonx.lyrico.data.batch.BatchTaskStatus
 import com.lonx.lyrico.data.batch.BatchTaskType
 import com.lonx.lyrico.data.db.entity.SongEntity
 import kotlinx.coroutines.CancellationException
