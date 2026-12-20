@@ -253,7 +253,6 @@ internal fun TtmlStudioDialog(
         val retained = readingDrafts.filter { (id, value) ->
             value.isNotBlank() && value != automaticReadings[id]
         }
-        onlineLookup = lookup
         val converted = withContext(Dispatchers.Default) {
             TtmlStudioEngine.convert(
                 TtmlStudioRequest(
@@ -287,6 +286,7 @@ internal fun TtmlStudioDialog(
                 ))
             }
         }
+        onlineLookup = lookup
         busy = false
     }
 

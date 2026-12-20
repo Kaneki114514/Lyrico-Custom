@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -55,6 +56,9 @@ class TtmlStudioDialogSmokeTest {
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("无封面：白色占位（待确认）"))
         compose.onNodeWithText("无封面：白色占位（待确认）").assertExists()
         compose.onNodeWithText("时间精度").assertDoesNotExist()
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("应用到歌词草稿") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
         compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
         compose.waitUntil(timeoutMillis = 30_000) { applied != null }
         compose.runOnIdle {
@@ -99,7 +103,11 @@ class TtmlStudioDialogSmokeTest {
             compose.onAllNodes(hasText("人工指定颜色")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("重新生成并检查").assertIsEnabled()
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("应用到歌词草稿") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
         compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
+        compose.waitUntil(timeoutMillis = 30_000) { applied != null }
         compose.runOnIdle {
             val output = requireNotNull(applied)
             assertTrue(output.contains("tts:color=\"#AABBCC\""))
@@ -148,7 +156,11 @@ class TtmlStudioDialogSmokeTest {
             compose.onAllNodes(hasText("人工指定"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("应用到歌词草稿") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
         compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
+        compose.waitUntil(timeoutMillis = 30_000) { applied != null }
         compose.runOnIdle {
             val output = requireNotNull(applied)
             assertTrue(output.contains("tts:ruby=\"container\""))
@@ -194,7 +206,10 @@ class TtmlStudioDialogSmokeTest {
         compose.onAllNodes(hasSetTextAction())[editableFields.lastIndex].performTextReplacement("まぶ")
 
         // Deliberately do NOT press "重新生成并检查": pressing Apply must include the new draft itself.
-        compose.onNodeWithText("应用到歌词草稿").performClick()
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("应用到歌词草稿") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
         compose.waitUntil(timeoutMillis = 30_000) { applied != null }
         compose.runOnIdle {
             assertTrue(dismissed)
@@ -216,7 +231,10 @@ class TtmlStudioDialogSmokeTest {
         compose.waitUntil(30000) { compose.onAllNodes(hasText("没有可用封面，保留原配色")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("假名").assertDoesNotExist()
         assertTrue(applied == null)
-        compose.onNodeWithText("应用到歌词草稿").performClick()
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("应用到歌词草稿") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
         compose.waitUntil(30000) { applied != null }
         assertFalse(requireNotNull(applied).contains("tts:ruby="))
     }
@@ -244,6 +262,9 @@ class TtmlStudioDialogSmokeTest {
         compose.waitUntil(30000) { compose.onAllNodes(hasText("来源 100% ›")).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(searched == listOf("何処へ"))
         assertTrue(applied == null)
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("应用到歌词草稿") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
         compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
         compose.waitUntil(30000) { applied != null }
         val xml = requireNotNull(applied)
