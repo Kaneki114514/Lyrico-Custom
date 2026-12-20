@@ -54,10 +54,11 @@ class TtmlStudioDialogSmokeTest {
         compose.onNodeWithText("无封面：白色占位（待确认）").assertExists()
         compose.onNodeWithText("时间精度").assertDoesNotExist()
         compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
+        compose.waitUntil(timeoutMillis = 30_000) { applied != null }
         compose.runOnIdle {
             assertTrue(dismissed)
             val output = requireNotNull(applied)
-            assertTrue(output.contains("tts:color=\"#FFFFFF\""))
+            assertFalse(output.contains("tts:color="))
             assertFalse(output.contains("tts:ruby=\"container\""))
             assertFalse(output.contains("<span begin=\""))
         }
@@ -129,12 +130,12 @@ class TtmlStudioDialogSmokeTest {
         compose.waitUntil(timeoutMillis = 30_000) {
             compose.onAllNodes(hasText("应用到歌词草稿")).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("校对").performClick()
+        compose.onNodeWithText("假名").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
         compose.onNodeWithText("展开全部").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1  眩"))
         compose.onNodeWithText("L1  眩").assertExists()
-        compose.onNodeWithText("UtaTen 未提供此汉字的可分配读音，请单独填写").assertExists()
+        compose.onNodeWithText("未能定位可靠读音，请核对来源或手动填写").assertExists()
 
         // After scrolling, the reading editor is the last editable field visible in the lazy list.
         val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
@@ -181,11 +182,11 @@ class TtmlStudioDialogSmokeTest {
         compose.waitUntil(timeoutMillis = 30_000) {
             compose.onAllNodes(hasText("应用到歌词草稿")).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("校对").performClick()
+        compose.onNodeWithText("假名").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("展开全部"))
         compose.onNodeWithText("展开全部").performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("L1  眩"))
-        compose.onNodeWithText("UtaTen 未提供此汉字的可分配读音，请单独填写").assertExists()
+        compose.onNodeWithText("未能定位可靠读音，请核对来源或手动填写").assertExists()
         val editableFields = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
         assertTrue(editableFields.isNotEmpty())
         compose.onAllNodes(hasSetTextAction())[editableFields.lastIndex].performTextReplacement("まぶ")

@@ -114,7 +114,7 @@ internal object TtmlDomEditor {
                 onlineReadings,
                 bestEffortReadings,
                 offlineReadingsEnabled,
-                kanaLine = kanaLines[lineKey],
+                kanaLine = if (offlineReadingsEnabled || onlineReadings.isNotEmpty()) kanaLines[lineKey] else null,
             )
             val unbound = JapaneseScript.hanCount(collected.surface) - resolution.readings.sumOf { JapaneseScript.hanCount(it.base) }
             if (unbound > 0) untimed[lineKey] = unbound

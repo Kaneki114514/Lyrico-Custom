@@ -17,7 +17,7 @@ internal object JapaneseRubyPerKanjiResolver {
     ): RubyResolution {
         val source = (onlineEntries as? UtaTenPageReadings)?.sourceName ?: "UtaTen"
         val automaticByPosition = mutableMapOf<Int, String>()
-        val reference = if (useOfflineLexicon && kanaLine != null) alignKanaLine(lineText, kanaLine) else emptyMap()
+        val reference = if (kanaLine != null) alignKanaLine(lineText, kanaLine) else emptyMap()
         val offline = mutableMapOf<Int, String>()
         val wordAt = mutableMapOf<Int, Pair<Int, JapaneseReadingEntry>>()
         val boundaries = mutableMapOf<Int, String>()
@@ -93,7 +93,11 @@ internal object JapaneseRubyPerKanjiResolver {
                 else onlineEntries.filter { it.surface == leaf.text }.distinctBy { it.reading }.singleOrNull()
             } else null
             val hasIndividualEdit = leaf.text.indices.any { "$leafId:k$it" in overrides }
-            if (whole != null && !hasIndividualEdit && JapaneseScript.isReading(whole.reading)) {
+            // Preserve per-character editing when the parts reconstruct the supplied word.
+            // A word without a reliable split still has one timed base and one complete note.
+            val needsWhole = whole != null && (leaf.text.any { it in "々ヶヵケ" } ||
+                leaf.text.indices.joinToString("") { automaticByPosition[leaf.offset + it].orEmpty() } != whole.reading)
+            if (whole != null && needsWhole && !hasIndividualEdit && JapaneseScript.isReading(whole.reading)) {
                 val id = "$leafId:word"
                 val override = overrides[id]?.trim()
                 val reading = override ?: whole.reading
