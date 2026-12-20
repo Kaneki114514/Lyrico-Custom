@@ -8,7 +8,7 @@ import com.lonx.lyrico.plugin.source.APPLE
 internal class StudioSong(val title: String?, val artist: String?, lines: List<TtmlPreviewLine>) {
     val original = lines.map { it.original }
     val vocals = original.mapIndexed { i, text ->
-        if (TtmlDomEditor.isNonSungLine(text, title, artist, i)) "" else text
+        if (lines[i].lineKey.startsWith("QQCredit") || TtmlDomEditor.isNonSungLine(text, title, artist, i)) "" else text
     }
     val sung = vocals.filter(String::isNotBlank)
     val japanese by lazy(LazyThreadSafetyMode.NONE) { TtmlDomEditor.hasJapaneseVocals(original, title, artist) }
@@ -32,7 +32,8 @@ internal object StudioAssembly {
         val usable = donor?.xml?.takeIf { StudioDraft.translationTexts(it).any(LyricFusion::isTranslation) }
         val notices = messages.toMutableList()
         if (donor != null && usable == null) notices += "该版本没有译文"
-        if (input != base) notices += "已保留 QQ 音乐片头"
+        if (input != base) notices += if (StudioDraft.displayLines(base).firstOrNull()?.startMs == 0L)
+            "已保留 QQ 音乐片头 · 零秒开唱，片头与首句同时开始" else "已保留 QQ 音乐片头"
         else if (combine) notices += "未添加片头，未识别到独立署名或前奏时间不足"
         return LyricFusion.prepare(input, usable, title, artist).copy(notice = notices.joinToString(" · "))
     }

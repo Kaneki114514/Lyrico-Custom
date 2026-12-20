@@ -60,28 +60,34 @@ internal object FusionDocument {
 
     fun withCredits(base: String, donor: String, title: String, artist: String): String {
         val source = StudioDraft.displayLines(donor)
-        val header = source.take(16).withIndex().takeWhile { (index, line) ->
-            TtmlDomEditor.isNonSungLine(line.original, title, artist, index)
+        val titleRow = Regex("""\s+[-–—|｜]\s+""")
+        val header = source.take(24).withIndex().takeWhile { (index, line) ->
+            TtmlDomEditor.isNonSungLine(line.original, title, artist, index) ||
+                (index == 0 && titleRow.containsMatchIn(line.original) &&
+                    source.getOrNull(1)?.let { TtmlDomEditor.isNonSungLine(it.original, title, artist, 1) } == true)
         }.map { it.value }.distinctBy { songKey(it.original) }
-        if (header.isEmpty() || header.size == source.size) return base
+        if (header.isEmpty()) return base
         val doc = TtmlXml.parse(base)
         val body = doc.documentElement.nodes("body").firstOrNull() ?: return base
         val rows = body.nodes("p")
-        val first = rows.firstOrNull() ?: return base
-        if (rows.any { it.getAttribute("begin").isNotBlank() &&
-                TtmlTime.parseMsOrNull(it.getAttribute("begin")) == null }) return base
+        if (rows.isEmpty()) return base
         val existing = rows.take(16).map { TtmlDomEditor.surfaceText(it).trim() }
             .withIndex().takeWhile { (i, line) -> TtmlDomEditor.isNonSungLine(line, title, artist, i) }
             .map { songKey(it.value) }.toSet()
         val credits = header.filterNot { songKey(it.original) in existing }
         if (credits.isEmpty()) return base
-        val end = (listOf(first) + first.nodes("span")).mapNotNull {
-            TtmlTime.parseMsOrNull(it.getAttribute("begin"))
-        }.minOrNull() ?: return base
+        val firstStart = rows.asSequence().mapNotNull { row ->
+            TtmlTime.parseMsOrNull(row.getAttribute("begin")) ?:
+                row.nodes("span").mapNotNull { TtmlTime.parseMsOrNull(it.getAttribute("begin")) }.minOrNull()
+        }.minOrNull() ?: 0L
         val bodyStart = TtmlTime.parseMsOrNull(body.getAttribute("begin")) ?: 0L
-        val begin = if (end - bodyStart >= credits.size * 200L) bodyStart else 0L
-        if (rows.drop(1).any { (TtmlTime.parseMsOrNull(it.getAttribute("begin")) ?: end) < end }) return base
-        if (end - begin < credits.size.toLong()) return base
+        val begin = if (firstStart - bodyStart >= credits.size * 200L) bodyStart else 0L
+        // With no lead-in the credits share the first instant. Never move a vocal.
+        val shared = firstStart - begin < credits.size.toLong()
+        val end = if (shared) {
+            val firstEnd = TtmlTime.parseMsOrNull(rows.first().getAttribute("end"))
+            (firstEnd ?: firstStart + 1500L).coerceIn(firstStart + 1L, firstStart + 2000L)
+        } else firstStart
         bindImplicitIds(rows)
         val used = rows.mapNotNull { it.lineId() }.toMutableSet()
         if (used.size != rows.size) return base
@@ -89,14 +95,14 @@ internal object FusionDocument {
         val proposed = credits.map { it.startMs ?: -1L }
         val fits = proposed.first() >= begin && proposed.last() < end &&
             proposed.zipWithNext().all { (a, b) -> a < b }
-        val times = if (fits) proposed else credits.indices.map { begin + (end - begin) * it / credits.size }
+        val times = if (shared) List(credits.size) { firstStart } else if (fits) proposed else credits.indices.map { begin + (end - begin) * it / credits.size }
         credits.forEachIndexed { index, row ->
             val p = doc.createElementNS(StudioNames.TTML, "p")
             var id = "QQCredit${index + 1}"
             while (!used.add(id)) id += "_"
             p.setAttributeNS(StudioNames.ITUNES, "itunes:key", id)
             p.setAttribute("begin", LyricsTimestamp.formatTtml(times[index]))
-            p.setAttribute("end", LyricsTimestamp.formatTtml(times.getOrNull(index + 1) ?: end))
+            p.setAttribute("end", LyricsTimestamp.formatTtml(if (shared) end else times.getOrNull(index + 1) ?: end))
             p.textContent = row.original
             intro.appendChild(p)
         }

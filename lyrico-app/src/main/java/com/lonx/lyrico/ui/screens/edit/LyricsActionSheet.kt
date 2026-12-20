@@ -34,13 +34,8 @@ internal fun LyricsActionSheet(
     onOpenTtmlStudio: () -> Unit,
     toolsOnly: Boolean = false,
 ) {
-    EditorSheet(
-        show = show,
-        enableNestedScroll = false,
-        title = if (toolsOnly) "格式、偏移与整理" else stringResource(R.string.action_lyrics_options),
-        onDismissRequest = onDismissRequest,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+    if (!show) return
+    ToolsSheet(if (toolsOnly) "格式、偏移与整理" else stringResource(R.string.action_lyrics_options), onDismissRequest) {
             EditorMenuGroup {
                 LyricsActionItems(
                     hasLyricsSearchSources, onSearchLyrics, onImportLyrics, hasLyrics,
@@ -49,7 +44,6 @@ internal fun LyricsActionSheet(
                     onOpenTtmlStudio, toolsOnly,
                 )
             }
-        }
     }
 }
 

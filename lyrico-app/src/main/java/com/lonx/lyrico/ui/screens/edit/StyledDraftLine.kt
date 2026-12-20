@@ -42,13 +42,15 @@ internal fun readableInk(source: Color, surface: Color): Color {
 internal fun StyledDraftLine(line: TtmlPreviewLine, fallback: Color, colored: Boolean, number: Int? = null) {
     val base = line.runs.firstNotNullOfOrNull { it.color.asInk() }
     val background = when {
-        number != null -> lerp(Workbench.background, Workbench.accent, .085f)
+        colored && base != null && base.luminance() < .18f -> Color(0xFFFAF9FC)
+        colored && number != null -> lerp(Color(0xFF191820), base ?: Workbench.accent, .065f)
+        number != null -> lerp(Workbench.background, Workbench.accent, .055f)
         !colored -> Workbench.background
         base != null && base.luminance() < .18f -> Color(0xFFF7F6FA)
         else -> Color(0xFF242128)
     }
-    val ink = readableInk(base ?: fallback, background)
-    val secondary = readableInk(ink.copy(alpha = .76f), background)
+    val ink = readableInk(base ?: if (colored) Color.White else fallback, background)
+    val secondary = readableInk(ink.copy(alpha = .82f), background)
     Row(Modifier.fillMaxWidth().background(background).padding(horizontal = 12.dp, vertical = 9.dp)) {
         if (number != null) Text(number.toString(), Modifier.widthIn(min = 30.dp).padding(end = 6.dp, top = 3.dp),
             color = secondary, fontSize = 12.sp)

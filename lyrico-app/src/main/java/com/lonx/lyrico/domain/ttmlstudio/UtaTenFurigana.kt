@@ -327,10 +327,27 @@ object UtaTenFurigana {
         val counts = linkedMapOf<JapaneseReadingEntry, Int>()
         val plain = StringBuilder()
         val positions = mutableMapOf<Int, JapaneseReadingEntry>()
+        val alternative = Regex("""^([^()/／（）]+)(?:[(（]([^()（）]+)[)）]|[/／]([^/／]+))$""")
         fun record(rawSurface: String, rawReading: String) {
             val surface = rawSurface.filterNot { it.isWhitespace() || it == '\u200B' }
             val reading = java.text.Normalizer.normalize(rawReading, java.text.Normalizer.Form.NFKC)
                 .filterNot { it.isWhitespace() || it == '\u200B' }
+            // One printed ruby may cover two interchangeable spellings. Keep
+            // both source positions so Apple can use either one, or both.
+            val variants = alternative.matchEntire(surface)
+            if (variants != null && JapaneseScript.isReading(reading)) {
+                val parts = variants.groupValues.drop(1).filter(String::isNotEmpty)
+                if (parts.size == 2 && parts.all { JapaneseScript.hasRubyBase(it) }) {
+                    for (part in parts) {
+                        val suffix = part.takeLastWhile(JapaneseScript::isKana)
+                        if (suffix.isNotEmpty() && reading.endsWith(suffix) && reading.length > suffix.length) {
+                            record(part.dropLast(suffix.length), reading.dropLast(suffix.length))
+                            plain.append(songKey(suffix))
+                        } else record(part, reading)
+                    }
+                    return
+                }
+            }
             val key = songKey(surface)
             if (key.isNotEmpty() && JapaneseScript.hasRubyBase(surface) && JapaneseScript.isReading(reading)) {
                 val entry = JapaneseReadingEntry(surface, reading)

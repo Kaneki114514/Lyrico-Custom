@@ -540,6 +540,7 @@ internal object TtmlDomEditor {
             .filterNot { Character.getType(it) == Character.FORMAT.toInt() || it in '\uFE00'..'\uFE0F' }
             .trimStart('【', '[', '(', ' ', '·', '•')
             .replace('∶', ':').replace('꞉', ':').replace('︰', ':')
+        if (paragraphIndex < 24 && byline.containsMatchIn(creditText)) return true
         val compact = creditText.filterNot(Char::isWhitespace)
         if (shortCredits.containsMatchIn(compact) || credits.containsMatchIn(compact) ||
             paragraphIndex < 16 && openingRole.containsMatchIn(creditText)) return true
@@ -567,6 +568,7 @@ internal object TtmlDomEditor {
         return shortCredits.containsMatchIn(normalized)
     }
 
+    private val byline = Regex("""(?i)^(?:(?:lyrics?|words|music|composed|produced|arranged|written|mixed|mastered|performed|vocals?)(?:\s*(?:&|and|/)\s*(?:lyrics?|words|music|composed|produced|arranged|written))*\s+by\s*[:：]|(?:作[詞词]・?作曲|作編曲|词曲制作|和声编写|录音师|混音师|母带工程师|制作统筹|乐曲协力)\s*[:：]|QQ音乐享有)""")
     private val openingRole = Regex("""^(?:作?[词詞曲]|[编編]曲|作[词詞]作曲|作曲作[词詞]|[词詞]曲|作[词詞]・作曲)[\s\p{Z}]*[】\]：:／/|｜·・=—-]+""")
     private val shortCredits = Regex(
             "^(?:作词|作詞|作曲|編曲|编曲|作編曲|词曲|詞曲|词|詞|曲|演唱|歌唱|歌|唄|歌詞|歌词|lyricist|lyrics?|words|composer|music|arranger(?:ed)?|producer|vocals?(?:\\s+by)?)" +

@@ -264,7 +264,6 @@ fun EditMetadataScreen(
     }
 
     val imeVisible = WindowInsets.isImeVisible
-    val isFloatingToolbarVisible = !imeVisible
 
     val picturePages = buildList {
         add(
@@ -890,7 +889,13 @@ fun EditMetadataScreen(
             }
         }
     }
-    val fields = EditorPages(editorPager, sections, lists) { section, replayGainHeader ->
+    val fields = EditorPages(editorPager, sections, lists, tools = {
+        androidx.compose.animation.AnimatedVisibility(visible = !imeVisible) {
+            EditorDock(editorPage, if (editorPage == 1 && (!embedded || uiState.syncLyrics == null) && raw.isNotBlank()) {
+                { focusLyricKey = null; showTtmlStudio = true }
+            } else null, { searchSection = editorPage }, { isFabMenuExpanded = true })
+        }
+    }) { section, replayGainHeader ->
         editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader, section, preview, tagSummary, lyricSummary)
     }
     val title = uiState.songInfo?.tagData?.title
@@ -903,37 +908,10 @@ fun EditMetadataScreen(
     val canEditLyrics = lyricPage && (!embedded || uiState.syncLyrics == null)
     val changedLyrics = raw != originalTagData?.lyrics.orEmpty()
     val undoLyrics = fieldUndo.restoreAction("lyrics")
-    val fabMenuItemCount = when {
-        canEditLyrics -> 2 + (if (raw.isNotBlank()) 3 else 0) +
-            (if (changedLyrics) 1 else 0) + (if (undoLyrics != null) 1 else 0)
-        lyricPage -> 2
-        editorPage == 0 && editingTagData != null -> 5
-        editorPage == 0 -> 3
-        else -> 2
-    }
     val snackbarHost: @Composable () -> Unit = { SnackbarHost(snackbarHostState) }
-    val fabStyle = ExpandableFabMenuStyle.default()
-    val actionsFabBottomOffset = 0.dp
-    val fabBottomPadding = actionsFabBottomOffset +
-        ExpandableFabMenuPosition.BottomEnd.edgePadding.calculateBottomPadding() + fabStyle.mainFabSize + 16.dp
     val fab: @Composable BoxScope.() -> Unit = {
-    if (isFloatingToolbarVisible && editorPage != 2 && editingTagData != null) {
-        EditorDock(lyricPage, fabStyle.mainFabSize, if (canEditLyrics && raw.isNotBlank()) {
-            { focusLyricKey = null; showTtmlStudio = true }
-        } else null) { searchSection = editorPage }
-    }
-    ExpandableFabMenu(
-        modifier = Modifier
-            .padding(bottom = actionsFabBottomOffset),
-        style = fabStyle,
-        visible = isFloatingToolbarVisible,
-        expanded = isFabMenuExpanded,
-        enabled = true,
-        itemCount = fabMenuItemCount,
-        onExpandedChange = { expanded ->
-            isFabMenuExpanded = expanded
-        }
-    ) {
+    if (isFabMenuExpanded) ToolsSheet(listOf("歌曲数据", "歌词工具", "回放增益")[editorPage],
+        { isFabMenuExpanded = false }) {
         if (canEditLyrics) {
             FabMenuItem(label = stringResource(R.string.action_import_lyrics), icon = LucideIcons.FileDown,
                 iconTint = FabIconColors.blue, onClick = {
@@ -1002,7 +980,7 @@ fun EditMetadataScreen(
     EditMetadataPage(
         uiState = uiState,
         title = title,
-        fabBottomPadding = fabBottomPadding,
+        fabBottomPadding = 0.dp,
         onBack = onBack,
         onSave = viewModel::saveMetadata,
         snackbarHost = snackbarHost,

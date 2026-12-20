@@ -287,7 +287,7 @@ internal fun FusionSearch(
     var edits by remember(selection) { mutableStateOf<Map<Int, String>>(emptyMap()) }
     var corrected by remember(selection) { mutableStateOf<Map<String, LyricFusion.Correction>>(emptyMap()) }
     var pendingLine by remember(selection) { mutableStateOf<Int?>(null) }
-    var gaps by remember(selection) { mutableStateOf(true) }
+    var gaps by remember(selection) { mutableStateOf(false) }
     var editIndex by remember(selection) { mutableStateOf<Int?>(null) }
     var versions by remember(slots) { mutableStateOf<Slot?>(null) }
     val primary = left.version
@@ -296,7 +296,7 @@ internal fun FusionSearch(
         hasOriginal -> primary?.original
         else -> null
     }
-    val align = primary != null && rightVersion?.translated == true && !same
+    val align = primary != null && rightVersion != null && (rightVersion.translated || credits) && !same
     val renderKey = remember(selection, primary, rightVersion, assigned, edits) { Any() }
     var failed by remember(renderKey) { mutableStateOf(false) }
     var problem by remember(renderKey) { mutableStateOf("") }
@@ -340,12 +340,12 @@ internal fun FusionSearch(
         }
     }
     val valid = if (tagsOnly) tag != null && chosen.isNotEmpty() else !draftXml.isNullOrBlank() &&
-        !loading && !failed && left.error == null && other.error == null && (!noTranslation || same)
+        !loading && !failed && left.error == null && other.error == null && (!noTranslation || same || credits)
     val showReview = hasOriginal && translation != null && !loading && !noTranslation && !failed && other.error == null
     val missing = remember(result, title, artist, showReview) {
         if (!showReview || result == null) emptyList() else result.lines.indices.filter { i ->
             val line = result.lines[i]
-            line.translation.isNullOrBlank() &&
+            line.translation.isNullOrBlank() && !line.lineKey.startsWith("QQCredit") &&
                 !TtmlDomEditor.isNonSungLine(line.original, title, artist, i) &&
                 (JapaneseScript.containsHan(line.original) || JapaneseScript.containsKana(line.original))
         }

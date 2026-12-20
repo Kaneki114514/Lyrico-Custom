@@ -9,11 +9,6 @@ import com.lonx.lyrico.domain.ttmlstudio.StudioAssembly.Track
 
 /** Per-song cache. A successful original lookup does not prove this version includes a translation. */
 internal class FusionSession(sources: List<SearchSource>) {
-    private fun artistAliases(value: String): Set<String> {
-        val parts = value.split(Regex("""(?i)\s+from\s+|[（(）)]"""))
-        return (listOf(value) + parts.take(1) + Regex("""[（(]([^）)]+)[）)]""").findAll(value)
-            .map { it.groupValues[1] }.toList()).map(::songKey).filter { it.isNotBlank() }.toSet()
-    }
     private val plugins = sources.associateBy { it.id }
     private val candidates = StudioCache<SongSearchResult, List<LyricsCandidateResult>>(16)
 
@@ -106,10 +101,9 @@ internal class FusionSession(sources: List<SearchSource>) {
             StudioWork.compute {
                 val original = left.song
                 val donor = requireNotNull(right.song)
-                val credits = keepCredits && original != null &&
-                    (FusionCandidates.sameSong(donor, original.title, original.artist) ||
-                        (songKey(original.title).isNotEmpty() && songKey(original.title) == songKey(donor.title) &&
-                            (artistAliases(original.artist) intersect artistAliases(donor.artist)).isNotEmpty()))
+                // Both versions were explicitly selected. Artist aliases and localized
+                // titles must not silently override the user's credit switch.
+                val credits = keepCredits && original != null
                 // Local translations are user edits. Let the aligner surface conflicts.
                 val base = if (original == null) left.full.xml else left.original.xml
                 StudioAssembly.plan(Track(original?.pluginId.orEmpty(), base),

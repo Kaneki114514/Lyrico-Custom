@@ -134,8 +134,11 @@ internal fun LazyListScope.editMetadataFieldItems(
         } else items(preview.size, key = { "lyric-row-$it" }, contentType = { "lyric-row" }) { i ->
             val line = preview[i]
             val ink = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
-            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
-                .clip(com.lonx.lyrico.ui.components.Workbench.card)
+            val shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                topStart = if (i == 0) 18.dp else 0.dp, topEnd = if (i == 0) 18.dp else 0.dp,
+                bottomStart = if (i == preview.lastIndex) 18.dp else 0.dp,
+                bottomEnd = if (i == preview.lastIndex) 18.dp else 0.dp)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(shape)
                 .clickable(onClickLabel = "编辑第 ${i + 1} 行") { actions.onEditLine(line.lineKey) }) {
                 StyledDraftLine(line, ink, colored, number = i + 1)
             }

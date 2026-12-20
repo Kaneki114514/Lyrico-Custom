@@ -12,17 +12,18 @@ internal fun decodeAlbumArtwork(bytes: ByteArray?): CoverImage? {
     val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toString(Charsets.ISO_8859_1)
     // Don't decode several large covers in parallel in a batch.
     return synchronized(grids) {
-        grids[digest] ?: sampleCover(bytes)?.also {
+        grids[digest] ?: (sampleCover(bytes, false) ?: sampleCover(bytes, true))?.also {
             grids[digest] = it
             if (grids.size > 32) grids.remove(grids.keys.first())
         }
     }
 }
 
-private fun sampleCover(bytes: ByteArray): CoverImage? {
+private fun sampleCover(bytes: ByteArray, compact: Boolean): CoverImage? {
     return runCatching {
         val options = BitmapFactory.Options().apply {
             inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+            inSampleSize = 1
             inScaled = false
             inJustDecodeBounds = true
         }
@@ -30,7 +31,8 @@ private fun sampleCover(bytes: ByteArray): CoverImage? {
         if (options.outWidth !in 1..16384 || options.outHeight !in 1..16384) return null
         // The reference picks the accent BEFORE making its 512 px thumbnail.
         // Preserve that grid for normal covers. Bound oversized decodes to 64 MiB.
-        while ((options.outWidth.toLong() / options.inSampleSize) *
+        while ((compact && maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 512) ||
+            (options.outWidth.toLong() / options.inSampleSize) *
             (options.outHeight.toLong() / options.inSampleSize) > 16L * 1024 * 1024) {
             options.inSampleSize *= 2
         }

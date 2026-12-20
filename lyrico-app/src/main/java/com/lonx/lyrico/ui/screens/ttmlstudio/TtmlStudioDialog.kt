@@ -294,7 +294,7 @@ internal fun TtmlStudioDialog(
             if (cover != null) coverRequested = true
             val lookup = if (fresh.successful) fresh else onlineLookup?.takeIf { it.successful } ?: fresh
             if (needKana && !fresh.successful) message = if (lookup.successful) "刷新失败，已保留上次读音" else "未取得可靠读音，已保留原注和手动修改"
-            if (auto && !coverRequested) message = listOfNotNull(message, "没有可用封面，保留原配色").joinToString(" · ")
+            if (auto && !coverRequested) message = listOfNotNull(message, if (coverBytes == null || coverBytes.isEmpty()) "没有可用封面，保留原配色" else "封面解码失败，保留原配色").joinToString(" · ")
             val retained = session.fillRepeats(result, session.overrides(readingDrafts, automaticReadings))
             val request = TtmlStudioRequest(working, title, artist, cover, applyColors = coverRequested,
                 readingOverrides = retained.filterKeys { it.endsWith(TtmlDomEditor.SKIP_RUBY) },
