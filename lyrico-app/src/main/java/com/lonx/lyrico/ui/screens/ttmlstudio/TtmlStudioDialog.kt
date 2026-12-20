@@ -81,6 +81,7 @@ import com.moriafly.salt.ui.SaltTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.koin.core.context.GlobalContext
@@ -140,6 +141,7 @@ internal fun TtmlStudioDialog(
     artist: String?,
     coverBytes: ByteArray?,
     onDismiss: () -> Unit,
+    lookupOverride: (suspend (List<String>) -> UtaTenLookup)? = null,
     onApply: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -166,7 +168,7 @@ internal fun TtmlStudioDialog(
     var tab by remember { mutableStateOf(1) }
     var advanced by remember { mutableStateOf(false) }
     var oneTap by remember { mutableStateOf(false) }
-    var networkAttempt by remember { mutableStateOf(0) }
+    var networkAttempt by remember(rawLyrics, title, artist) { mutableStateOf(0) }
 
     val uriHandler = LocalUriHandler.current
     var offline by remember { mutableStateOf(false) }
@@ -184,6 +186,12 @@ internal fun TtmlStudioDialog(
             val baseline = withContext(Dispatchers.Default) {
                 TtmlStudioEngine.convert(TtmlStudioRequest(working, title, artist, applyColors = false))
             }
+            onlineLookup = null
+            decodedCover = null
+            coverRequested = false
+            selectedLine = null
+            undo.clear()
+            redo.clear()
             coverReady = true
             result = baseline
             readingDrafts = baseline.readings.associate { it.id to it.reading.orEmpty() }
@@ -199,16 +207,16 @@ internal fun TtmlStudioDialog(
         val manualColors = coverRequested && coverPalette?.let {
             it.foregroundHex != foregroundDraft || it.glowHex != glowDraft
         } == true
-        val cover = decodedCover ?: if (auto) withContext(Dispatchers.Default) {
-            runCatching { decodeCoverForTtmlStudio(coverBytes) }.getOrNull()
-        } else null
-        decodedCover = cover
-        if (cover != null) coverRequested = true
+        val cachedCover = decodedCover
+        val artwork = async(Dispatchers.Default) {
+            cachedCover ?: if (auto) runCatching { decodeCoverForTtmlStudio(coverBytes) }.getOrNull() else null
+        }
         val allLines = result?.previewLines.orEmpty().map { it.original }
         val lines = allLines.filterIndexed { i, text -> !TtmlDomEditor.isNonSungLine(text, title, artist, i) }
         val needKana = TtmlDomEditor.hasJapaneseVocals(allLines, title, artist) && lines.any(JapaneseScript::hasRubyBase)
-        val fresh = if (!needKana) UtaTenLookup() else if (auto && onlineLookup?.successful == true)
-            requireNotNull(onlineLookup) else try {
+        val fresh = if (!needKana) UtaTenLookup() else if (auto && onlineLookup?.successful == true &&
+            searchTitle == title.orEmpty() && searchArtist == artist.orEmpty())
+            requireNotNull(onlineLookup) else if (lookupOverride != null) lookupOverride(lines) else try {
             var lookup = withContext(Dispatchers.IO) {
                 // Reuse Lyrico's configured proxy/network client when the real app is running.
                 // Unit/preview compositions without Koin simply use the standalone HTTPS client.
@@ -236,6 +244,9 @@ internal fun TtmlStudioDialog(
         } catch (_: Exception) {
             UtaTenLookup(error = "读音搜索失败，可稍后重试")
         }
+        val cover = artwork.await()
+        decodedCover = cover
+        if (cover != null) coverRequested = true
         val lookup = if (fresh.successful) fresh else onlineLookup?.takeIf { it.successful } ?: fresh
         if (needKana && !fresh.successful) message = if (lookup.successful) "刷新失败，已保留上次读音" else "未取得可靠读音，已保留原注和手动修改"
         if (auto && !coverRequested) message = listOfNotNull(message, "没有可用封面，保留原配色").joinToString(" · ")
@@ -401,7 +412,7 @@ internal fun TtmlStudioDialog(
             if (!lookup.successful) {
                 lookupUtaTenFromUrlWithWebView(context, url)?.let { lookup = it }
             }
-            lookup = UtaTenFurigana.verify(lookup, result?.previewLines.orEmpty().map { it.original })
+            lookup = UtaTenFurigana.verify(lookup, result?.previewLines.orEmpty().map { it.original }.filterIndexed { i, text -> !TtmlDomEditor.isNonSungLine(text, title, artist, i) })
             if (lookup.successful) {
                 onlineLookup = lookup
                 val baseline = withContext(Dispatchers.Default) {
@@ -722,9 +733,10 @@ internal fun TtmlStudioDialog(
                                 StudioCard {
                                     SectionTitle(if (current.report.canExport) "可以应用或导出" else "请先处理以下问题")
                                     Text(if (coverRequested) "已应用配色" else "保留原配色", color = look.text)
+                                    if (japanese && current.report.reviews.any { it.code == "RUBY_NEEDS_WORD_TIMING" || it.code == "RUBY_UNTIMED" }) Text("部分歌词缺少逐字时间，已保留原文", color = look.text)
                                     if (japanese && missing + review > 0) {
                                         PillButton("校对读音 · 待补 $missing，复核 $review", { tab = 0 }, enabled = !busy)
-                                    } else Text(if (japanese) "无需校对" else "无需假名", color = look.text)
+                                    } else if (!japanese) Text("无需假名", color = look.text) else if (current.readings.isNotEmpty()) Text("无需校对", color = look.text)
                                     PillButton(if (advanced) "收起详情" else "查看来源与技术详情", { advanced = !advanced })
                                 }
                             }
@@ -953,7 +965,9 @@ private fun RubyLine(line: TtmlPreviewLine, row: List<TtmlReadingCandidate>, dra
     val glow = parseColorOr(palette.glowHex, Color.White)
     val amber = Color(0xFFFFC77A)
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
-        FlowRow(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (row.isEmpty()) {
+            Text(line.original, color = ink, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium)
+        } else FlowRow(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val notes = row.map { drafts[it.id] }
             val units = remember(line, row, notes) { glyphs(line.original, row, drafts) }
             for (unit in units) {

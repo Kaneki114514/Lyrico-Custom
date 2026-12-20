@@ -1,6 +1,8 @@
 package com.lonx.lyrico.ui.screens.ttmlstudio
 
 import android.app.Application
+import com.lonx.lyrico.domain.ttmlstudio.JapaneseReadingEntry
+import com.lonx.lyrico.domain.ttmlstudio.UtaTenLookup
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -217,5 +219,37 @@ class TtmlStudioDialogSmokeTest {
         compose.onNodeWithText("应用到歌词草稿").performClick()
         compose.waitUntil(30000) { applied != null }
         assertFalse(requireNotNull(applied).contains("tts:ruby="))
+    }
+
+    @Test fun oneTapCombinesCoverAndReadingWithoutSavingOrAnnotatingHeader() {
+        val raw = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+            <body><div><p begin="0s" end="1s"><span tts:ruby="container"><span tts:ruby="base" begin="0s" end="1s">翼</span><span tts:ruby="text">つばさ</span></span> (羽翼) - 多田葵 (ただ あおい)</p>
+            <p begin="1s" end="3s"><span begin="1s" end="2s">何処</span><span begin="2s" end="3s">へ</span></p></div></body></tt>"""
+        val image = android.graphics.Bitmap.createBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888)
+        image.eraseColor(0xffbb3355.toInt())
+        val bytes = java.io.ByteArrayOutputStream().also {
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        var applied: String? = null
+        var searched = emptyList<String>()
+        compose.setContent {
+            TtmlStudioDialog(rawLyrics = raw, title = "翼", artist = null, coverBytes = bytes,
+                onDismiss = {}, lookupOverride = { lines ->
+                    searched = lines
+                    UtaTenLookup(listOf(JapaneseReadingEntry("何処", "どこ")), matchedPercent = 100)
+                }, onApply = { applied = it })
+        }
+        compose.waitUntil(30000) { compose.onAllNodes(hasText("一键编辑 TTML")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("一键编辑 TTML").performClick()
+        compose.waitUntil(30000) { compose.onAllNodes(hasText("来源 100% ›")).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(searched == listOf("何処へ"))
+        assertTrue(applied == null)
+        compose.onNodeWithText("应用到歌词草稿").assertIsEnabled().performClick()
+        compose.waitUntil(30000) { applied != null }
+        val xml = requireNotNull(applied)
+        assertTrue(xml.contains("tts:color="))
+        assertTrue(xml.contains(">どこ</span>"))
+        assertTrue(xml.contains(">翼</span>"))
+        assertFalse(xml.contains("つばさ"))
     }
 }

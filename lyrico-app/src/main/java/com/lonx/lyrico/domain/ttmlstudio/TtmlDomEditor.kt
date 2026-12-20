@@ -94,7 +94,20 @@ internal object TtmlDomEditor {
             val collected = collectLeaves(paragraph, lineKey, canonicalByContainer)
             val leaves = collected.leaves
             val plainNodes = collected.plainNodes
-            val japanese = !isNonSungLine(collected.surface, title, artist, paragraphIndex) &&
+            val metadata = isNonSungLine(collected.surface, title, artist, paragraphIndex)
+            if (metadata) {
+                // Remove stale timed header annotations left by older Studio exports.
+                // Keep the styled outer span and its original timed child.
+                for (ruby in canonicalRubies) {
+                    val base = ruby.container.childElements().singleOrNull { it.isRuby("base") } ?: continue
+                    if (beginEnd(base) == null) continue
+                    ruby.container.removeChild(ruby.note)
+                    ruby.container.removeAttributeNS(StudioNames.TTS, "ruby")
+                    base.removeAttributeNS(StudioNames.TTS, "ruby")
+                    normalizedCount--
+                }
+            }
+            val japanese = !metadata &&
                 (
                     JapaneseScript.containsKana(collected.surface) ||
                         (hasJapaneseContext && JapaneseScript.hasRubyBase(collected.surface))
