@@ -177,7 +177,8 @@ internal object TtmlDomEditor {
             for (leaf in leaves) {
                 val reading = resolution.readingById[leaf.id]
                 val pieces = byLeaf[leaf.id].orEmpty()
-                if (pieces.size > 1 && pieces.any { it.manual } &&
+                val split = leaf.id + JapaneseRubyPerKanjiResolver.SPLIT_LEAF in readingOverrides
+                if (pieces.size > 1 && (split || pieces.any { it.manual }) &&
                     pieces.joinToString("") { it.base } == leaf.text) {
                     val existing = canonicalRubies.firstOrNull { it.leaf.id == leaf.id }
                     val node = existing?.container ?: plainNodes[leaf.id]

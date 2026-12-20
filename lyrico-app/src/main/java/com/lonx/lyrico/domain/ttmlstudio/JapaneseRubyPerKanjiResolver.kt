@@ -5,6 +5,8 @@ package com.lonx.lyrico.domain.ttmlstudio
  * partition a reading already supplied by UtaTen (or already present in source TTML).
  */
 internal object JapaneseRubyPerKanjiResolver {
+    const val SPLIT_LEAF = ":splitLeaf"
+
     fun resolve(
         lineKey: String,
         lineText: String,
@@ -107,8 +109,10 @@ internal object JapaneseRubyPerKanjiResolver {
         leaves.forEachIndexed { leafIndex, leaf ->
             if (!JapaneseScript.hasRubyBase(leaf.text)) return@forEachIndexed
             val leafId = "$lineKey:$leafIndex"
+            val hasIndividualEdit = leaf.text.indices.any { "$leafId:k$it" in overrides } ||
+                leafId + SPLIT_LEAF in overrides
             val timed = timedWords[leaf.offset]
-            if (timed != null) {
+            if (timed != null && !hasIndividualEdit) {
                 val id = "$leafId:word"
                 val manual = overrides[id]?.trim()
                 val note = manual ?: automaticByPosition.getValue(leaf.offset)
@@ -141,7 +145,6 @@ internal object JapaneseRubyPerKanjiResolver {
                 if (onlineEntries is UtaTenPageReadings) local[leaf.offset]?.takeIf { it.surface.length == leaf.text.length }
                 else onlineEntries.filter { it.surface == leaf.text }.distinctBy { it.reading }.singleOrNull()
             } else null
-            val hasIndividualEdit = leaf.text.indices.any { "$leafId:k$it" in overrides }
             // Preserve per-character editing when the parts reconstruct the supplied word.
             // A word without a reliable split still has one timed base and one complete note.
             val needsWhole = whole != null && ("$leafId:word" in overrides ||
@@ -176,7 +179,7 @@ internal object JapaneseRubyPerKanjiResolver {
                     JapaneseScript.isRubyBase(ch) || JapaneseScript.isSupplementaryHan(leaf.text, charIndex) -> {
                         val id = "$leafId:k$charIndex"
                         val pos = leaf.offset + charIndex
-                        val online = automaticByPosition[pos]
+                        val online = if (timed != null) null else automaticByPosition[pos]
                         val original = existingSegments?.getOrNull(charIndex)
                             ?: if (leaf.alreadyAnnotated && leaf.text.length == 1)
                                 leaf.existingReading?.takeIf(JapaneseScript::isReading) else null

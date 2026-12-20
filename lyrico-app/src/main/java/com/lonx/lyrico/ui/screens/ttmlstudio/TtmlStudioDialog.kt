@@ -24,8 +24,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -169,6 +172,8 @@ internal fun TtmlStudioDialog(
     var coverPalette by remember { mutableStateOf<LyricColorPalette?>(null) }
     var readingDrafts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var automaticReadings by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var onlyIssues by remember(rawLyrics) { mutableStateOf(false) }
+    var editingText by remember(rawLyrics) { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var searching by remember { mutableStateOf<String?>(null) }
@@ -327,7 +332,7 @@ internal fun TtmlStudioDialog(
         val overrides = session.fillRepeats(result, submitted)
         val filled = overrides.size - submitted.size
         val invalid = overrides.keys.firstOrNull {
-            !it.endsWith(TtmlDomEditor.SKIP_RUBY) && !JapaneseScript.isReading(overrides.getValue(it))
+            !it.endsWith(TtmlDomEditor.SKIP_RUBY) && !it.endsWith(JapaneseRubyPerKanjiResolver.SPLIT_LEAF) && !JapaneseScript.isReading(overrides.getValue(it))
         }
         if (invalid != null) {
             val item = result?.readings?.firstOrNull { it.id == invalid }
@@ -352,7 +357,9 @@ internal fun TtmlStudioDialog(
             automaticReadings = converted.readings.filterNot { it.manual }.associate { it.id to it.reading.orEmpty() }
             readingDrafts = converted.readings.associate { item ->
                 item.id to (if (item.manual) overrides[item.id].orEmpty().trim() else item.reading.orEmpty())
-            } + overrides.filterKeys { it.endsWith(TtmlDomEditor.SKIP_RUBY) }
+            } + overrides.filterKeys {
+                it.endsWith(TtmlDomEditor.SKIP_RUBY) || it.endsWith(JapaneseRubyPerKanjiResolver.SPLIT_LEAF)
+            }
             if (onDone != null && converted.report.canExport && tracks != null) {
                 val output = runCatching { session.output(converted, tracks) }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -467,6 +474,7 @@ internal fun TtmlStudioDialog(
             val secondary = look.muted
             val warning = look.caution
             val lists = mapOf(1 to rememberLazyListState(), 2 to rememberLazyListState())
+            val issuesList = rememberLazyListState()
             var focusPending by remember(initialLineKey) { mutableStateOf(initialLineKey) }
             LaunchedEffect(current, focusPending) {
                 val key = focusPending ?: return@LaunchedEffect
@@ -475,6 +483,8 @@ internal fun TtmlStudioDialog(
                 val index = rows.indexOfFirst { it.lineKey == key }
                 if (index >= 0) {
                     tab = 1
+                    onlyIssues = false
+                    editingText = false
                     selectedLine = key
                     draftOriginal = rows[index].original
                     draftTranslation = rows[index].translation.orEmpty()
@@ -501,6 +511,19 @@ internal fun TtmlStudioDialog(
                     }
                 } else {
                     val byLine = remember(current) { current.readings.groupBy { it.lineKey } }
+                    val numbers = remember(current) {
+                        current.previewLines.mapIndexed { index, line -> line.lineKey to index + 1 }.toMap()
+                    }
+                    val issues = remember(current) {
+                        current.previewLines.filter { line ->
+                            byLine[line.lineKey].orEmpty().any { !it.resolved || it.review }
+                        }
+                    }
+                    LaunchedEffect(current, onlyIssues) {
+                        if (onlyIssues && !dirty && issues.none { it.lineKey == selectedLine }) selectedLine = null
+                    }
+                    val filtered = lyrics && onlyIssues
+                    val previewState = if (filtered) issuesList else lists.getValue(tab)
                     val review = remember(current) { current.readings.count { it.review && it.resolved } }
                     val missing = current.unresolvedCount
                     val status = when {
@@ -524,10 +547,10 @@ internal fun TtmlStudioDialog(
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().clickable(enabled = japanese) {
+                    Row(Modifier.fillMaxWidth().clickable(enabled = japanese && !dirty) {
                         tab = 1
                         settingsOpen = !settingsOpen || !lyrics
-                        if (settingsOpen) scope.launch { lists.getValue(1).scrollToItem(0) }
+                        if (settingsOpen) scope.launch { (if (onlyIssues) issuesList else lists.getValue(1)).scrollToItem(0) }
                     }
                         .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(status, Modifier.weight(1f), color = if (missing + review > 0) warning else secondary, fontSize = 13.sp)
@@ -553,29 +576,26 @@ internal fun TtmlStudioDialog(
                             readingDrafts = readingDrafts + (item.id to value)
                         }
                     }
-                    if (lyrics && japanese && missing + review > 0) {
-                        val pendingLines = remember(current, readingDrafts) {
-                            val pendingEdits = session.fillRepeats(current, currentOverrides())
-                            current.readings.filter { (!it.resolved || it.review) &&
-                                !JapaneseScript.isReading(pendingEdits[it.id].orEmpty()) }
-                                .sortedBy { it.resolved }.map { it.lineKey }.distinct()
-                        }
-                        if (pendingLines.isNotEmpty()) PillButton(if (selectedLine == null) "定位待校对歌词" else "下一处待校对", {
-                            if (historyField != null) recompute(false)
-                            val next = (pendingLines.indexOf(selectedLine.orEmpty()) + 1) % pendingLines.size
-                            val index = current.previewLines.indexOfFirst { it.lineKey == pendingLines[next] }
-                            if (index >= 0) {
-                                settingsOpen = false
-                                val line = current.previewLines[index]
-                                draftOriginal = line.original
-                                draftTranslation = line.translation.orEmpty()
-                                selectedLine = line.lineKey
-                                val offset = if (undo.isNotEmpty() || redo.isNotEmpty()) 2 else 1
-                                scope.launch { lists.getValue(1).animateScrollToItem(index + offset + (if (current.report.canExport) 0 else 1)) }
+                    if (lyrics && (onlyIssues || issues.isNotEmpty())) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(false to "全部 ${current.previewLines.size}", true to "待校对 ${issues.size} 行").forEach { (filter, label) ->
+                                val chosen = filter == onlyIssues
+                                Box(Modifier.clip(RoundedCornerShape(14.dp))
+                                    .background(if (chosen) look.accent else ink.copy(alpha = .08f))
+                                    .clickable(enabled = !chosen && !busy && !dirty) {
+                                        if (historyField != null) recompute(false)
+                                        selectedLine = null
+                                        settingsOpen = false
+                                        onlyIssues = filter
+                                    }.heightIn(min = 40.dp).padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.Center) {
+                                    Text(label, color = if (chosen) look.onAccent else secondary, fontSize = 14.sp)
+                                }
                             }
-                        }, enabled = !busy && !dirty && pendingLines.isNotEmpty())
+                        }
                     }
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = lists.getValue(tab),
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = previewState,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(if (lyrics) 2.dp else 10.dp)) {
                         if (!current.report.canExport) item("issues") {
@@ -608,8 +628,8 @@ internal fun TtmlStudioDialog(
                                     }, enabled = !busy && !dirty && searching == null) { Text("使用此页") }
                                 }
 
-                                Text("点按编辑原文、翻译和注音 · 橙色待核对", color = secondary, fontSize = 12.sp,
-                                    modifier = Modifier.padding(start = 6.dp, bottom = 10.dp))
+                                if (filtered && issues.isEmpty()) Text("待校对已清空，可切回全部歌词", color = secondary,
+                                    modifier = Modifier.padding(12.dp))
                             }
                             if (undo.isNotEmpty() || redo.isNotEmpty()) item("history") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -623,47 +643,68 @@ internal fun TtmlStudioDialog(
                                     }, enabled = !busy && !dirty && redo.isNotEmpty())
                                 }
                             }
-                            items(current.previewLines, key = { "line-${it.lineKey}" }) { line ->
+                            items(if (filtered) issues else current.previewLines, key = { "line-${it.lineKey}" }) { line ->
                                 val row = byLine[line.lineKey].orEmpty()
                                 val open = selectedLine == line.lineKey
                                 Column(Modifier.fillMaxWidth().animateContentSize().clip(RoundedCornerShape(14.dp))
                                     .background(if (open) look.surface else Color.Transparent)) {
-                                    Box(Modifier.fillMaxWidth().clickable(enabled = !busy && !dirty) {
+                                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy && !dirty) {
+                                        if (historyField != null) recompute(false)
                                         draftOriginal = line.original
                                         draftTranslation = line.translation.orEmpty()
+                                        editingText = row.isEmpty() && line.lineKey + TtmlDomEditor.SKIP_RUBY !in readingDrafts
                                         selectedLine = if (open) null else line.lineKey
-                                    }.background(if (open) Color(0xFF292D36) else Color.Transparent)) {
-                                        RubyLine(line, row, readingDrafts, current.palette.copy(foregroundHex = normalizeHex(foregroundDraft) ?: current.palette.foregroundHex, glowHex = normalizeHex(glowDraft) ?: current.palette.glowHex))
+                                        if (!open) {
+                                            val index = previewState.layoutInfo.visibleItemsInfo
+                                                .firstOrNull { it.key == "line-${line.lineKey}" }?.index
+                                            if (index != null) scope.launch { previewState.animateScrollToItem(index) }
+                                        }
+                                    }.background(look.surface), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(numbers.getValue(line.lineKey).toString(), Modifier.width(38.dp).padding(start = 8.dp),
+                                            color = if (row.any { it.review || !it.resolved }) warning else secondary,
+                                            fontSize = 12.sp, maxLines = 1)
+                                        Box(Modifier.weight(1f)) {
+                                            RubyLine(line, row, readingDrafts, current.palette.copy(foregroundHex = normalizeHex(foregroundDraft) ?: current.palette.foregroundHex, glowHex = normalizeHex(glowDraft) ?: current.palette.glowHex))
+                                        }
                                     }
-                                    if (open) {
-                                        OutlinedTextField(draftOriginal, { cancelLookup(); draftOriginal = it }, Modifier.fillMaxWidth(),
-                                            label = { Text("歌词原文") }, enabled = !busy, singleLine = true)
-                                        OutlinedTextField(draftTranslation, { cancelLookup(); draftTranslation = it }, Modifier.fillMaxWidth(),
-                                            label = { Text("翻译") }, enabled = !busy)
-                                        if (dirty) PillButton("放弃本句文字更改", {
-                                            draftOriginal = line.original
-                                            draftTranslation = line.translation.orEmpty()
-                                        }, enabled = !busy)
+                                    if (open) Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         val skip = line.lineKey + TtmlDomEditor.SKIP_RUBY
-                                        if (row.isNotEmpty() || skip in readingDrafts) TextButton(onClick = {
-                                            if (undo.size >= 12) undo.removeAt(0)
-                                            undo.add(working to currentOverrides())
-                                            redo.clear()
-                                            readingDrafts = if (skip in readingDrafts) readingDrafts - skip
-                                                else readingDrafts + (skip to "1")
-                                            recompute(false)
-                                        }, enabled = !busy && !dirty) {
-                                            Text(if (skip in readingDrafts) "恢复本行注音" else "本行不注音")
+                                        val hasReadings = row.isNotEmpty() || skip in readingDrafts
+                                        if (hasReadings) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            TextButton(onClick = { editingText = !editingText }, enabled = !busy && !dirty) {
+                                                Text(if (editingText) "返回注音" else "编辑原文和翻译", color = ink)
+                                            }
+                                            TextButton(onClick = {
+                                                if (undo.size >= 12) undo.removeAt(0)
+                                                undo.add(working to currentOverrides())
+                                                redo.clear()
+                                                readingDrafts = if (skip in readingDrafts) readingDrafts - skip
+                                                    else readingDrafts + (skip to "1")
+                                                recompute(false)
+                                            }, enabled = !busy && !dirty) {
+                                                Text(if (skip in readingDrafts) "恢复本行注音" else "本行不注音", color = secondary)
+                                            }
                                         }
-                                        if (draftOriginal == line.original) WordEditor(row, readingDrafts, !busy) { updates ->
-                                            if (undo.size >= 12) undo.removeAt(0)
-                                            undo.add(working to currentOverrides())
-                                            redo.clear()
-                                            readingDrafts = readingDrafts.filterKeys { k -> updates.keys.none { it.endsWith(":word") && k.startsWith(it.removeSuffix("word") + "k") } } + updates
-                                            recompute(false)
-                                        }
-                                        if (draftOriginal == line.original) row.sortedBy { it.resolved }.forEach { item ->
-                                            ReadingEditorRow(item, readingDrafts[item.id].orEmpty(), !busy) { edit(item, it) }
+                                        if (editingText || dirty || !hasReadings) {
+                                            OutlinedTextField(draftOriginal, { cancelLookup(); draftOriginal = it }, Modifier.fillMaxWidth(),
+                                                label = { Text("歌词原文") }, enabled = !busy)
+                                            OutlinedTextField(draftTranslation, { cancelLookup(); draftTranslation = it }, Modifier.fillMaxWidth(),
+                                                label = { Text("翻译") }, enabled = !busy)
+                                            if (dirty) PillButton("放弃本句文字更改", {
+                                                draftOriginal = line.original
+                                                draftTranslation = line.translation.orEmpty()
+                                            }, enabled = !busy)
+                                        } else if (row.isNotEmpty()) {
+                                            KanjiPicker(row, readingDrafts, !busy, edit) { item ->
+                                                val leaf = item.sourceLeafId ?: return@KanjiPicker
+                                                if (undo.size >= 12) undo.removeAt(0)
+                                                undo.add(working to currentOverrides())
+                                                redo.clear()
+                                                readingDrafts = (readingDrafts - item.id) +
+                                                    ((leaf + JapaneseRubyPerKanjiResolver.SPLIT_LEAF) to "1")
+                                                recompute(false)
+                                            }
                                         }
                                         PillButton(if (dirty) "保存本句并更新注音" else "完成校对", {
                                             if (!dirty) {
@@ -722,7 +763,7 @@ internal fun TtmlStudioDialog(
                         }
                     }
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        if (lyrics) Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                        if (lyrics && active == null) Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)
                             .clip(RoundedCornerShape(18.dp)).background(look.accent)
                             .clickable(enabled = !busy && !dirty && searching == null) {
                                 selectedLine = null
@@ -840,65 +881,41 @@ private fun ColorEditor(
 }
 
 @Composable
-private fun WordEditor(row: List<TtmlReadingCandidate>, drafts: Map<String, String>, enabled: Boolean,
-    apply: (Map<String, String>) -> Unit) {
-    val runs = remember(row) {
-        val groups = mutableListOf<MutableList<TtmlReadingCandidate>>()
-        for (c in row) {
-            val prev = groups.lastOrNull()?.lastOrNull()
-            if (prev == null || prev.position + prev.base.length != c.position ||
-                prev.wordStart != c.wordStart) groups.add(mutableListOf())
-            groups.last().add(c)
-        }
-        groups.filter { it.size > 1 && it.all { c -> c.base.all(JapaneseScript::isRubyBase) } }
-    }
-    for (group in runs) {
-        val word = group.joinToString("") { it.base }
-        var input by remember(group, drafts) { mutableStateOf(group.joinToString("") { drafts[it.id].orEmpty() }) }
-        val pieces = JapaneseRubyPerKanjiResolver.partitionForDisplay(word.take(group.size), input.trim())
-        OutlinedTextField(input, { input = it }, label = { Text("整词读音 · $word") }, singleLine = true,
-            enabled = enabled, modifier = Modifier.fillMaxWidth())
-        val single = group.map { it.sourceLeafId }.distinct().size == 1 && group.first().id.endsWith(":k0") &&
-            group.all { it.coversWholeLeaf }
-        PillButton("应用整词读音", {
-            if (pieces != null) apply(group.mapIndexed { i, c -> c.id to pieces[i] }.toMap())
-            else if (single) apply(mapOf(group.first().sourceLeafId + ":word" to input.trim()))
-        }, enabled = enabled && (pieces != null || single && JapaneseScript.isReading(input.trim())))
-        if (pieces != null) Text("分字读音 " + pieces.joinToString(" · "), color = MutedInk)
-        else if (!single && input.isNotEmpty()) Text("读音不足以分配到各时间段，请逐字校对", color = MutedInk)
-    }
-}
-
-@Composable
-private fun ReadingEditorRow(item: TtmlReadingCandidate, value: String, enabled: Boolean, onChange: (String) -> Unit) {
-    val statusColor = if (item.resolved && !item.review) Positive else Caution
-    Column(
-        modifier = Modifier.fillMaxWidth().background(StudioCard, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("${item.lineKey}  ${item.base}", color = studioLook().text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text(
-                    when {
-                        !item.resolved -> item.reason ?: "待人工确认"
-                        item.manual -> "人工指定"
-                        item.displaySplit != null -> "${item.evidence} · ${item.displaySplit} · 分界估算"
-                        else -> item.evidence
-                    },
-                    color = statusColor,
-                    fontSize = 11.sp,
-                )
+private fun KanjiPicker(
+    row: List<TtmlReadingCandidate>,
+    drafts: Map<String, String>,
+    enabled: Boolean,
+    edit: (TtmlReadingCandidate, String) -> Unit,
+    split: (TtmlReadingCandidate) -> Unit,
+) {
+    val initial = row.indexOfFirst { !it.resolved }.takeIf { it >= 0 }
+        ?: row.indexOfFirst { it.review }.coerceAtLeast(0)
+    var index by remember(row) { mutableStateOf(initial) }
+    val chosen = row[index]
+    val look = studioLook()
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = initial)
+    LaunchedEffect(row) { state.scrollToItem(initial) }
+    LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth()) {
+        items(row.size) { i ->
+            val item = row[i]
+            val active = i == index
+            val color = if (!item.resolved || item.review) look.caution else look.text
+            Box(Modifier.clip(RoundedCornerShape(12.dp))
+                .background(if (active) look.accent else look.text.copy(alpha = .08f))
+                .clickable(enabled = enabled) { index = i }
+                .sizeIn(minWidth = 46.dp, minHeight = 44.dp).padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center) {
+                Text(item.base, fontSize = 18.sp, color = if (active) look.onAccent else color)
             }
-            OutlinedTextField(
-                value = value,
-                onValueChange = onChange,
-                enabled = enabled,
-                singleLine = true,
-                label = { Text("假名读音", fontSize = 11.sp) },
-                modifier = Modifier.weight(0.9f),
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp),
-            )
         }
+    }
+    androidx.compose.runtime.key(chosen.id) {
+        OutlinedTextField(drafts[chosen.id].orEmpty(), { edit(chosen, it) }, Modifier.fillMaxWidth(),
+            label = { Text("「${chosen.base}」的读音") }, singleLine = true, enabled = enabled)
+    }
+    if (chosen.id.endsWith(":word") && chosen.base.length > 1 && chosen.base.all(JapaneseScript::isRubyBase)) {
+        TextButton(onClick = { split(chosen) }, enabled = enabled) { Text("拆开逐字修改", color = look.text) }
     }
 }
 
@@ -949,7 +966,7 @@ private fun RubyLine(line: TtmlPreviewLine, row: List<TtmlReadingCandidate>, dra
     val amber = if (ink.luminance() < .18f) Color(0xFF905100) else Color(0xFFFFC77A)
     val darkInk = ink.luminance() < .18f
     Column(Modifier.fillMaxWidth().background(if (darkInk) Color(0xFFF7F6FA) else Color(0xFF242128))
-        .padding(horizontal = 22.dp, vertical = 7.dp)) {
+        .padding(horizontal = 10.dp, vertical = 7.dp)) {
         if (row.isEmpty()) {
             Text(line.original, color = ink, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium)
         } else FlowRow(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
