@@ -85,7 +85,8 @@ android {
         resources {
             // OpenCC supplies its own trie; nlp-common's general word-frequency dictionary is unused.
             excludes += "nlp/word_freq_dict.txt"
-            merges += setOf("META-INF/LICENSE", "META-INF/NOTICE", "META-INF/LICENSE.txt", "META-INF/NOTICE.txt")
+            // Kuromoji IPADIC and core both ship contributor notices; retain both.
+            merges += setOf("META-INF/LICENSE", "META-INF/NOTICE", "META-INF/LICENSE.txt", "META-INF/NOTICE.txt", "META-INF/CONTRIBUTORS.md")
         }
     }
 
