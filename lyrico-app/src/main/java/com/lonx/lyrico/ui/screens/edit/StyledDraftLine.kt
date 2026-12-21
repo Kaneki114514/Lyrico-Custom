@@ -1,5 +1,7 @@
 package com.lonx.lyrico.ui.screens.edit
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -37,10 +39,21 @@ internal fun readableInk(source: Color, surface: Color): Color {
     return lerp(solid, endpoint, hi)
 }
 
+internal data class DraftGlyph(val base: String, val note: String?, val review: Boolean)
+
+internal fun Modifier.lyricEdge(first: Boolean, last: Boolean): Modifier {
+    val top = if (first) 18.dp else 0.dp
+    val bottom = if (last) 18.dp else 0.dp
+    return clip(RoundedCornerShape(top, top, bottom, bottom))
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun StyledDraftLine(line: TtmlPreviewLine, fallback: Color, colored: Boolean, number: Int? = null) {
-    val base = line.runs.firstNotNullOfOrNull { it.color.asInk() }
+internal fun StyledDraftLine(
+    line: TtmlPreviewLine, fallback: Color, colored: Boolean, number: Int? = null,
+    live: List<DraftGlyph>? = null, foreground: Color? = null, glow: Color? = null, flagged: Boolean = false,
+) {
+    val base = foreground ?: line.runs.firstNotNullOfOrNull { it.color.asInk() }
     val background = when {
         colored && base != null && base.luminance() < .18f -> Color(0xFFFAF9FC)
         colored && number != null -> lerp(Color(0xFF191820), base ?: Workbench.accent, .065f)
@@ -51,18 +64,30 @@ internal fun StyledDraftLine(line: TtmlPreviewLine, fallback: Color, colored: Bo
     }
     val ink = readableInk(base ?: if (colored) Color.White else fallback, background)
     val secondary = readableInk(ink.copy(alpha = .82f), background)
+    val warning = readableInk(if (background.luminance() < .18f) Color(0xFFFFC77A) else Color(0xFF905100), background)
     Row(Modifier.fillMaxWidth().background(background).padding(horizontal = 12.dp, vertical = 9.dp)) {
         if (number != null) Text(number.toString(), Modifier.widthIn(min = 30.dp).padding(end = 6.dp, top = 3.dp),
-            color = secondary, fontSize = 12.sp)
+            color = if (flagged) warning else secondary, fontSize = 12.sp)
         Column(Modifier.weight(1f)) {
-            if (line.rubies.isEmpty() && line.runs.map { it.color }.distinct().size <= 1) {
+            if (!live.isNullOrEmpty()) {
+                val noteInk = readableInk(glow ?: ink, background)
+                FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (unit in live) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(unit.note ?: " ", color = if (unit.review) warning else noteInk,
+                                fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1)
+                            Text(unit.base, color = ink, fontSize = 17.sp, lineHeight = 24.sp)
+                        }
+                    }
+                }
+            } else if (line.rubies.isEmpty() && line.runs.map { it.color }.distinct().size <= 1) {
                 Text(line.original, color = ink, fontSize = 17.sp, lineHeight = 24.sp)
             } else FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 line.runs.forEach { run ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (line.rubies.isNotEmpty()) Text(run.note ?: " ", color = readableInk(run.noteColor.asInk() ?: ink, background),
+                        if (line.rubies.isNotEmpty()) Text(run.note ?: " ", color = readableInk(glow ?: run.noteColor.asInk() ?: ink, background),
                             fontSize = 11.sp, lineHeight = 15.sp)
-                        Text(run.text, color = readableInk(run.color.asInk() ?: ink, background),
+                        Text(run.text, color = readableInk(foreground ?: run.color.asInk() ?: ink, background),
                             style = androidx.compose.ui.text.TextStyle(shadow = run.noteColor.asInk()?.let {
                                 androidx.compose.ui.graphics.Shadow(color = it.copy(alpha = .5f), blurRadius = 9f)
                             }), fontSize = 17.sp, lineHeight = 24.sp)

@@ -859,7 +859,7 @@ fun EditMetadataScreen(
         },
         setEmbedded = { embedded = it },
         onShowLyricsOptions = { showLyricsActionBottomSheet = true },
-        onEditLine = { key -> focusLyricKey = key; showTtmlStudio = true },
+        onEditLine = { key -> focusLyricKey = key; isFabMenuExpanded = true },
         onSyncEdit = viewModel::updateSyncLyrics,
     )
     val sections = remember(fieldBlocks) {
@@ -890,15 +890,15 @@ fun EditMetadataScreen(
         }
     }
     val fields = EditorPages(editorPager, sections, lists, tools = {
-        androidx.compose.animation.AnimatedVisibility(visible = !imeVisible) {
-            EditorDock(editorPage, if (editorPage == 1 && (!embedded || uiState.syncLyrics == null) && raw.isNotBlank()) {
-                { focusLyricKey = null; showTtmlStudio = true }
-            } else null, { searchSection = editorPage }, { isFabMenuExpanded = true })
+        androidx.compose.animation.AnimatedVisibility(visible = !imeVisible,
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = .86f),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = .86f)) {
+            EditorDock(editorPager, editorPage, { searchSection = editorPage }, { focusLyricKey = null; isFabMenuExpanded = true })
         }
     }) { section, replayGainHeader ->
         editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader, section, preview, tagSummary, lyricSummary)
     }
-    val title = uiState.songInfo?.tagData?.title
+    val title = editingTagData?.title?.takeIf { it.isNotBlank() } ?: uiState.songInfo?.tagData?.title
         ?: uiState.songInfo?.tagData?.fileName
         ?: stringResource(R.string.edit_metadata_default_title)
     val onBack = {
@@ -910,9 +910,21 @@ fun EditMetadataScreen(
     val undoLyrics = fieldUndo.restoreAction("lyrics")
     val snackbarHost: @Composable () -> Unit = { SnackbarHost(snackbarHostState) }
     val fab: @Composable BoxScope.() -> Unit = {
-    if (isFabMenuExpanded) ToolsSheet(listOf("歌曲数据", "歌词工具", "回放增益")[editorPage],
-        { isFabMenuExpanded = false }) {
+    com.lonx.lyrico.ui.components.sheet.ItemMenuBottomSheet(
+        show = isFabMenuExpanded, label = listOf("歌曲数据", "歌词工具", "回放增益")[editorPage],
+        onDismissRequest = { isFabMenuExpanded = false }) {
         if (canEditLyrics) {
+            val selected = preview?.indexOfFirst { it.lineKey == focusLyricKey } ?: -1
+            FabMenuItem(label = when {
+                selected >= 0 -> "编辑第 ${selected + 1} 行"
+                raw.isBlank() -> "编辑歌词"
+                else -> "编辑 TTML"
+            },
+                icon = LucideIcons.NotebookPen, iconTint = FabIconColors.violet, onClick = {
+                    isFabMenuExpanded = false
+                    if (selected < 0) focusLyricKey = null
+                    showTtmlStudio = true
+                })
             FabMenuItem(label = stringResource(R.string.action_import_lyrics), icon = LucideIcons.FileDown,
                 iconTint = FabIconColors.blue, onClick = {
                     isFabMenuExpanded = false
@@ -980,7 +992,6 @@ fun EditMetadataScreen(
     EditMetadataPage(
         uiState = uiState,
         title = title,
-        fabBottomPadding = 0.dp,
         onBack = onBack,
         onSave = viewModel::saveMetadata,
         snackbarHost = snackbarHost,
@@ -1037,6 +1048,7 @@ fun EditMetadataScreen(
         },
         onOpenTtmlStudio = {
             showLyricsActionBottomSheet = false
+            focusLyricKey = null
             showTtmlStudio = true
         },
     )
@@ -1069,8 +1081,8 @@ fun EditMetadataScreen(
                 searchSection = null
                 scope.launch {
                     val target = sections.indexOf(section)
-                    if (target >= 0) editorPager.scrollToPage(target)
-                    lists[section].scrollToItem(0)
+                    if (target >= 0 && editorPager.currentPage != target) editorPager.animateScrollToPage(target)
+                    if (section == 1 && xml != null && xml != raw) lists[section].animateScrollToItem(0)
                 }
                 showTtmlStudio = openStudio
             }
@@ -1307,24 +1319,22 @@ private fun rememberPosterMessage(snackbarHostState: SnackbarHostState): (String
 private fun EditMetadataPage(
     uiState: EditMetadataUiState,
     title: String = "",
-    fabBottomPadding: Dp = 0.dp,
     onBack: () -> Unit = {},
     onSave: () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
     fields: EditorPages,
     onCalculateReplayGain: () -> Unit = {},
     onCancelReplayGain: () -> Unit = {},
-    searchFab: @Composable BoxScope.() -> Unit = {},
     fab: @Composable BoxScope.() -> Unit = {},
 ) {
     when (LocalUiEngine.current) {
         UiEngine.SALT -> EditMetadataPageSalt(
-            title, uiState, fabBottomPadding, onBack, onSave, snackbarHost, fields,
-            onCalculateReplayGain, onCancelReplayGain, searchFab, fab,
+            title, uiState, onBack, onSave, snackbarHost, fields,
+            onCalculateReplayGain, onCancelReplayGain, fab,
         )
         UiEngine.MIUIX -> EditMetadataPageMiuix(
-            title, uiState, fabBottomPadding, onBack, onSave, snackbarHost, fields,
-            onCalculateReplayGain, onCancelReplayGain, searchFab, fab,
+            title, uiState, onBack, onSave, snackbarHost, fields,
+            onCalculateReplayGain, onCancelReplayGain, fab,
         )
     }
 }

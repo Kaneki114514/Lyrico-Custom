@@ -21,17 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lonx.lyrico.R
 import com.lonx.lyrico.ui.components.button.PillButton
 import com.lonx.lyrico.ui.components.button.PillButtonDefaults
 import com.lonx.lyrico.ui.components.button.PillButtonSize
-import com.lonx.lyrico.ui.components.button.SaltIconButton
-import com.lonx.lyrico.ui.components.fab.GlassFabBackdrop
-import com.lonx.lyrico.ui.components.icons.LucideIcons
-import com.lonx.lyrico.ui.components.scaffold.PageScaffold
-import com.lonx.lyrico.ui.components.scaffold.scaffoldContentPadding
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
 
@@ -39,44 +33,19 @@ import com.moriafly.salt.ui.Text
 internal fun EditMetadataPageSalt(
     title: String,
     uiState: EditMetadataUiState,
-    fabBottomPadding: Dp,
     onBack: () -> Unit,
     onSave: () -> Unit,
     snackbarHost: @Composable () -> Unit,
     fields: EditorPages,
     onCalculateReplayGain: () -> Unit,
     onCancelReplayGain: () -> Unit,
-    searchFab: @Composable BoxScope.() -> Unit,
     fab: @Composable BoxScope.() -> Unit,
 ) {
-    GlassFabBackdrop(
-        background = {
-            PageScaffold(
-                title = title,
-                onBack = onBack,
-                actions = {
-                    if (uiState.isSaving) androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp), color = SaltTheme.colors.highlight,
-                    ) else SaltIconButton(LucideIcons.Check, stringResource(R.string.confirm), onSave)
-                },
-                snackbarHost = snackbarHost,
-            ) { paddingValues ->
-                fields.Content(
-                    modifier = Modifier.fillMaxSize(),
-                    padding = scaffoldContentPadding(paddingValues, bottomExtra = fabBottomPadding),
-                ) {
-                    ReplayGainHeaderSalt(
-                        uiState, uiState.replayGainCalculateProgress,
-                        onCalculateReplayGain, onCancelReplayGain,
-                    )
-                }
-            }
-        },
-        overlay = {
-            searchFab()
-            fab()
-        },
-    )
+    fields.Content(title, onBack, onSave, uiState.isSaving, snackbarHost, fab) {
+        ReplayGainHeaderSalt(
+            uiState, uiState.replayGainCalculateProgress, onCalculateReplayGain, onCancelReplayGain,
+        )
+    }
 }
 
 @Composable

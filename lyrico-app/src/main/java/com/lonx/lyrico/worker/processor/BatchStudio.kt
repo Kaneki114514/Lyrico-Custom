@@ -175,8 +175,8 @@ internal class BatchStudio(
                 val selected = when {
                     song.versionKey == proposed.versionKey -> plan
                     linked && primary != null && StudioDraft.translationTexts(primary.xml).isNotEmpty() ->
-                        LyricFusion.prepare(raw, primary.xml, title, artist)
-                    else -> LyricFusion.prepare(raw, other?.xml, title, artist)
+                        StudioAssembly.plan(null, primary, raw, title, artist, allowCredits = true)
+                    else -> StudioAssembly.plan(null, other, raw, title, artist, allowCredits = true)
                 }
                 if (tracks.translationOnly && selected.rows.isEmpty() && selected.lines.none { !it.translation.isNullOrBlank() })
                     skip("所选版本没有译文")
@@ -190,3 +190,4 @@ internal class BatchStudio(
 
     private fun skip(reason: String): Nothing = throw BatchTaskSkippedException(reason)
 }
+

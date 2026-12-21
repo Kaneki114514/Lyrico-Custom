@@ -103,7 +103,7 @@ internal class FusionSession(sources: List<SearchSource>) {
                 val donor = requireNotNull(right.song)
                 // Both versions were explicitly selected. Artist aliases and localized
                 // titles must not silently override the user's credit switch.
-                val credits = keepCredits && original != null
+                val credits = keepCredits && donor.pluginId == FusionCandidates.QQ
                 // Local translations are user edits. Let the aligner surface conflicts.
                 val base = if (original == null) left.full.xml else left.original.xml
                 StudioAssembly.plan(Track(original?.pluginId.orEmpty(), base),

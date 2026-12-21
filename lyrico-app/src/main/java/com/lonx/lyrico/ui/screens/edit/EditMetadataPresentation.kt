@@ -123,7 +123,6 @@ internal fun LazyListScope.editMetadataFieldItems(
         }
     }
     if (active == 1 && (!state.embedded || state.uiState.syncLyrics == null)) {
-        val colored = preview.orEmpty().any { row -> row.runs.any { it.color != null } }
         if (preview.isNullOrEmpty()) item("lyrics-message") {
             val ink = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
             Text(when {
@@ -134,13 +133,9 @@ internal fun LazyListScope.editMetadataFieldItems(
         } else items(preview.size, key = { "lyric-row-$it" }, contentType = { "lyric-row" }) { i ->
             val line = preview[i]
             val ink = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
-            val shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                topStart = if (i == 0) 18.dp else 0.dp, topEnd = if (i == 0) 18.dp else 0.dp,
-                bottomStart = if (i == preview.lastIndex) 18.dp else 0.dp,
-                bottomEnd = if (i == preview.lastIndex) 18.dp else 0.dp)
-            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(shape)
-                .clickable(onClickLabel = "编辑第 ${i + 1} 行") { actions.onEditLine(line.lineKey) }) {
-                StyledDraftLine(line, ink, colored, number = i + 1)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).lyricEdge(i == 0, i == preview.lastIndex)
+                .clickable(onClickLabel = "第 ${i + 1} 行的编辑选项") { actions.onEditLine(line.lineKey) }) {
+                StyledDraftLine(line, ink, colored = true, number = i + 1)
             }
         }
     }

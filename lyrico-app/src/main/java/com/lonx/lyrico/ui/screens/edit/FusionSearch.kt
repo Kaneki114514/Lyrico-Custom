@@ -1,5 +1,19 @@
 package com.lonx.lyrico.ui.screens.edit
 
+import com.lonx.lyrico.ui.components.GlassAction
+import com.lonx.lyrico.ui.components.Workbench
+import com.lonx.lyrico.ui.components.icons.LucideIcons
+import com.lonx.lyrico.ui.components.sheet.ActionBottomSheet
+import com.lonx.lyrico.domain.ttmlstudio.StudioAssembly
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.clip
 import com.lonx.lyrico.ui.components.GlassHeader
 import com.lonx.lyrico.ui.components.workbenchGlass
 import androidx.compose.ui.Alignment
@@ -30,8 +44,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.lonx.lyrico.domain.ttmlstudio.StudioCache
 import com.lonx.lyrico.domain.ttmlstudio.StudioWork
 import com.lonx.lyrico.domain.ttmlstudio.FusionSession
@@ -145,8 +157,9 @@ internal fun FusionSearch(
     }
     val main = slots[1]
     val right = slots[2]
-    var together by remember(slots) { mutableStateOf(!tagsOnly && tracks.translated && main.enabled &&
-        right.enabled && main.source == right.source) }
+    // A fresh search uses the complete selected version. Source preferences for
+    // the second slot become relevant only after explicitly separating the tracks.
+    var together by remember(slots) { mutableStateOf(!tagsOnly && tracks.translated && main.enabled) }
     var active by remember(slots) { mutableStateOf(if (tagsOnly) slots[0] else main) }
     val cache = remember(title, artist, tracks, tagsOnly) { StudioCache<Triple<String, String, String>, List<Hit>>(16) }
     fun search(slot: Slot, automatic: Boolean = false, page: Int = 1) {
@@ -267,8 +280,8 @@ internal fun FusionSearch(
     val translation = if (follow) original else right.selected.takeIf { right.enabled }
     val useLocal = !tagsOnly && main.local && local.isNotBlank()
     val hasOriginal = original != null || useLocal
-    val same = original != null && translation != null && FusionCandidates.sameVersion(original, translation)
-    val canAddCredits = !same && original?.song?.pluginId == APPLE && translation?.song?.pluginId == FusionCandidates.QQ
+    val same = original != null && translation != null && (follow || FusionCandidates.sameVersion(original, translation))
+    val canAddCredits = StudioAssembly.canAddCredits(hasOriginal, same, translation?.song?.pluginId)
     var keepCredits by remember(title, artist) { mutableStateOf(true) }
     val credits = canAddCredits && keepCredits
     val session = remember(lyrics.map { it.id }, title, artist) { FusionSession(lyrics) }
@@ -365,14 +378,25 @@ internal fun FusionSearch(
     val accent = com.lonx.lyrico.ui.components.Workbench.accent
     val background = com.lonx.lyrico.ui.components.Workbench.background
     val scheme = if (dark) darkColorScheme() else lightColorScheme()
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    var finish by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun close() {
+        when {
+            versions != null -> versions = null
+            choosingFields -> choosingFields = false
+            finish == null -> finish = dismiss
+        }
+    }
+    ActionBottomSheet(show = finish == null, onDismissRequest = { if (finish == null) finish = dismiss },
+        onDismissFinished = { finish?.invoke() }, scrollContent = false) {
         MaterialTheme(colorScheme = scheme.copy(
             surface = background, primary = androidx.compose.ui.graphics.lerp(accent, scheme.onSurface, .23f),
             secondaryContainer = androidx.compose.ui.graphics.lerp(background, accent, .2f),
             surfaceVariant = androidx.compose.ui.graphics.lerp(background, scheme.onSurface, .065f)
         )) {
-            Surface(Modifier.fillMaxSize()) {
-                Column(Modifier.safeDrawingPadding().imePadding().padding(14.dp)) {
+            Surface(Modifier.fillMaxWidth().height(LocalWindowInfo.current.containerDpSize.height * .81f)
+                .imePadding(), color = androidx.compose.ui.graphics.Color.Transparent,
+                contentColor = Workbench.ink) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                     val focusManager = LocalFocusManager.current
                     val slot = active
                     val choices = options(slot.part)
@@ -394,10 +418,15 @@ internal fun FusionSearch(
                             }
                             right.job?.cancel()
                             right.busy = false
-                            if (slot === right) right.selected = null
+                            right.selected = null
                             active = main
                         } else {
-                            if (right.hits.isEmpty() && right.enabled) search(right)
+                            if (right.enabled && !right.customized && right.selected == null && right.query != main.query) {
+                                right.reset()
+                                right.name = main.name
+                                right.singer = main.singer
+                            }
+                            if (right.hits.isEmpty() && !right.busy && right.enabled) search(right)
                         }
                         together = value
                     }
@@ -416,72 +445,73 @@ internal fun FusionSearch(
                         }
                         search(slot)
                     }
-                    key(slot) {
-                        val list = rememberLazyListState()
-                        val sources = rememberLazyListState()
-                        LaunchedEffect(slot.source, slot.all, choices) {
-                            val at = choices.indexOfFirst { it.id == slot.source }
-                            if (at >= 0 && !slot.all) sources.scrollToItem(at + 1)
+                    val lists = slots.map { rememberLazyListState() }
+                    val sourceLists = slots.map { rememberLazyListState() }
+                    val list = lists[slot.part.ordinal]
+                    val sources = sourceLists[slot.part.ordinal]
+                    val versionsFor = versions
+                    if (versionsFor != null) {
+                        VersionsPane(versionsFor, { versions = null }) { next -> search(versionsFor, page = next) }
+                    } else if (choosingFields && picked != null) {
+                        FieldsPane(fields, chosen, ::toggleField, ::toggleAll) { choosingFields = false }
+                    } else {
+                        LaunchedEffect(slot, slot.source, slot.all, choices) {
+                            val at = if (slot.all) 0 else choices.indexOfFirst { it.id == slot.source } + 1
+                            val info = sources.layoutInfo
+                            if (at > 0 && info.visibleItemsInfo.none { it.index == at &&
+                                    it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }) {
+                                sources.animateScrollToItem(at)
+                            }
                         }
                         GlassHeader(Modifier.weight(1f).fillMaxWidth(), header = {
-                            Row(Modifier.fillMaxWidth().workbenchGlass(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = dismiss) { Text("取消") }
-                                Text(if (tagsOnly) "搜索歌曲数据" else "搜索歌词", Modifier.weight(1f),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                TextButton(onClick = { focusManager.clearFocus(); searchPair(slot) },
-                                    enabled = slot.enabled && !slot.busy && (slot.name.isNotBlank() || slot.singer.isNotBlank())) {
-                                    Text("搜索", fontWeight = FontWeight.SemiBold)
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                GlassAction(LucideIcons.Close, "取消搜索", onClick = ::close)
+                                LazyRow(Modifier.weight(1f).workbenchGlass(25.dp), state = sources,
+                                    contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    item { SourceChip("全部", slot.all) { choose(null, true) } }
+                                    items(choices) { source ->
+                                        SourceChip(source.name, slot.enabled && !slot.all && slot.source == source.id) {
+                                            choose(source.id)
+                                        }
+                                    }
+                                    if (!tagsOnly && (slot !== main || local.isNotBlank())) item {
+                                        SourceChip(if (slot === main) "本地原文" else "不翻译",
+                                            !slot.enabled && (slot !== main || main.local)) { choose(null) }
+                                    }
+                                }
+                                GlassAction(LucideIcons.Check, "应用到草稿", enabled = valid && finish == null,
+                                    tint = MaterialTheme.colorScheme.primary) {
+                                    focusManager.clearFocus()
+                                    val xml = draftXml
+                                    finish = { apply(tag, xml, false, summary, null) }
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
-                    if (!tagsOnly && tracks.translated && !together) {
-                        WorkbenchTabs(
-                            listOf("原文 · $primaryName", "翻译 · $donorName"),
-                            if (active === main) 0 else 1,
-                            onSelect = { index ->
-                                focusManager.clearFocus()
-                                active = if (index == 0) main else right
-                            }
-                        )
-                    }
-                            LazyRow(Modifier.fillMaxWidth().workbenchGlass(24.dp), state = sources,
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                item { SourceChip("全部", slot.all) { choose(null, true) } }
-                                items(choices) { source ->
-                                    SourceChip(source.name, slot.enabled && !slot.all && slot.source == source.id) { choose(source.id) }
-                                }
-                                if (!tagsOnly && (slot !== main || local.isNotBlank())) item {
-                                    SourceChip(if (slot === main) "本地原文" else "不翻译",
-                                        !slot.enabled && (slot !== main || main.local)) { choose(null) }
+                            if (!tagsOnly && tracks.translated && !together) {
+                                WorkbenchTabs(listOf("原文 · $primaryName", "翻译 · $donorName"),
+                                    if (active === main) 0 else 1, Modifier.padding(top = 6.dp, bottom = 4.dp)) { index ->
+                                    focusManager.clearFocus()
+                                    active = if (index == 0) main else right
                                 }
                             }
                         }) { headerHeight ->
-                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = headerHeight + 6.dp),
-                            state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            item {
-                                if (!tagsOnly && tracks.translated && main.enabled) {
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = headerHeight + 8.dp, bottom = 12.dp),
+                            state = list) {
+                            item("query-${slot.part}") {
+                                if (slot.enabled) {
+                                    QueryBlock(slot) { focusManager.clearFocus(); searchPair(slot) }
+                                }
+                                if (!tagsOnly && tracks.translated && (main.enabled || slot === right && right.enabled && right.hits.isNotEmpty())) {
                                     Row(Modifier.fillMaxWidth().clickable { link(!together) }.heightIn(min = 48.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
-                                        Text(if (together) "同一版本 · 原文和翻译" else "原文和翻译用同一版本", Modifier.weight(1f))
+                                        Text(if (together) "同一版本 · 原文和翻译" else "原文和翻译用同一版本", Modifier.weight(1f), fontSize = 14.sp)
                                         Switch(together, null)
                                     }
                                 }
                                 if (slot.enabled) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        QueryField(slot.name, "歌名", Modifier.weight(1.2f)) {
-                                            slot.reset()
-                                            slot.customized = true
-                                            slot.name = it
-                                        }
-                                        QueryField(slot.singer, "歌手", Modifier.weight(1f)) {
-                                            slot.reset()
-                                            slot.customized = true
-                                            slot.singer = it
-                                        }
-                                    }
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        verticalAlignment = Alignment.CenterVertically) {
                                         val regions = choices.firstOrNull { it.id == slot.source }?.storefronts().orEmpty()
                                         if (regions.isNotEmpty()) Box {
                                             var open by remember { mutableStateOf(false) }
@@ -496,7 +526,10 @@ internal fun FusionSearch(
                                                 }
                                             }
                                         }
-                                        if (slot.hits.isNotEmpty()) TextButton({ versions = slot }) { Text("全部版本 (${slot.hits.size})") }
+                                        if (tagsOnly && picked != null) TextButton({ choosingFields = true }) {
+                                            Text("选字段  ${chosen.size}/${fields.size}")
+                                        }
+                                        if (slot.hits.isNotEmpty()) TextButton({ focusManager.clearFocus(); versions = slot }) { Text("全部版本 (${slot.hits.size})") }
                                     }
                                     if (slot.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                                     if (slot.status.isNotBlank()) Text(slot.status, style = MaterialTheme.typography.bodySmall)
@@ -509,7 +542,10 @@ internal fun FusionSearch(
                                 val state = androidx.compose.foundation.lazy.rememberLazyListState()
                                 LaunchedEffect(slot.hits, slot.selected) {
                                     val index = slot.hits.indexOfFirst { it == slot.selected }
-                                    if (index >= 0) state.animateScrollToItem(index)
+                                    val layout = state.layoutInfo
+                                    if (index >= 0 && layout.visibleItemsInfo.none { it.index == index &&
+                                        it.offset >= 0 && it.offset + it.size <= layout.viewportEndOffset })
+                                        state.animateScrollToItem(index)
                                 }
                                 LazyRow(Modifier.fillMaxWidth(), state = state, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(slot.hits) { hit ->
@@ -523,7 +559,9 @@ internal fun FusionSearch(
                             if (tagsOnly && picked != null) {
                                 item { FieldHeader(chosen.size, fields.size, ::toggleAll) }
                                 items(fields.keys.toList(), key = { "field-$it" }) { field ->
-                                    TagRow(field, fields.getValue(field), field in chosen) { toggleField(field) }
+                                    Box(Modifier.padding(bottom = 6.dp)) {
+                                        TagRow(field, fields.getValue(field), field in chosen) { toggleField(field) }
+                                    }
                                 }
                             }
                             if (canAddCredits) item {
@@ -587,9 +625,10 @@ internal fun FusionSearch(
                                         } else Text("${result.lines.size} 行")
                                     }
                                 }
-                                items(if (showingGaps) missing else result.lines.indices.toList(),
-                                    key = { "lyric-$it" }) { i ->
-                                    PreviewRow(result.lines[i], i, onlyTranslation, showReview || onlyTranslation && !loading) {
+                                val visible = if (showingGaps) missing else result.lines.indices.toList()
+                                items(visible, key = { "lyric-$it" }) { i ->
+                                    PreviewRow(result.lines[i], i, i == visible.first(), i == visible.last(),
+                                        onlyTranslation, showReview || onlyTranslation && !loading) {
                                         val previous = result.lines.getOrNull(i - 1)
                                         editIndex = if (result.lines[i].translation.isNullOrBlank() && previous != null &&
                                             !previous.translation.isNullOrBlank() &&
@@ -601,41 +640,6 @@ internal fun FusionSearch(
                     }
                     }
                     if (outputOnly) Text("按歌词设置优先写入译文", style = MaterialTheme.typography.labelSmall)
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (tagsOnly && picked != null) PillButton("选字段  ${chosen.size}/${fields.size}", {
-                            choosingFields = true
-                        }, Modifier.weight(1f), style = com.lonx.lyrico.ui.components.button.PillButtonDefaults.style(
-                            com.lonx.lyrico.ui.components.button.PillButtonSize.Large))
-                        PillButton("应用到草稿", { apply(tag, draftXml, false, summary, null) },
-                            Modifier.weight(1f), enabled = valid, selected = true,
-                            style = com.lonx.lyrico.ui.components.button.PillButtonDefaults.style(
-                                com.lonx.lyrico.ui.components.button.PillButtonSize.Large))
-                    }
-                    if (choosingFields && picked != null) FieldsSheet(fields, chosen, ::toggleField, ::toggleAll) {
-                        choosingFields = false
-                    }
-                    versions?.let { side ->
-                        Dialog({ versions = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-                            Surface(Modifier.fillMaxSize()) {
-                                Column(Modifier.safeDrawingPadding().padding(14.dp)) {
-                                    Text("选择版本 · ${side.hits.size}", style = MaterialTheme.typography.titleLarge)
-                                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(side.hits) { hit ->
-                                            VersionCard(hit, side.selected == hit, Modifier.fillMaxWidth()) {
-                                                side.toggle(hit)
-                                                versions = null
-                                            }
-                                        }
-                                    }
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        TextButton({ search(side, page = side.page-1) }, enabled = side.page > 1 && !side.busy) { Text("上一页") }
-                                        Button({ versions = null }) { Text("完成") }
-                                        TextButton({ search(side, page = side.page+1) }, enabled = !side.busy && side.hits.size >= 20) { Text("下一页") }
-                                    }
-                                }
-                            }
-                        }
-                    }
                     if (result != null) editIndex?.let { start ->
                         EditTranslation(result, start, onlyTranslation, { editIndex = null }) { next ->
                             if (!onlyTranslation && align) {
@@ -765,13 +769,12 @@ private fun rememberVersion(session: FusionSession, hit: Hit?, local: String, ti
 }
 
 @Composable
-private fun PreviewRow(line: TtmlPreviewLine, index: Int, translatedOnly: Boolean, editable: Boolean, edit: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = colors.surfaceVariant) {
-        Box(Modifier.clickable(enabled = editable, onClickLabel = "编辑第 ${index + 1} 行", onClick = edit)) {
-            StyledDraftLine(line, if (translatedOnly) colors.primary else colors.onSurface,
-                colored = true, number = index + 1)
-        }
+private fun PreviewRow(line: TtmlPreviewLine, index: Int, first: Boolean, last: Boolean,
+                       translatedOnly: Boolean, editable: Boolean, edit: () -> Unit) {
+    Box(Modifier.fillMaxWidth().lyricEdge(first, last)
+        .clickable(enabled = editable, onClickLabel = "编辑第 ${index + 1} 行", onClick = edit)) {
+        StyledDraftLine(line, if (translatedOnly) MaterialTheme.colorScheme.primary else Workbench.ink,
+            colored = true, number = index + 1)
     }
 }
 
@@ -799,14 +802,34 @@ private fun TagRow(field: String, value: String, checked: Boolean, toggle: () ->
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FieldsSheet(fields: Map<String, String>, chosen: Set<String>, toggle: (String) -> Unit,
-                        toggleAll: () -> Unit, dismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp)) {
-            FieldHeader(chosen.size, fields.size, toggleAll)
+private fun VersionsPane(side: Slot, done: () -> Unit, go: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        GlassAction(LucideIcons.ArrowLeft, "返回", onClick = done)
+        Text("全部版本 · ${side.hits.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        TextButton({ go(side.page - 1) }, enabled = side.page > 1 && !side.busy) { Text("上一页") }
+        TextButton({ go(side.page + 1) }, enabled = !side.busy && side.hits.size >= 20) { Text("下一页") }
+    }
+    if (side.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (side.status.isNotBlank()) Text(side.status)
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(side.hits) { hit ->
+            VersionCard(hit, side.selected == hit, Modifier.fillMaxWidth()) {
+                side.toggle(hit)
+                done()
+            }
+        }
+    }
+}
+
+@Composable
+private fun FieldsPane(fields: Map<String, String>, chosen: Set<String>, toggle: (String) -> Unit,
+                       toggleAll: () -> Unit, dismiss: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            GlassAction(LucideIcons.ArrowLeft, "返回搜索", onClick = dismiss)
+            Box(Modifier.weight(1f)) { FieldHeader(chosen.size, fields.size, toggleAll) }
+        }
             LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(fields.keys.toList().chunked(3)) { group ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -828,29 +851,46 @@ private fun FieldsSheet(fields: Map<String, String>, chosen: Set<String>, toggle
                     }
                 }
             }
-            Button(dismiss, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp)) { Text("完成选择") }
-        }
     }
 }
 
-
 @Composable
-private fun QueryField(value: String, label: String, modifier: Modifier, change: (String) -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    TextField(value, change, modifier.onFocusChanged { focused = it.isFocused },
-        label = { Text(label) }, shape = RoundedCornerShape(18.dp), maxLines = 3,
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-            unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent),
-        trailingIcon = if (focused && value.isNotEmpty()) {
-            { IconButton(onClick = { change("") }, modifier = Modifier.semantics { contentDescription = "清空$label" }) {
-                Text("×", style = MaterialTheme.typography.titleLarge)
-            } }
-        } else null)
+private fun QueryBlock(slot: Slot, search: () -> Unit) {
+    val focus = LocalFocusManager.current
+    val enabled = !slot.busy && (slot.name.isNotBlank() || slot.singer.isNotBlank())
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+        .padding(start = 14.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            QueryField(slot.name, "歌名", ImeAction.Next, {
+                focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
+            }) { slot.reset(); slot.customized = true; slot.name = it }
+            HorizontalDivider(color = Workbench.ink.copy(alpha = .08f))
+            QueryField(slot.singer, "歌手", ImeAction.Search, {
+                if (enabled) search()
+            }) { slot.reset(); slot.customized = true; slot.singer = it }
+        }
+        GlassAction(LucideIcons.Search, "搜索", Modifier.padding(start = 6.dp), enabled = enabled,
+            tint = MaterialTheme.colorScheme.primary, onClick = search)
+    }
 }
 
+@Composable
+private fun QueryField(value: String, label: String, action: ImeAction, onAction: () -> Unit, change: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = if (focused) MaterialTheme.colorScheme.primary else Workbench.ink.copy(alpha = .66f),
+            style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp))
+        BasicTextField(value, change, Modifier.weight(1f).onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = label }.padding(vertical = 10.dp),
+            singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = Workbench.ink),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = KeyboardOptions(imeAction = action),
+            keyboardActions = KeyboardActions(onNext = { onAction() }, onSearch = { onAction() }))
+        if (focused && value.isNotEmpty()) IconButton(onClick = { change("") }) {
+            Icon(LucideIcons.Close, "清空$label", Modifier.size(16.dp))
+        }
+    }
+}
 
 @Composable
 private fun SourceChip(label: String, selected: Boolean, choose: () -> Unit) {

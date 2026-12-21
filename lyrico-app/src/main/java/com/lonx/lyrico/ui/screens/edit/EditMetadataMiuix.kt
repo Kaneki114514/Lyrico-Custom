@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,18 +26,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lonx.lyrico.R
-import com.lonx.lyrico.ui.components.bar.MiuixTopAppBar
-import com.lonx.lyrico.ui.components.bar.MiuixTopBarIconButton
-import com.lonx.lyrico.ui.components.bar.rememberPageScrollBehavior
-import com.lonx.lyrico.ui.components.fab.GlassFabBackdrop
-import com.lonx.lyrico.ui.components.icons.LucideIcons
-import com.lonx.lyrico.ui.components.scaffold.PageScaffold
-import com.lonx.lyrico.ui.components.scaffold.pageScroll
-import com.lonx.lyrico.ui.components.scaffold.scaffoldContentPadding
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
@@ -51,60 +41,19 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun EditMetadataPageMiuix(
     title: String,
     uiState: EditMetadataUiState,
-    fabBottomPadding: Dp,
     onBack: () -> Unit,
     onSave: () -> Unit,
     snackbarHost: @Composable () -> Unit,
     fields: EditorPages,
     onCalculateReplayGain: () -> Unit,
     onCancelReplayGain: () -> Unit,
-    searchFab: @Composable BoxScope.() -> Unit,
     fab: @Composable BoxScope.() -> Unit,
 ) {
-    val topBarListState = fields.lists[fields.active]
-    val topAppBarScrollBehavior = rememberPageScrollBehavior { topBarListState.canScrollBackward }
-    GlassFabBackdrop(
-        background = {
-            PageScaffold(
-                title = title,
-                onBack = onBack,
-                snackbarHost = snackbarHost,
-                miuixTopBar = {
-                    MiuixTopAppBar(
-                        title = title,
-                        color = Color.Transparent,
-                        defaultWindowInsetsPadding = false,
-                        navigationIcon = {
-                            MiuixTopBarIconButton(onClick = onBack) {
-                                Icon(imageVector = LucideIcons.ArrowLeft, contentDescription = null)
-                            }
-                        },
-                        actions = {
-                            MiuixTopBarIconButton(onClick = onSave, enabled = !uiState.isSaving) {
-                                if (uiState.isSaving) CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                                else Icon(imageVector = LucideIcons.Check, contentDescription = null)
-                            }
-                        },
-                        scrollBehavior = topAppBarScrollBehavior,
-                    )
-                },
-            ) { paddingValues ->
-                fields.Content(
-                    modifier = Modifier.imePadding().pageScroll(topAppBarScrollBehavior),
-                    padding = scaffoldContentPadding(paddingValues, bottomExtra = fabBottomPadding),
-                ) {
-                    ReplayGainHeaderMiuix(
-                        uiState, uiState.replayGainCalculateProgress,
-                        onCalculateReplayGain, onCancelReplayGain,
-                    )
-                }
-            }
-        },
-        overlay = {
-            searchFab()
-            fab()
-        },
-    )
+    fields.Content(title, onBack, onSave, uiState.isSaving, snackbarHost, fab) {
+        ReplayGainHeaderMiuix(
+            uiState, uiState.replayGainCalculateProgress, onCalculateReplayGain, onCancelReplayGain,
+        )
+    }
 }
 
 @Composable

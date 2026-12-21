@@ -34,8 +34,10 @@ internal fun LyricsActionSheet(
     onOpenTtmlStudio: () -> Unit,
     toolsOnly: Boolean = false,
 ) {
-    if (!show) return
-    ToolsSheet(if (toolsOnly) "格式、偏移与整理" else stringResource(R.string.action_lyrics_options), onDismissRequest) {
+    com.lonx.lyrico.ui.components.sheet.ActionBottomSheet(
+        show = show, title = if (toolsOnly) "格式、偏移与整理" else stringResource(R.string.action_lyrics_options),
+        onDismissRequest = onDismissRequest,
+    ) {
             EditorMenuGroup {
                 LyricsActionItems(
                     hasLyricsSearchSources, onSearchLyrics, onImportLyrics, hasLyrics,

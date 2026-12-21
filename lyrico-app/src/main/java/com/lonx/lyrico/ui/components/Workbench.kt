@@ -2,6 +2,16 @@
 
 package com.lonx.lyrico.ui.components
 
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -61,16 +71,72 @@ internal object Workbench {
     val inset = 16.dp
 }
 
-// Only the scrolling pane is recorded. The header cannot sample its own glass.
+// Only record the content. Buttons and tabs read the same layer and never sample each other.
 @Composable
 internal fun GlassHeader(
-    modifier: Modifier, header: @Composable () -> Unit, body: @Composable (Dp) -> Unit
+    modifier: Modifier,
+    header: @Composable () -> Unit,
+    floating: @Composable BoxScope.() -> Unit = {},
+    body: @Composable (Dp) -> Unit,
 ) {
     val density = LocalDensity.current
     var height by remember { mutableIntStateOf(0) }
-    GlassFabBackdrop(modifier, background = { body(with(density) { height.toDp() }) }, overlay = {
-        Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height }) { header() }
+    GlassFabBackdrop(modifier, background = {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (height == 0) 0f else 1f }) {
+            body(with(density) { height.toDp() })
+        }
+    }, overlay = {
+        // Cover the spaces between controls without drawing a second navigation bar.
+        val paper = Workbench.background
+        Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height }
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+                paper, paper.copy(alpha = .95f), paper.copy(alpha = .94f)
+            )))) { header() }
+        floating()
     })
+}
+
+@Composable
+internal fun GlassAction(
+    icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
+    large: Boolean = false, tint: Color = Workbench.ink, onClick: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) .91f else 1f, spring(.78f, 680f), label = "button press")
+    val opacity by animateFloatAsState(if (enabled) 1f else .34f, label = "button available")
+    Box(modifier.size(if (large) 56.dp else 48.dp)
+        .semantics { contentDescription = label }
+        .clickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        val size = if (large) 56.dp else 44.dp
+        Box(Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale }
+            .workbenchGlass(size / 2), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(if (large) 25.dp else 22.dp), tint = tint.copy(alpha = opacity))
+        }
+    }
+}
+
+@Composable
+internal fun WorkbenchNavigation(
+    title: String, labels: List<String>, selected: Int, back: () -> Unit,
+    confirm: () -> Unit, canConfirm: Boolean, confirmLabel: String,
+    fraction: Float, tabsEnabled: Boolean = true, onSelect: (Int) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)
+        .consumeWindowInsets(WindowInsets.navigationBars),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlassAction(LucideIcons.ArrowLeft, "返回", onClick = back)
+        BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (labels.size > 1) WorkbenchTabs(labels, selected, enabled = tabsEnabled,
+                fraction = fraction, compact = maxWidth < 76.dp * labels.size, onSelect = onSelect)
+            else Text(labels.first(), color = Workbench.ink, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+        }
+        GlassAction(LucideIcons.Check, confirmLabel, enabled = canConfirm, onClick = confirm)
+    }
+    Text(title, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
+        maxLines = 1, overflow = TextOverflow.Ellipsis, color = Workbench.ink,
+        textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp)
 }
 
 @Composable
@@ -108,7 +174,7 @@ internal fun Modifier.workbenchGlass(radius: Dp = 26.dp, base: Color = Workbench
 @Composable
 internal fun WorkbenchTabs(labels: List<String>, selected: Int, modifier: Modifier = Modifier,
                            ink: Color = Workbench.ink, enabled: Boolean = true,
-                           fraction: Float? = null, tint: Color = Workbench.accent,
+                           fraction: Float? = null, compact: Boolean = false, tint: Color = Workbench.accent,
                            onSelect: (Int) -> Unit) {
     if (labels.isEmpty()) return
     val icons = labels.map { when (it) {
@@ -120,7 +186,7 @@ internal fun WorkbenchTabs(labels: List<String>, selected: Int, modifier: Modifi
     } }
     val salt = LocalGlassFabSurfaceSalt.current
     val miuix = LocalGlassFabSurfaceMiuix.current
-    if (icons.none { it == null } && (salt != null || miuix != null)) {
+    if (!compact && icons.none { it == null } && (salt != null || miuix != null)) {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (salt != null) {
                 FloatingBottomBar(modifier = Modifier.fillMaxWidth(), glassSource = salt.source,
@@ -151,9 +217,9 @@ internal fun WorkbenchTabs(labels: List<String>, selected: Int, modifier: Modifi
             labels.forEachIndexed { i, text ->
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(24.dp))
                     .selectable(i == selected, enabled = enabled, role = Role.Tab) { onSelect(i) }
-                    .heightIn(min = 40.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                    .heightIn(min = 40.dp).padding(horizontal = if (compact) 1.dp else 6.dp), contentAlignment = Alignment.Center) {
                     Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink,
-                        fontSize = 14.sp, fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Medium)
+                        fontSize = if (compact) 12.sp else 14.sp, fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Medium)
                 }
             }
         }
