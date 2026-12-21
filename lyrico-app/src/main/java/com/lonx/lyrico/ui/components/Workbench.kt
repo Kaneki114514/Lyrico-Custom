@@ -182,7 +182,7 @@ internal fun WorkbenchTabs(labels: List<String>, selected: Int, modifier: Modifi
     val animated by animateFloatAsState(selected.toFloat(), androidx.compose.animation.core.spring(.86f, 540f), label = "active tab")
     val position = (fraction?.let { selected + it } ?: animated).coerceIn(0f, labels.lastIndex.toFloat())
     BoxWithConstraints(modifier.fillMaxWidth().selectableGroup()
-        .workbenchGlass(28.dp).padding(3.dp)) {
+        .workbenchGlass(22.dp).padding(3.dp)) {
         val width = maxWidth / labels.size
         Box(Modifier.matchParentSize()) {
             Box(Modifier.offset(x = width * position).width(width).fillMaxHeight()
@@ -192,12 +192,12 @@ internal fun WorkbenchTabs(labels: List<String>, selected: Int, modifier: Modifi
             labels.forEachIndexed { i, text ->
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(24.dp))
                     .selectable(i == selected, enabled = enabled, role = Role.Tab) { onSelect(i) }
-                    .heightIn(min = if (navigation) 48.dp else 38.dp).padding(horizontal = if (compact) 1.dp else 4.dp), contentAlignment = Alignment.Center) {
+                    .height(38.dp).padding(horizontal = if (compact) 1.dp else 4.dp), contentAlignment = Alignment.Center) {
                     val color by animateColorAsState(if (navigation && selected == i)
                         com.lonx.lyrico.ui.screens.edit.readableInk(tint, Workbench.background) else ink,
                         label = "section tint")
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (navigation) Icon(requireNotNull(icons[i]), null, Modifier.size(21.dp), tint = color)
+                        if (navigation) Icon(requireNotNull(icons[i]), null, Modifier.size(19.dp), tint = color)
                         Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, color = color,
                             fontSize = if (navigation) (if (compact) 10.sp else 11.sp) else 14.sp,
                             lineHeight = if (navigation) 15.sp else 19.sp,

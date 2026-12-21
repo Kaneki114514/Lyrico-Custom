@@ -536,7 +536,7 @@ internal fun FusionSearch(
                                         }
                                         if (slot.hits.isNotEmpty()) TextButton({ focusManager.clearFocus(); versions = slot }) { Text("全部版本 (${slot.hits.size})") }
                                     }
-                                    if (slot.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    if (slot.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp).clip(RoundedCornerShape(3.dp)))
                                     if (slot.status.isNotBlank()) Text(slot.status, style = MaterialTheme.typography.bodySmall)
                                     if (!slot.busy && slot.region == "jp" && slot.hits.isEmpty() && slot.status.isNotBlank()) {
                                         TextButton({ slot.region = null; search(slot) }) { Text("日区未命中，改用自动跨区") }
@@ -554,7 +554,7 @@ internal fun FusionSearch(
                                 }
                                 LazyRow(Modifier.fillMaxWidth(), state = state, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(slot.hits) { hit ->
-                                        VersionCard(hit, slot.selected == hit, Modifier.fillParentMaxWidth(.82f)) {
+                                        VersionCard(hit, slot.selected == hit, Modifier.fillParentMaxWidth(.91f)) {
                                             focusManager.clearFocus()
                                             slot.toggle(hit)
                                         }
@@ -576,7 +576,7 @@ internal fun FusionSearch(
                                     Switch(keepCredits, null)
                                 }
                             }
-                            if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                            if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp).clip(RoundedCornerShape(3.dp))) }
                             if (warning.isNotBlank()) item {
                                 Text(warning, style = MaterialTheme.typography.bodySmall)
                                 if (!loading && !tagsOnly && !same) {
@@ -675,16 +675,31 @@ private val fieldTitles = mapOf("title" to "歌名", "artist" to "歌手", "albu
 private fun VersionCard(hit: Hit, selected: Boolean, modifier: Modifier, choose: () -> Unit) {
     val song = hit.song
     val seconds = song.duration / 1000
-    Surface(modifier.clickable(onClick = choose), shape = MaterialTheme.shapes.large,
+    val duration = if (seconds > 0) "%d:%02d".format(seconds / 60, seconds % 60) else "时长未知"
+    val image = song.picUrl.ifBlank { song.fields["cover_url"].orEmpty() }
+    val shape = RoundedCornerShape(18.dp)
+    val ink = MaterialTheme.colorScheme.onSurface
+    val tint = MaterialTheme.colorScheme.primary
+    Surface(modifier.clip(shape).selectable(selected, onClick = choose), shape = shape,
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
-        Column(Modifier.padding(12.dp)) {
-            Text((if (selected) "✓  " else "") + song.title.ifBlank { "未提供歌名" },
-                style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(song.artist, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOf(song.pluginName, song.internal[REGION_KEY]?.uppercase().orEmpty(), song.album, song.date,
-                if (seconds > 0) "%d:%02d".format(seconds / 60, seconds % 60) else "")
-                .filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SearchArtwork(image, Modifier.size(68.dp), preview = false)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(song.title.ifBlank { "未提供歌名" }, Modifier.weight(1f), color = ink,
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(duration, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                Text(song.artist.ifBlank { "未知歌手" }, color = ink, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.album.ifBlank { "未知专辑" }, color = ink.copy(alpha = .76f), fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text((if (selected) "✓  " else "") + listOf(song.pluginName, song.internal[REGION_KEY]?.uppercase().orEmpty(),
+                    song.date).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = if (selected) tint else ink.copy(alpha = .68f), fontSize = 12.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -817,7 +832,7 @@ private fun VersionsPane(side: Slot, done: () -> Unit, go: (Int) -> Unit) {
         TextButton({ go(side.page - 1) }, enabled = side.page > 1 && !side.busy) { Text("上一页") }
         TextButton({ go(side.page + 1) }, enabled = !side.busy && side.hits.size >= 20) { Text("下一页") }
     }
-    if (side.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (side.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp).clip(RoundedCornerShape(3.dp)))
     if (side.status.isNotBlank()) Text(side.status)
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(side.hits) { hit ->
@@ -914,14 +929,14 @@ private fun SourceChip(label: String, selected: Boolean, choose: () -> Unit) {
 }
 
 @Composable
-private fun SearchArtwork(url: String, modifier: Modifier) {
+private fun SearchArtwork(url: String, modifier: Modifier, preview: Boolean = true) {
     var failed by remember(url) { mutableStateOf(false) }
     val frame = RoundedCornerShape(10.dp)
     Box(modifier.clip(frame).background(Workbench.ink.copy(alpha = .06f))
         .border(1.dp, Workbench.ink.copy(alpha = .11f), frame), contentAlignment = Alignment.Center) {
         Icon(LucideIcons.Image, if (failed) "封面加载失败" else null, tint = Workbench.ink.copy(alpha = .4f))
-        if (!failed) PreviewableImage(model = url, contentDescription = "预览封面",
+        if (!failed && url.isNotBlank()) PreviewableImage(model = url, contentDescription = "预览封面",
             modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            previewEnabled = true, onError = { failed = true })
+            previewEnabled = preview, onError = { failed = true })
     }
 }

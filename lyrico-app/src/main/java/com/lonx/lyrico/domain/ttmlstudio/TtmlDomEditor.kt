@@ -107,10 +107,10 @@ internal object TtmlDomEditor {
             }
 
             val canonicalByContainer = canonicalRubies.associateBy { it.container }
-            if (lineTimed && page != null && !header
+            if (lineTimed && !header
                 && paragraph.childElements().isEmpty() && JapaneseScript.hasRubyBase(paragraph.textContent)) {
                 val value = paragraph.textContent
-                val matches = page.lineMatches(value, sourceOffsets[paragraphIndex])
+                val matches = page?.lineMatches(value, sourceOffsets[paragraphIndex]).orEmpty()
                 paragraph.textContent = ""
                 var offset = 0
                 while (offset < value.length) {

@@ -299,7 +299,7 @@ internal fun TtmlStudioDialog(
             val needKana = com.lonx.lyrico.domain.ttmlstudio.StudioSong(title, artist, rows).needsReadings
             searching = when {
                 url != null -> "正在读取指定网页 · $name / $singer"
-                needKana -> "UtaTen · ${name.ifBlank { "未填歌名" }} / ${singer.ifBlank { "未填歌手" }}"
+                needKana -> "正在搜索假名 · ${name.ifBlank { "未填歌名" }} / ${singer.ifBlank { "未填歌手" }}"
                 else -> "正在处理封面"
             }
             val fresh = session.lookup(rows, name, singer, refresh = !auto, url = url)
@@ -354,7 +354,7 @@ internal fun TtmlStudioDialog(
         val overrides = session.fillRepeats(result, submitted)
         val filled = overrides.size - submitted.size
         val invalid = overrides.keys.firstOrNull {
-            !it.endsWith(TtmlDomEditor.SKIP_RUBY) && !it.endsWith(JapaneseRubyPerKanjiResolver.SPLIT_LEAF) && !JapaneseScript.isReading(overrides.getValue(it))
+            !it.endsWith(TtmlDomEditor.SKIP_RUBY) && !readingFlag(it) && !JapaneseScript.isReading(overrides.getValue(it))
         }
         if (invalid != null) {
             val item = result?.readings?.firstOrNull { it.id == invalid }
@@ -380,7 +380,7 @@ internal fun TtmlStudioDialog(
             readingDrafts = converted.readings.associate { item ->
                 item.id to (if (item.manual) overrides[item.id].orEmpty().trim() else item.reading.orEmpty())
             } + overrides.filterKeys {
-                it.endsWith(TtmlDomEditor.SKIP_RUBY) || it.endsWith(JapaneseRubyPerKanjiResolver.SPLIT_LEAF)
+                it.endsWith(TtmlDomEditor.SKIP_RUBY) || readingFlag(it)
             }
             if (onDone != null && converted.report.canExport && tracks != null) {
                 val output = runCatching { session.output(converted, tracks) }
@@ -585,7 +585,7 @@ internal fun TtmlStudioDialog(
                         }
                             .padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(status, Modifier.weight(1f), color = if (missing + review > 0) warning else secondary, fontSize = 13.sp)
-                            if (japanese) Text(if (settingsOpen && lyrics) "收起设置" else "注音设置 ›", color = ink, fontSize = 13.sp)
+                            if (japanese) Text(if (settingsOpen && lyrics) "收起详情" else "假名搜索详情 ›", color = ink, fontSize = 13.sp)
                         }
                         searching?.let { query ->
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -652,15 +652,16 @@ internal fun TtmlStudioDialog(
                                 if (page == 0) {
                                     item("tip") {
                                         if (japanese && settingsOpen) StudioCard {
+                                            Text("按歌名和歌手查找带假名的歌词。没找到的字可以用离线词典补全，点歌词即可修改。", color = secondary, fontSize = 13.sp)
                                             OutlinedTextField(searchTitle, { searchTitle = it }, Modifier.fillMaxWidth(), label = { Text("歌名") })
                                             OutlinedTextField(searchArtist, { searchArtist = it }, Modifier.fillMaxWidth(), label = { Text("歌手") })
                                             Row {
-                                                TextButton(onClick = { networkAttempt++ }, enabled = !busy && !dirty && searching == null) { Text("搜索 UtaTen") }
+                                                TextButton(onClick = { networkAttempt++ }, enabled = !busy && !dirty && searching == null) { Text("在线搜假名") }
                                                 TextButton(onClick = {
                                                     offline = !offline
                                                     recompute(false)
                                                 }, enabled = !busy && !dirty && searching == null) {
-                                                    Text(if (offline) "关闭离线补全" else "离线补空缺")
+                                                    Text(if (offline) "停用离线词典" else "离线补全")
                                                 }
                                             }
                                             onlineLookup?.sourceUrl?.let { link ->
@@ -669,7 +670,7 @@ internal fun TtmlStudioDialog(
                                                 }
                                             }
                                             OutlinedTextField(manualUtaTenUrl, { manualUtaTenUrl = it }, Modifier.fillMaxWidth(),
-                                                label = { Text("指定歌词链接（可选）") }, singleLine = true)
+                                                label = { Text("粘贴带假名的歌词网址（可选）") }, singleLine = true)
                                             if (manualUtaTenUrl.isNotBlank()) TextButton(onClick = {
                                                 lookupUrl = manualUtaTenUrl.trim()
                                                 networkAttempt++
@@ -745,7 +746,9 @@ internal fun TtmlStudioDialog(
                         val notesAtOpen = remember(line.lineKey) { readingDrafts }
                         val invalidNote = row.firstOrNull { candidate ->
                             val note = readingDrafts[candidate.id].orEmpty().trim()
-                            note.isNotEmpty() && note != candidate.reading && !JapaneseScript.isReading(note)
+                            note.isNotEmpty() && note != candidate.reading && (!JapaneseScript.isReading(note) ||
+                                candidate.id.endsWith("Pair") && !candidate.coversWholeLeaf &&
+                                    JapaneseRubyPerKanjiResolver.partitionForDisplay(candidate.base, note) == null)
                         }
                         val finishLine: () -> Unit = {
                             if (!saveText) {
@@ -782,7 +785,7 @@ internal fun TtmlStudioDialog(
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         GlassAction(LucideIcons.Close, "关闭校对", enabled = !busy) {
-                                            if (invalidNote != null) readingDrafts = notesAtOpen
+                                            if (readingDrafts != notesAtOpen) { readingDrafts = notesAtOpen; historyField = "cancel" }
                                             draftOriginal = line.original
                                             draftTranslation = line.translation.orEmpty()
                                             sheetVisible = false
@@ -802,7 +805,7 @@ internal fun TtmlStudioDialog(
                                     Box(Modifier.fillMaxWidth().lyricEdge(true, true)) {
                                         RubyLine(line, row, readingDrafts, displayPalette, number)
                                     }
-                                    if (invalidNote != null) Text("「${invalidNote.base}」请填写假名或清空读音", color = warning)
+                                    if (invalidNote != null) Text("「${invalidNote.base}」请填写假名，跨两个时间点时需至少两个音", color = warning)
                                     if (dirty && saveText.not() && message != null) Text(message.orEmpty(), color = warning)
                                     val hasReadings = row.isNotEmpty() || skip in readingDrafts
                                     if (hasReadings) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -826,13 +829,21 @@ internal fun TtmlStudioDialog(
                                         OutlinedTextField(draftTranslation, { cancelLookup(); draftTranslation = it }, Modifier.fillMaxWidth(),
                                             label = { Text("翻译") }, enabled = !busy)
                                     } else if (row.isNotEmpty()) {
-                                        KanjiPicker(row, readingDrafts, !busy, edit) { item ->
+                                        KanjiPicker(row, readingDrafts, !busy && invalidNote == null, edit, busy) { item, action ->
                                             val leaf = item.sourceLeafId ?: return@KanjiPicker
                                             if (undo.size >= 12) undo.removeAt(0)
                                             undo.add(working to currentOverrides())
                                             redo.clear()
-                                            readingDrafts = (readingDrafts - item.id) +
-                                                ((leaf + JapaneseRubyPerKanjiResolver.SPLIT_LEAF) to "1")
+                                            cancelLookup()
+                                            val key = item.id.removeSuffix("Pair")
+                                            val flag = leaf + JapaneseRubyPerKanjiResolver.SPLIT_LEAF
+                                            val rest = readingDrafts - item.id
+                                            readingDrafts = when (action) {
+                                                "join" -> (rest - flag) + ((key + "Join") to "1")
+                                                "off" -> rest + ((key + "Off") to "1")
+                                                "reset" -> rest - (key + "Off")
+                                                else -> (rest - (key + "Join")) + (flag to "1")
+                                            }
                                             recompute(false)
                                         }
                                     }
@@ -908,13 +919,17 @@ private fun ColorEditor(
     }
 }
 
+private fun readingFlag(key: String) = key.endsWith(JapaneseRubyPerKanjiResolver.SPLIT_LEAF) ||
+    key.endsWith("Off") || key.endsWith("Join")
+
 @Composable
 private fun KanjiPicker(
     row: List<TtmlReadingCandidate>,
     drafts: Map<String, String>,
     enabled: Boolean,
     edit: (TtmlReadingCandidate, String) -> Unit,
-    split: (TtmlReadingCandidate) -> Unit,
+    busy: Boolean,
+    change: (TtmlReadingCandidate, String) -> Unit,
 ) {
     val initial = row.indexOfFirst { !it.resolved }.takeIf { it >= 0 }
         ?: row.indexOfFirst { it.review }.coerceAtLeast(0)
@@ -939,11 +954,33 @@ private fun KanjiPicker(
         }
     }
     androidx.compose.runtime.key(chosen.id) {
-        OutlinedTextField(drafts[chosen.id].orEmpty(), { edit(chosen, it) }, Modifier.fillMaxWidth(),
-            label = { Text("「${chosen.base}」的读音") }, singleLine = true, enabled = enabled)
+        OutlinedTextField(drafts[chosen.id] ?: chosen.reading.orEmpty(), { edit(chosen, it) }, Modifier.fillMaxWidth(),
+            label = { Text("「${chosen.base}」的读音") }, singleLine = true, enabled = !busy)
     }
-    if (chosen.id.endsWith(":word") && chosen.base.length > 1 && chosen.base.all(JapaneseScript::isRubyBase)) {
-        TextButton(onClick = { split(chosen) }, enabled = enabled) { Text("拆开逐字修改", color = look.text) }
+    val next = row.getOrNull(index + 1)
+    val single = chosen.id.contains(":k") && chosen.base.length == 1
+    val off = chosen.id + "Off" in drafts
+    Text(when {
+        chosen.manual -> "手动读音"
+        off -> "此字不使用离线词典"
+        chosen.bestEffortGuess -> "自动补全 · 可直接改写读音"
+        chosen.id.endsWith("Pair") -> "整词读音 · 可直接修改"
+        chosen.resolved -> "可直接修改上方读音"
+        else -> "未找到读音，请填写假名"
+    }, color = look.text.copy(alpha = .72f), fontSize = 12.sp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (chosen.id.endsWith("Pair") || chosen.id.endsWith(":word") && chosen.base.length > 1 && chosen.base.all(JapaneseScript::isRubyBase)) {
+            TextButton({ change(chosen, "split") }, enabled = enabled) { Text("拆开逐字改", color = look.text) }
+        } else if (single && next != null && next.base.length == 1 && next.position == chosen.position + 1 &&
+            next.id.contains(":k") && !chosen.manual && !next.manual && chosen.coversWholeLeaf && next.coversWholeLeaf &&
+            row.count { it.sourceLeafId == chosen.sourceLeafId || it.sourceLeafId == next.sourceLeafId } == 2) {
+            TextButton({ change(chosen, "join") }, enabled = enabled) { Text("合读「${chosen.base}${next.base}」", color = look.text) }
+        }
+        if (off || chosen.manual || drafts[chosen.id] != chosen.reading.orEmpty()) {
+            TextButton({ change(chosen, "reset") }, enabled = enabled) { Text("恢复自动", color = look.text) }
+        } else if (single && chosen.bestEffortGuess) {
+            TextButton({ change(chosen, "off") }, enabled = enabled) { Text("此字不补", color = look.text) }
+        }
     }
 }
 

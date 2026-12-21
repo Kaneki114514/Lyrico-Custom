@@ -92,11 +92,19 @@ internal fun StyledDraftLine(
             } else if (line.rubies.isEmpty() && line.runs.map { it.color }.distinct().size <= 1) {
                 Text(line.original, color = ink, fontSize = 17.sp, lineHeight = 24.sp)
             } else FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                line.runs.forEach { run ->
+                var at = 0
+                while (at < line.runs.size) {
+                    val run = line.runs[at++]
+                    val next = line.runs.getOrNull(at)
+                    val join = next != null && run.note != null && next.note != null &&
+                        run.color == next.color && run.noteColor == next.noteColor &&
+                        com.lonx.lyrico.domain.ttmlstudio.JapaneseRubyPerKanjiResolver.pairNote(
+                            run.text + next.text, run.note.orEmpty() + next.note.orEmpty())
+                    if (join) at++
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (line.rubies.isNotEmpty()) Text(run.note ?: " ", color = readableInk(glow ?: run.noteColor.asInk() ?: ink, background),
+                        if (line.rubies.isNotEmpty()) Text(if (join) run.note.orEmpty() + next?.note.orEmpty() else run.note ?: " ", color = readableInk(glow ?: run.noteColor.asInk() ?: ink, background),
                             fontSize = 11.sp, lineHeight = 15.sp)
-                        Text(run.text, color = readableInk(foreground ?: run.color.asInk() ?: ink, background),
+                        Text(if (join) run.text + next?.text.orEmpty() else run.text, color = readableInk(foreground ?: run.color.asInk() ?: ink, background),
                             style = androidx.compose.ui.text.TextStyle(shadow = run.noteColor.asInk()?.let {
                                 androidx.compose.ui.graphics.Shadow(color = it.copy(alpha = .5f), blurRadius = 9f)
                             }), fontSize = 17.sp, lineHeight = 24.sp)

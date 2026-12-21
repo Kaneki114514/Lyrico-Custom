@@ -7,6 +7,13 @@ package com.lonx.lyrico.domain.ttmlstudio
 internal object JapaneseRubyPerKanjiResolver {
     const val SPLIT_LEAF = ":splitLeaf"
 
+    // Pair IDs retain the line and leaf prefix used by StudioMemo.
+    private val compounds = mapOf("一人" to "ひとり", "二人" to "ふたり",
+        "１人" to "ひとり", "２人" to "ふたり", "1人" to "ひとり", "2人" to "ふたり",
+        "今日" to "きょう", "明日" to "あした", "昨日" to "きのう", "大人" to "おとな",
+        "今年" to "ことし",
+        "梅雨" to "つゆ", "七夕" to "たなばた", "紅葉" to "もみじ")
+    fun pairNote(base: String, note: String) = compounds[base] == note && note.isNotEmpty()
     fun resolve(
         lineKey: String,
         lineText: String,
@@ -184,7 +191,8 @@ internal object JapaneseRubyPerKanjiResolver {
                             ?: if (leaf.alreadyAnnotated && leaf.text.length == 1)
                                 leaf.existingReading?.takeIf(JapaneseScript::isReading) else null
                         val sidecar = reference[pos]
-                        val automatic = online ?: original ?: sidecar ?: offline[pos]
+                        val blocked = overrides["${id}Off"] != null
+                        val automatic = online ?: original ?: if (blocked) null else sidecar ?: offline[pos]
                         val authoritative = online != null && source == "UtaTen"
                         val conflict = !authoritative && listOfNotNull(online, sidecar, original)
                             .map { it.map(JapaneseScript::hiragana) }.distinct().size > 1
@@ -220,6 +228,7 @@ internal object JapaneseRubyPerKanjiResolver {
                                 manual != null -> "人工指定"
                                 online != null && sidecar != null && !conflict -> "网页与音译一致"
                                 online != null -> source
+                                blocked && automatic == null -> "此字已停用离线补全"
                                 original == null && sidecar != null -> "文件音译 · 待核对"
                                 original == null && offline[pos] != null -> "离线词典 · 待核对"
                                 original != null -> "已保存注音"
@@ -242,7 +251,68 @@ internal object JapaneseRubyPerKanjiResolver {
                 readingByLeaf[leafId] = outputReading.toString()
             }
         }
-        return RubyResolution(candidates, readingByLeaf)
+        // Merge for editing only after alignment, so a word can cross two independent clocks.
+        val result = mutableListOf<TtmlReadingCandidate>()
+        var i = 0
+        while (i < candidates.size) {
+            val a = candidates[i++]
+            val b = candidates.getOrNull(i)
+            if (b == null || a.base.length != 1 || b.base.length != 1 || a.position + 1 != b.position ||
+                a.manual || b.manual || !a.id.contains(":k") || !b.id.contains(":k")) {
+                result += a
+                continue
+            }
+            val word = a.base + b.base
+            val id = "${a.id}Pair"
+            val typed = overrides[id]?.takeIf(JapaneseScript::isReading)
+            val complete = a.resolved && b.resolved
+            val note = a.reading.orEmpty() + b.reading.orEmpty()
+            val solo = word in setOf("一人","1人","１人","二人","2人","２人") &&
+                lineText.startsWith("きり", b.position + 1) && a.reading == null && b.reading == null &&
+                "${a.id}Off" !in overrides && "${b.id}Off" !in overrides
+            val onlineWord = wordAt[a.position]?.second
+            val join = typed != null || "${a.id}Join" in overrides || solo ||
+                complete && (pairNote(word, note) || onlineWord?.surface == word &&
+                    onlineWord.reading == note && KanjiFallbackReading.segmentWord(word, note) == null)
+            if (!join || typed == null && "${a.id}Join" !in overrides &&
+                (a.sourceLeafId.orEmpty() + SPLIT_LEAF in overrides || b.sourceLeafId.orEmpty() + SPLIT_LEAF in overrides)) {
+                result += a
+                continue
+            }
+            val reading = typed ?: if (solo) compounds[word] else note.takeIf { complete }
+            if (reading == null && (a.resolved || b.resolved)) {
+                // Keep partial notes in the output unless a replacement has been supplied.
+                if ("${a.id}Join" !in overrides) {
+                    result += a
+                    continue
+                }
+            }
+            val left = requireNotNull(a.sourceLeafId)
+            val right = requireNotNull(b.sourceLeafId)
+            // Never replace a larger clock with just a substring.
+            if (leaves[a.leafIndex].text + (if (left == right) "" else leaves[b.leafIndex].text) != word) {
+                result += a
+                continue
+            }
+            if (reading != null) {
+                if (left == right) readingByLeaf[left] = reading
+                else if (typed != null || solo) {
+                    val parts = alignEntry(JapaneseReadingEntry(word, reading)) ?: partitionForDisplay(word, reading)
+                    if (parts == null || parts.size != 2 || parts.any { it.isNullOrBlank() }) {
+                        result += a
+                        continue
+                    }
+                    readingByLeaf[left] = requireNotNull(parts[0])
+                    readingByLeaf[right] = requireNotNull(parts[1])
+                }
+            }
+            result += a.copy(id = id, base = word, reading = reading, resolved = reading != null,
+                coversWholeLeaf = left == right, manual = typed != null, wordStart = a.position, word = word, displaySplit = null,
+                review = typed == null && (solo || a.review || b.review), reason = null,
+                evidence = if (typed != null) "手动整词" else if (solo) "按上下文补全 · 请核对" else a.evidence)
+            i++
+        }
+        return RubyResolution(result, readingByLeaf)
     }
 
     // Recover an annotation produced by older exports without assigning
