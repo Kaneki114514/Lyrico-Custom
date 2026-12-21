@@ -55,6 +55,7 @@ import com.lonx.lyrico.data.plugin.PluginSourceType
 import com.lonx.lyrico.data.song.search.SearchSource
 import com.lonx.lyrico.data.song.search.SongSearchResult
 import com.lonx.lyrico.domain.ttmlstudio.LyricFusion
+import com.lonx.lyrico.domain.ttmlstudio.CatalogDetails
 import com.lonx.lyrico.domain.ttmlstudio.FusionCandidates
 import com.lonx.lyrico.domain.ttmlstudio.FusionHit as Hit
 import com.lonx.lyrico.domain.ttmlstudio.StudioTracks
@@ -196,12 +197,15 @@ internal fun FusionSearch(
                     }
                 }
                 if (slot.all) {
-                    val hits = chain.map { source -> async { request(source).getOrNull().orEmpty() } }
-                        .awaitAll().flatten().sortedByDescending { FusionCandidates.sameSong(it.song, queryTitle, queryArtist) }
+                    val responses = chain.map { source -> async { source to request(source) } }.awaitAll()
+                    val failures = responses.filter { it.second.isFailure }.joinToString("、") { it.first.name }
+                    val hits = responses.flatMap { it.second.getOrNull().orEmpty() }
+                        .sortedByDescending { FusionCandidates.rank(it.song, queryTitle, queryArtist) }
                     ensureActive()
                     slot.hits = hits
                     if (tagsOnly) slot.selected = FusionCandidates.select(hits, queryTitle, queryArtist)
                     slot.status = when {
+                        failures.isNotBlank() -> "$failures 请求失败，可切换到该来源重试"
                         hits.isEmpty() -> "没有可用结果，请调整关键词"
                         tagsOnly && slot.selected == null -> "请选择对应版本"
                         else -> ""
@@ -265,7 +269,18 @@ internal fun FusionSearch(
             .forEach { search(it, automatic = true) }
     }
     val picked = slots[0].selected?.song
-    val fields = remember(picked) { picked?.normalizedFields().orEmpty() - "lyrics" }
+    val detailCache = remember(slots, lyrics) { StudioCache<SongSearchResult, Map<String,String>>(12) }
+    var details by remember(picked) { mutableStateOf<Map<String,String>?>(null) }
+    val detailSource = lyrics.firstOrNull { it.id == picked?.pluginId }
+    LaunchedEffect(picked, detailSource) {
+        if (!tagsOnly || picked == null) return@LaunchedEffect
+        delay(220)
+        val extra = detailCache.get(picked, { it.isNotEmpty() }) { CatalogDetails.load(picked, detailSource) }
+        ensureActive()
+        details = extra
+    }
+    val basic = remember(picked) { picked?.normalizedFields().orEmpty() - "lyrics" }
+    val fields = remember(basic,details) { basic + details.orEmpty().filterKeys { it !in basic } }
     // Field choices follow field IDs across versions, even when one source lacks a field.
     val choicesByField = remember(slots) { mutableStateMapOf<String, Boolean>() }
     var defaultAll by remember(slots) { mutableStateOf<Boolean?>(null) }
@@ -562,7 +577,15 @@ internal fun FusionSearch(
                                 }
                             }
                             if (tagsOnly && picked != null) {
-                                item { FieldHeader(chosen.size, fields.size, ::toggleAll) }
+                                item {
+                                    val extra = fields.size - basic.size
+                                    Text(when {
+                                        details == null -> "正在补查专辑信息和词曲署名…"
+                                        extra > 0 -> "已补充 " + (fields.keys - basic.keys).joinToString("、") { fieldTitles[it] ?: it }
+                                        else -> "未取得更多字段，保留已有信息"
+                                    }, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
+                                    FieldHeader(chosen.size, fields.size, ::toggleAll)
+                                }
                                 items(fields.keys.toList(), key = { "field-$it" }) { field ->
                                     Box(Modifier.padding(bottom = 6.dp)) {
                                         TagRow(field, fields.getValue(field), field in chosen) { toggleField(field) }
@@ -669,7 +692,10 @@ private val fieldTitles = mapOf("title" to "歌名", "artist" to "歌手", "albu
     "album_artist" to "专辑歌手", "track_number" to "音轨序号", "disc_number" to "碟片序号",
     "date" to "发行日期", "year" to "年份", "genre" to "流派", "composer" to "作曲",
     "lyricist" to "作词", "arranger" to "编曲", "copyright" to "版权", "label" to "唱片公司",
-    "language" to "语言", "comment" to "备注", "cover_url" to "封面", "track_total" to "音轨总数", "disc_total" to "碟片总数")
+    "language" to "语言", "comment" to "注释", "rating" to "评分",
+    "replaygain_track_gain" to "单曲增益", "replaygain_track_peak" to "单曲峰值",
+    "replaygain_album_gain" to "专辑增益", "replaygain_album_peak" to "专辑峰值",
+    "replaygain_reference_loudness" to "参考响度", "cover_url" to "封面", "track_total" to "音轨总数", "disc_total" to "碟片总数")
 
 @Composable
 private fun VersionCard(hit: Hit, selected: Boolean, modifier: Modifier, choose: () -> Unit) {

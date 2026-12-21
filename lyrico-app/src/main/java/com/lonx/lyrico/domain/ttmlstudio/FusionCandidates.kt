@@ -41,6 +41,24 @@ internal object FusionCandidates {
             UtaTenFurigana.sameArtist(artist, song.artist) &&
             songKey(title).isNotEmpty() && songKey(title) == songKey(song.title)
 
+    // Keep aliases searchable without allowing a different mix to be auto-selected.
+    fun rank(song: SongSearchResult, title: String, artist: String): Int {
+        if (sameSong(song,title,artist)) return 100
+        if (song.pluginId != QQ) return 0
+        val base = songKey(title)
+        val full = songKey(song.title)
+        val plain = songKey(song.title.substringBefore('（').substringBefore('('))
+        val singer = artist.isNotBlank() && UtaTenFurigana.sameArtist(artist,song.artist)
+        val points = when {
+            base.isEmpty() -> 0
+            base == full -> 60
+            base == plain -> 48
+            base.length >= 3 && full.contains(base) -> 24
+            else -> 0
+        }
+        return points + if (singer) 30 else 0
+    }
+
     fun select(hits: List<FusionHit>, title: String, artist: String, album: String? = null): FusionHit? {
         val matching = hits.filter { sameSong(it.song, title, artist) }
         return matching.singleOrNull() ?: matching.singleOrNull {
@@ -57,7 +75,15 @@ internal object FusionCandidates {
         val jp = apple && com.lonx.lyrico.plugin.source.preferJapan(keyword, region)
         // findVersions owns Japanese variants. Never wrap a multi-region request
         // in the shorter per-variant timeout and lose already completed hits.
-        val requests = if (jp) listOf(keyword) else variants
+        val qq = source.id == QQ
+        val requests = when {
+            jp -> listOf(keyword)
+            qq && page == 1 -> listOf(keyword, title, Normalizer.normalize(title, Normalizer.Form.NFKC)
+                .replace(Regex("""[、。，。！？!?]+$"""), "").trim())
+                .map { Normalizer.normalize(it, Normalizer.Form.NFKC).trim().replace(Regex("""\s+"""), " ") }
+                .filter(String::isNotBlank).distinct()
+            else -> variants
+        }
         val found = linkedMapOf<List<String>, FusionHit>()
         var failed: Exception? = null
         val checked = mutableSetOf<SongSearchResult>()
@@ -65,12 +91,12 @@ internal object FusionCandidates {
         val began = System.nanoTime()
         for (query in requests) {
             currentCoroutineContext().ensureActive()
-            val left = 23500L - (System.nanoTime() - began) / 1000000L
+            val left = (if (qq) 18500L else 23500L) - (System.nanoTime() - began) / 1000000L
             if (left < 500L) break
             val hits = try {
-                withTimeoutOrNull(minOf(left, if (jp) 23000L else if (apple && region == null) 18000L else if (variants.size > 1) 6000L else 25000L)) {
+                withTimeoutOrNull(minOf(left, if (qq) 12500L else if (jp) 23000L else if (apple && region == null) 18000L else if (variants.size > 1) 6000L else 25000L)) {
                     StudioWork.request {
-                        if (bySong || apple) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
+                        if (bySong || apple || qq) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
                         else {
                             val combined = "$title $artist".trim()
                             val seed = SongSearchResult("", source.id, source.name,
@@ -102,13 +128,25 @@ internal object FusionCandidates {
                     } ?: continue
                     hit.copy(payload = payload)
                 } else hit
-                found.putIfAbsent(listOf(song.id, song.title, song.artist, song.album, song.duration.toString()), candidate)
+                val key = if (qq && song.id.isNotBlank()) listOf(song.id)
+                    else listOf(song.id, song.title, song.artist, song.album, song.duration.toString())
+                found.putIfAbsent(key, candidate)
             }
+            if (qq && (found.values.any { rank(it.song,title,artist) >= 78 } ||
+                    hits.isEmpty() && failed != null)) break
             if (found.values.any { sameSong(it.song, title, artist) } ||
                 (title.isBlank() || artist.isBlank()) && found.isNotEmpty()) break
         }
+        if (qq && found.isEmpty()) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val fallback = CatalogDetails.qqSearch(source.name, requests.firstOrNull() ?: keyword, page)
+                for (song in fallback) found.putIfAbsent(listOf(song.id), FusionHit(song))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failed = e }
+        }
         if (found.isEmpty()) failed?.let { throw it }
-        return found.values.sortedByDescending { sameSong(it.song, title, artist) }
+        return found.values.sortedByDescending { rank(it.song, title, artist) }
     }
 
     fun hasTranslation(payload: LyricsResult): Boolean {
