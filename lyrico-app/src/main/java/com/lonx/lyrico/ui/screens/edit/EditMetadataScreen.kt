@@ -859,7 +859,7 @@ fun EditMetadataScreen(
         },
         setEmbedded = { embedded = it },
         onShowLyricsOptions = { showLyricsActionBottomSheet = true },
-        onEditLine = { key -> focusLyricKey = key; isFabMenuExpanded = true },
+        onEditLine = { key -> focusLyricKey = key; showTtmlStudio = true },
         onSyncEdit = viewModel::updateSyncLyrics,
     )
     val sections = remember(fieldBlocks) {
@@ -884,7 +884,16 @@ fun EditMetadataScreen(
         produceState<List<TtmlPreviewLine>?>(null, editorPage) {
             if (editorPage == 1 && value == null) {
                 value = withContext(Dispatchers.Default) {
-                    runCatching { StudioDraft.displayLines(raw) }.getOrDefault(emptyList())
+                    runCatching {
+                        // Convert timed text with the same parser as Studio, so duplicate
+                        // timestamps, translations and metadata keep the same line IDs.
+                        val display = if (raw.contains('[') && !raw.trimStart().removePrefix("\uFEFF").trimStart().startsWith("<")) {
+                            val result = com.lonx.lyrico.domain.lyrics.LyricsFormatConverter.convert(
+                                raw, com.lonx.lyrico.data.lyrics.LyricsFormat.TTML)
+                            (result as? com.lonx.lyrico.domain.lyrics.LyricsProcessingResult.Changed)?.text ?: raw
+                        } else raw
+                        StudioDraft.displayLines(display)
+                    }.getOrElse { runCatching { StudioDraft.displayLines(raw) }.getOrDefault(emptyList()) }
                 }
             }
         }
@@ -893,7 +902,12 @@ fun EditMetadataScreen(
         androidx.compose.animation.AnimatedVisibility(visible = !imeVisible,
             enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = .86f),
             exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = .86f)) {
-            EditorDock(editorPager, editorPage, { searchSection = editorPage }, { focusLyricKey = null; isFabMenuExpanded = true })
+            EditorDock(editorPager, editorPage, search = { searchSection = editorPage },
+                edit = if (!embedded || uiState.syncLyrics == null) ({
+                    focusLyricKey = null
+                    showTtmlStudio = true
+                }) else null,
+                more = { focusLyricKey = null; isFabMenuExpanded = true })
         }
     }) { section, replayGainHeader ->
         editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader, section, preview, tagSummary, lyricSummary)
@@ -914,17 +928,6 @@ fun EditMetadataScreen(
         show = isFabMenuExpanded, label = listOf("歌曲数据", "歌词工具", "回放增益")[editorPage],
         onDismissRequest = { isFabMenuExpanded = false }) {
         if (canEditLyrics) {
-            val selected = preview?.indexOfFirst { it.lineKey == focusLyricKey } ?: -1
-            FabMenuItem(label = when {
-                selected >= 0 -> "编辑第 ${selected + 1} 行"
-                raw.isBlank() -> "编辑歌词"
-                else -> "编辑 TTML"
-            },
-                icon = LucideIcons.NotebookPen, iconTint = FabIconColors.violet, onClick = {
-                    isFabMenuExpanded = false
-                    if (selected < 0) focusLyricKey = null
-                    showTtmlStudio = true
-                })
             FabMenuItem(label = stringResource(R.string.action_import_lyrics), icon = LucideIcons.FileDown,
                 iconTint = FabIconColors.blue, onClick = {
                     isFabMenuExpanded = false

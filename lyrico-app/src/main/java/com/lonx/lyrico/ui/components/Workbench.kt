@@ -40,7 +40,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -48,12 +47,8 @@ import com.lonx.lyrico.data.settings.SaltFloatingBarEffect
 import com.lonx.lyrico.ui.components.effect.LocalUiAppearance
 import com.lonx.lyrico.ui.components.fab.*
 import com.lonx.lyrico.ui.components.icons.LucideIcons
-import com.moriafly.salt.ui.bar.FloatingBottomBar
-import com.moriafly.salt.ui.bar.FloatingBottomBarItem
 import com.moriafly.salt.ui.material.GlassEffect
 import com.moriafly.salt.ui.material.glass
-import top.yukonga.miuix.kmp.glass.GlassNavigationBar
-import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.material.GlassDefaults
@@ -89,9 +84,7 @@ internal fun GlassHeader(
         // Cover the spaces between controls without drawing a second navigation bar.
         val paper = Workbench.background
         Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height }
-            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
-                paper, paper.copy(alpha = .95f), paper.copy(alpha = .94f)
-            )))) { header() }
+            .background(paper)) { header() }
         floating()
     })
 }
@@ -123,13 +116,12 @@ internal fun WorkbenchNavigation(
     confirm: () -> Unit, canConfirm: Boolean, confirmLabel: String,
     fraction: Float, tabsEnabled: Boolean = true, onSelect: (Int) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)
-        .consumeWindowInsets(WindowInsets.navigationBars),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         GlassAction(LucideIcons.ArrowLeft, "返回", onClick = back)
         BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             if (labels.size > 1) WorkbenchTabs(labels, selected, enabled = tabsEnabled,
-                fraction = fraction, compact = maxWidth < 76.dp * labels.size, onSelect = onSelect)
+                fraction = fraction, compact = maxWidth < 70.dp * labels.size, onSelect = onSelect)
             else Text(labels.first(), color = Workbench.ink, fontWeight = FontWeight.Medium, fontSize = 16.sp)
         }
         GlassAction(LucideIcons.Check, confirmLabel, enabled = canConfirm, onClick = confirm)
@@ -184,30 +176,13 @@ internal fun WorkbenchTabs(labels: List<String>, selected: Int, modifier: Modifi
         "配色" -> LucideIcons.Image
         else -> null
     } }
-    val salt = LocalGlassFabSurfaceSalt.current
-    val miuix = LocalGlassFabSurfaceMiuix.current
-    if (!compact && icons.none { it == null } && (salt != null || miuix != null)) {
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (salt != null) {
-                FloatingBottomBar(modifier = Modifier.fillMaxWidth(), glassSource = salt.source,
-                    glassEffect = salt.barEffect()) {
-                    labels.forEachIndexed { i, label ->
-                        FloatingBottomBarItem(selected = selected == i, onClick = { if (enabled) onSelect(i) },
-                            icon = { com.moriafly.salt.ui.Icon(rememberVectorPainter(requireNotNull(icons[i])), null) },
-                            label = { com.moriafly.salt.ui.Text(label) })
-                    }
-                }
-            } else if (miuix != null) {
-                GlassNavigationBar(items = labels.mapIndexed { i, label ->
-                    GlassNavigationItem(requireNotNull(icons[i]), label = label)
-                }, selectedIndex = selected, onSelect = { if (enabled) onSelect(it) }, backdrop = miuix)
-            }
-        }
-        return
-    }
+    // The library bottom bar reserves a navigation inset even inside a top row.
+    // Use the same glass surface with a shared, inset-free centre line.
+    val navigation = icons.all { it != null }
     val animated by animateFloatAsState(selected.toFloat(), androidx.compose.animation.core.spring(.86f, 540f), label = "active tab")
     val position = (fraction?.let { selected + it } ?: animated).coerceIn(0f, labels.lastIndex.toFloat())
-    BoxWithConstraints(modifier.fillMaxWidth().selectableGroup().workbenchGlass().padding(4.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth().selectableGroup()
+        .workbenchGlass(28.dp).padding(3.dp)) {
         val width = maxWidth / labels.size
         Box(Modifier.matchParentSize()) {
             Box(Modifier.offset(x = width * position).width(width).fillMaxHeight()
@@ -217,9 +192,17 @@ internal fun WorkbenchTabs(labels: List<String>, selected: Int, modifier: Modifi
             labels.forEachIndexed { i, text ->
                 Box(Modifier.weight(1f).clip(RoundedCornerShape(24.dp))
                     .selectable(i == selected, enabled = enabled, role = Role.Tab) { onSelect(i) }
-                    .heightIn(min = 40.dp).padding(horizontal = if (compact) 1.dp else 6.dp), contentAlignment = Alignment.Center) {
-                    Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink,
-                        fontSize = if (compact) 12.sp else 14.sp, fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Medium)
+                    .heightIn(min = if (navigation) 48.dp else 38.dp).padding(horizontal = if (compact) 1.dp else 4.dp), contentAlignment = Alignment.Center) {
+                    val color by animateColorAsState(if (navigation && selected == i)
+                        com.lonx.lyrico.ui.screens.edit.readableInk(tint, Workbench.background) else ink,
+                        label = "section tint")
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (navigation) Icon(requireNotNull(icons[i]), null, Modifier.size(21.dp), tint = color)
+                        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, color = color,
+                            fontSize = if (navigation) (if (compact) 10.sp else 11.sp) else 14.sp,
+                            lineHeight = if (navigation) 15.sp else 19.sp,
+                            fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Medium)
+                    }
                 }
             }
         }

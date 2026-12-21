@@ -53,10 +53,11 @@ internal object FusionCandidates {
         // Search QQ exactly as for originals. Fetch full lyrics only after version selection.
         val probe = translation && source.id != QQ
         val variants = if (page == 1) queries(keyword, title, artist) else listOf(keyword)
-        val jp = source.id == com.lonx.lyrico.plugin.source.APPLE && region == "jp"
-        val requests = if (jp && page == 1) (listOf(keyword, title, artist) + variants + title.replace(" ", ""))
-            .map { Normalizer.normalize(it, Normalizer.Form.NFKC).trim() }.filter(String::isNotEmpty).distinct()
-            else variants
+        val apple = source.id == com.lonx.lyrico.plugin.source.APPLE
+        val jp = apple && com.lonx.lyrico.plugin.source.preferJapan(keyword, region)
+        // findVersions owns Japanese variants. Never wrap a multi-region request
+        // in the shorter per-variant timeout and lose already completed hits.
+        val requests = if (jp) listOf(keyword) else variants
         val found = linkedMapOf<List<String>, FusionHit>()
         var failed: Exception? = null
         val checked = mutableSetOf<SongSearchResult>()
@@ -67,9 +68,9 @@ internal object FusionCandidates {
             val left = 23500L - (System.nanoTime() - began) / 1000000L
             if (left < 500L) break
             val hits = try {
-                withTimeoutOrNull(minOf(left, if (!jp && variants.size > 1) 6000L else 25000L)) {
+                withTimeoutOrNull(minOf(left, if (jp) 23000L else if (apple && region == null) 18000L else if (variants.size > 1) 6000L else 25000L)) {
                     StudioWork.request {
-                        if (bySong || jp) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
+                        if (bySong || apple) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
                         else {
                             val combined = "$title $artist".trim()
                             val seed = SongSearchResult("", source.id, source.name,
@@ -121,3 +122,4 @@ internal object FusionCandidates {
             .getOrDefault(false)
     }
 }
+

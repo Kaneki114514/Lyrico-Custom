@@ -64,9 +64,12 @@ internal class EditorPages(
             }) { top ->
                 HorizontalPager(state = pager, key = { sections[it] }, modifier = Modifier.fillMaxSize()) { page ->
                     val section = sections[page]
-                    LazyColumn(state = lists[section], modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = top + 6.dp,
-                            bottom = if (section == 2) 94.dp else 160.dp)) {
+                    val viewport = if (section == 1) Modifier.fillMaxSize()
+                        .padding(start = 12.dp, end = 12.dp, top = top + 6.dp, bottom = 10.dp)
+                        .lyricViewport(lists[section]) else Modifier.fillMaxSize()
+                    LazyColumn(state = lists[section], modifier = viewport,
+                        contentPadding = PaddingValues(top = if (section == 1) 0.dp else top + 6.dp,
+                            bottom = when (section) { 1 -> 222.dp; 2 -> 94.dp; else -> 160.dp })) {
                         fields.invoke(this, section, replayGain)
                     }
                 }
@@ -77,11 +80,19 @@ internal class EditorPages(
 
 // Keep these nodes alive between data and lyrics. Only ReplayGain has no search.
 @Composable
-internal fun EditorDock(pager: PagerState, section: Int, search: () -> Unit, more: () -> Unit) {
+internal fun EditorDock(pager: PagerState, section: Int, search: () -> Unit, edit: (() -> Unit)?, more: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         GlassAction(LucideIcons.Plus, "更多", Modifier.graphicsLayer {
             rotationZ = kotlin.math.sin(pager.currentPageOffsetFraction * 2f * kotlin.math.PI.toFloat()) * -7f
         }, large = true, onClick = more)
+        AnimatedVisibility(visible = section == 1 && edit != null,
+            enter = fadeIn() + scaleIn(initialScale = .7f) + expandVertically(
+                spring(.86f, 480f), expandFrom = Alignment.Bottom),
+            exit = fadeOut() + scaleOut(targetScale = .76f) + shrinkVertically(
+                spring(.9f, 560f), shrinkTowards = Alignment.Bottom)) {
+            GlassAction(LucideIcons.NotebookPen, "编辑 TTML", Modifier.padding(top = 12.dp),
+                large = true, enabled = section == 1 && edit != null) { edit?.invoke() }
+        }
         AnimatedVisibility(visible = section != 2,
             enter = fadeIn() + scaleIn(initialScale = .85f) + expandVertically(
                 spring(.86f, 480f), expandFrom = Alignment.Bottom),

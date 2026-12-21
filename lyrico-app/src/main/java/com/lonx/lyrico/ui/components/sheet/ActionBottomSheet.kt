@@ -29,6 +29,7 @@ fun ActionBottomSheet(
     /** 正文滚动出口：内容自带 LazyColumn/verticalScroll 时置 false，避免嵌套滚动。 */
     scrollContent: Boolean = true,
     saltFooter: (@Composable () -> Unit)? = null,
+    panelTint: androidx.compose.ui.graphics.Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (LocalUiEngine.current == UiEngine.SALT) {
@@ -59,6 +60,7 @@ fun ActionBottomSheet(
         return
     }
     MiuixBottomSheet(
+        panelTint = panelTint,
         show = show,
         enableNestedScroll = enableNestedScroll,
         onDismissRequest = onDismissRequest,
@@ -71,3 +73,4 @@ fun ActionBottomSheet(
         content = content,
     )
 }
+

@@ -2,6 +2,15 @@ package com.lonx.lyrico.ui.screens.edit
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -96,5 +105,27 @@ internal fun StyledDraftLine(
             }
             line.translation?.let { Text(it, color = secondary, fontSize = 14.sp, lineHeight = 20.sp) }
         }
+    }
+}
+
+// Clip the visible window as well as the first and last lyric. Use a short
+// alpha ramp only on edges with more text, without changing scroll physics.
+@Composable
+internal fun Modifier.lyricViewport(state: LazyListState): Modifier {
+    val depth = if (state.isScrollInProgress) 22f else 11f
+    val top = animateFloatAsState(if (state.canScrollBackward) depth else 0f, tween(180), label = "lyrics in")
+    val bottom = animateFloatAsState(if (state.canScrollForward) depth else 0f, tween(180), label = "lyrics out")
+    return clip(RoundedCornerShape(24.dp)).graphicsLayer {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }.drawWithContent {
+        drawContent()
+        val a = top.value.dp.toPx().coerceAtMost(size.height / 3f)
+        val b = bottom.value.dp.toPx().coerceAtMost(size.height / 3f)
+        if (a > .5f) drawRect(
+            Brush.verticalGradient(listOf(Color.Transparent, Color.Black), 0f, a),
+            size = androidx.compose.ui.geometry.Size(size.width, a), blendMode = BlendMode.DstIn)
+        if (b > .5f) drawRect(
+            Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - b, size.height),
+            topLeft = Offset(0f, size.height - b), size = androidx.compose.ui.geometry.Size(size.width, b), blendMode = BlendMode.DstIn)
     }
 }

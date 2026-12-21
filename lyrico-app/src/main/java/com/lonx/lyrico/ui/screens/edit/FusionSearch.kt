@@ -8,6 +8,9 @@ import com.lonx.lyrico.domain.ttmlstudio.StudioAssembly
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
+import com.lonx.lyrico.ui.components.image.PreviewableImage
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
@@ -386,7 +389,7 @@ internal fun FusionSearch(
             finish == null -> finish = dismiss
         }
     }
-    ActionBottomSheet(show = finish == null, onDismissRequest = { if (finish == null) finish = dismiss },
+    ActionBottomSheet(show = finish == null, panelTint = background, onDismissRequest = { if (finish == null) finish = dismiss },
         onDismissFinished = { finish?.invoke() }, scrollContent = false) {
         MaterialTheme(colorScheme = scheme.copy(
             surface = background, primary = androidx.compose.ui.graphics.lerp(accent, scheme.onSurface, .23f),
@@ -394,9 +397,9 @@ internal fun FusionSearch(
             surfaceVariant = androidx.compose.ui.graphics.lerp(background, scheme.onSurface, .065f)
         )) {
             Surface(Modifier.fillMaxWidth().height(LocalWindowInfo.current.containerDpSize.height * .81f)
-                .imePadding(), color = androidx.compose.ui.graphics.Color.Transparent,
+                .imePadding().clip(RoundedCornerShape(22.dp)), color = background,
                 contentColor = Workbench.ink) {
-                Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 5.dp)) {
                     val focusManager = LocalFocusManager.current
                     val slot = active
                     val choices = options(slot.part)
@@ -468,8 +471,9 @@ internal fun FusionSearch(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 GlassAction(LucideIcons.Close, "取消搜索", onClick = ::close)
-                                LazyRow(Modifier.weight(1f).workbenchGlass(25.dp), state = sources,
-                                    contentPadding = PaddingValues(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                LazyRow(Modifier.weight(1f).height(44.dp).workbenchGlass(22.dp)
+                                    .clip(RoundedCornerShape(22.dp)), state = sources,
+                                    verticalAlignment = Alignment.CenterVertically, contentPadding = PaddingValues(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     item { SourceChip("全部", slot.all) { choose(null, true) } }
                                     items(choices) { source ->
                                         SourceChip(source.name, slot.enabled && !slot.all && slot.source == source.id) {
@@ -496,7 +500,8 @@ internal fun FusionSearch(
                                 }
                             }
                         }) { headerHeight ->
-                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = headerHeight + 8.dp, bottom = 12.dp),
+                        LazyColumn(Modifier.fillMaxSize().padding(top = headerHeight + 6.dp).clip(RoundedCornerShape(16.dp)),
+                            contentPadding = PaddingValues(bottom = 12.dp),
                             state = list) {
                             item("query-${slot.part}") {
                                 if (slot.enabled) {
@@ -515,10 +520,10 @@ internal fun FusionSearch(
                                         val regions = choices.firstOrNull { it.id == slot.source }?.storefronts().orEmpty()
                                         if (regions.isNotEmpty()) Box {
                                             var open by remember { mutableStateOf(false) }
-                                            TextButton({ open = true }) { Text(slot.region?.uppercase() ?: "自动跨区 ▾") }
+                                            TextButton({ open = true }) { Text(if (slot.region == "jp") "日本 · 日文 ▾" else slot.region?.uppercase() ?: "自动跨区 ▾") }
                                             DropdownMenu(open, { open = false }) {
                                                 (listOf<String?>(null) + regions).forEach { region ->
-                                                    DropdownMenuItem({ Text(region?.uppercase() ?: "自动跨区") }, {
+                                                    DropdownMenuItem({ Text(if (region == "jp") "日本 · 日文" else region?.uppercase() ?: "自动跨区") }, {
                                                         open = false
                                                         slot.region = region
                                                         search(slot)
@@ -796,8 +801,10 @@ private fun TagRow(field: String, value: String, checked: Boolean, toggle: () ->
             Checkbox(checked, null)
             Text(fieldTitles[field] ?: field, Modifier.padding(horizontal = 10.dp).widthIn(max = 100.dp),
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(if (field == "cover_url") android.net.Uri.parse(value).host ?: "专辑封面" else value,
-                Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (field == "cover_url") {
+                Spacer(Modifier.weight(1f))
+                SearchArtwork(value, Modifier.size(58.dp))
+            } else Text(value, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -842,8 +849,9 @@ private fun FieldsPane(fields: Map<String, String>, chosen: Set<String>, toggle:
                                     Text((if (checked) "✓ " else "") + (fieldTitles[field] ?: field),
                                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                     val value = fields.getValue(field)
-                                    Text(if (field == "cover_url") android.net.Uri.parse(value).host ?: "封面" else value,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                    if (field == "cover_url") SearchArtwork(value, Modifier.size(48.dp))
+                                    else Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -897,10 +905,23 @@ private fun SourceChip(label: String, selected: Boolean, choose: () -> Unit) {
     val color by androidx.compose.animation.animateColorAsState(
         if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
         label = "source selection")
-    Surface(selected = selected, onClick = choose, shape = RoundedCornerShape(24.dp), color = color) {
-        Box(Modifier.heightIn(min = 40.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-        }
+    Box(Modifier.height(38.dp).clip(RoundedCornerShape(19.dp)).background(color)
+        .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab, onClick = choose)
+        .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun SearchArtwork(url: String, modifier: Modifier) {
+    var failed by remember(url) { mutableStateOf(false) }
+    val frame = RoundedCornerShape(10.dp)
+    Box(modifier.clip(frame).background(Workbench.ink.copy(alpha = .06f))
+        .border(1.dp, Workbench.ink.copy(alpha = .11f), frame), contentAlignment = Alignment.Center) {
+        Icon(LucideIcons.Image, if (failed) "封面加载失败" else null, tint = Workbench.ink.copy(alpha = .4f))
+        if (!failed) PreviewableImage(model = url, contentDescription = "预览封面",
+            modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            previewEnabled = true, onError = { failed = true })
     }
 }

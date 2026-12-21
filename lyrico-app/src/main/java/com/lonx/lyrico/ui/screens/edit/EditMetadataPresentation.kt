@@ -133,8 +133,8 @@ internal fun LazyListScope.editMetadataFieldItems(
         } else items(preview.size, key = { "lyric-row-$it" }, contentType = { "lyric-row" }) { i ->
             val line = preview[i]
             val ink = if (LocalUiEngine.current == UiEngine.SALT) SaltTheme.colors.text else MiuixTheme.colorScheme.onSurface
-            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).lyricEdge(i == 0, i == preview.lastIndex)
-                .clickable(onClickLabel = "第 ${i + 1} 行的编辑选项") { actions.onEditLine(line.lineKey) }) {
+            Box(Modifier.fillMaxWidth().lyricEdge(i == 0, i == preview.lastIndex)
+                .clickable(onClickLabel = "编辑第 ${i + 1} 行") { actions.onEditLine(line.lineKey) }) {
                 StyledDraftLine(line, ink, colored = true, number = i + 1)
             }
         }

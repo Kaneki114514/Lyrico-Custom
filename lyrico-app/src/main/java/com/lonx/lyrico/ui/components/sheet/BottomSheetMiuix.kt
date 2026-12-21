@@ -1,6 +1,9 @@
 package com.lonx.lyrico.ui.components.sheet
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -36,6 +39,7 @@ internal fun MiuixBottomSheet(
     tools: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
     scrollContent: Boolean = false,
+    panelTint: androidx.compose.ui.graphics.Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val body: @Composable () -> Unit = {
@@ -62,6 +66,10 @@ internal fun MiuixBottomSheet(
         val material = GlassBottomSheetDefaults.material()
         val stroke = GlassBottomSheetDefaults.stroke()
         val nativeSurface = glassBottomSheetSurface(backdrop, material, stroke, containerColor)
+        val outline = RoundedCornerShape(28.dp)
+        val panel = if (panelTint == null) Modifier else Modifier
+            .background(panelTint.copy(alpha = .94f), outline)
+            .border(1.dp, com.lonx.lyrico.ui.components.Workbench.ink.copy(alpha = .12f), outline)
         BottomSheetOverlayLayout(
             show = show,
             title = title?.takeIf { it.isNotBlank() },
@@ -74,7 +82,7 @@ internal fun MiuixBottomSheet(
             dimColor = GlassBottomSheetDefaults.ScrimColor,
             motion = SheetMotion.Glass,
             surface = {
-                val surface = nativeSurface()
+                val surface = nativeSurface().then(panel)
                 if (isOverscroll) surface else Modifier.layerBackdrop(panelBackdrop).then(surface)
             },
         ) {
@@ -104,3 +112,4 @@ private fun SheetTools(content: @Composable () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) { content() }
 }
+

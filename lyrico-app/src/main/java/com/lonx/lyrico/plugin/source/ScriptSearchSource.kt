@@ -99,7 +99,13 @@ class ScriptSearchSource(
                 page = page,
                 pageSize = pageSize,
                 separator = separator,
-                config = if (region == null) config.values else config.values + ("region" to region)
+                // Apple configures the storefront and its response language independently.
+                // Scope this to search so the user's lyric localization is untouched.
+                config = when {
+                    region == "jp" -> config.values + mapOf("region" to "jp", "language" to "ja-JP")
+                    region != null -> config.values + ("region" to region)
+                    else -> config.values
+                }
             )
             val raw = callRuntime(FUNCTION_SEARCH_SONGS, json.encodeToString(request))
             val results = parser.parseSongResults(
@@ -468,3 +474,4 @@ class ScriptSearchSource(
         }
     }
 }
+

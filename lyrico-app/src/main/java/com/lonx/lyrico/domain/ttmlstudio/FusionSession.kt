@@ -27,6 +27,10 @@ internal class FusionSession(sources: List<SearchSource>) {
         return StudioWork.compute {
             val choices = raw.filter { option ->
                 val other = option.song
+                // A JP catalog ID can come back with localized Latin metadata.
+                if (song.pluginId == com.lonx.lyrico.plugin.source.APPLE && song.id.isNotBlank() &&
+                    other.id.isNotBlank()) return@filter other.id == song.id &&
+                    (!donor || FusionCandidates.hasTranslation(option.lyrics))
                 (song.artist.isBlank() || other.artist.isBlank() || UtaTenFurigana.sameArtist(song.artist, other.artist)) &&
                     (song.title.isBlank() || other.title.isBlank() || songKey(song.title) == songKey(other.title)) &&
                     (!donor || FusionCandidates.hasTranslation(option.lyrics))

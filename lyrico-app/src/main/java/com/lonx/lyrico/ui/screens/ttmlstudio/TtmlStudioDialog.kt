@@ -9,6 +9,7 @@ import com.lonx.lyrico.ui.components.effect.LocalMiuixBackdrop
 import com.lonx.lyrico.ui.screens.edit.DraftGlyph as Glyph
 import com.lonx.lyrico.ui.screens.edit.StyledDraftLine
 import com.lonx.lyrico.ui.screens.edit.lyricEdge
+import com.lonx.lyrico.ui.screens.edit.lyricViewport
 import com.lonx.lyrico.ui.screens.edit.readableInk
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -496,6 +497,7 @@ internal fun TtmlStudioDialog(
             val warning = look.caution
             val lists = mapOf(1 to rememberLazyListState(), 2 to rememberLazyListState())
             val issuesList = rememberLazyListState()
+            val focusInset = with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.roundToPx() }
             var focusPending by remember(initialLineKey) { mutableStateOf(initialLineKey) }
             LaunchedEffect(current, focusPending) {
                 val key = focusPending ?: return@LaunchedEffect
@@ -509,7 +511,7 @@ internal fun TtmlStudioDialog(
                     selectedLine = key
                     draftOriginal = rows[index].original
                     draftTranslation = rows[index].translation.orEmpty()
-                    lists.getValue(1).scrollToItem(index + 1 + (if (shown.report.canExport) 0 else 1))
+                    lists.getValue(1).scrollToItem(index + 1 + (if (shown.report.canExport) 0 else 1), -focusInset)
                 }
                 focusPending = null
             }
@@ -639,8 +641,10 @@ internal fun TtmlStudioDialog(
                         ) { page ->
                             val filtered = page == 0 && onlyIssues
                             val previewState = if (filtered) issuesList else lists.getValue(page + 1)
-                            LazyColumn(Modifier.fillMaxSize(), state = previewState,
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, top = headerHeight + 6.dp, bottom = 94.dp),
+                            val pane = Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp,
+                                top = headerHeight + 6.dp, bottom = 10.dp)
+                            LazyColumn(if (page == 0) pane.lyricViewport(previewState) else pane, state = previewState,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 94.dp),
                                 verticalArrangement = Arrangement.spacedBy(if (page == 0) 0.dp else 10.dp)) {
                                 if (!current.report.canExport) item("issues") {
                                     Column { current.report.blockers.forEach { CheckRow(it) } }
