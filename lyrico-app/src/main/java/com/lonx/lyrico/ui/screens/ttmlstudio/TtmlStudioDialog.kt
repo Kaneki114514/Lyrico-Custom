@@ -1,5 +1,7 @@
 package com.lonx.lyrico.ui.screens.ttmlstudio
 
+import com.lonx.lyrico.ui.components.GlassHeader
+import com.lonx.lyrico.ui.components.workbenchGlass
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -188,7 +190,11 @@ internal fun TtmlStudioDialog(
     var onlineLookup by remember { mutableStateOf<UtaTenLookup?>(null) }
     var manualUtaTenUrl by remember { mutableStateOf("") }
     var selectedLine by remember { mutableStateOf<String?>(null) }
-    var tab by remember { mutableStateOf(1) }
+    val studioPager = androidx.compose.foundation.pager.rememberPagerState { 2 }
+    val tab = studioPager.currentPage + 1
+    fun showTab(number: Int) {
+        scope.launch { studioPager.animateScrollToPage(number - 1) }
+    }
     var oneTap by remember { mutableStateOf(false) }
     var networkAttempt by remember(rawLyrics, title, artist) { mutableStateOf(0) }
 
@@ -337,7 +343,7 @@ internal fun TtmlStudioDialog(
         if (invalid != null) {
             val item = result?.readings?.firstOrNull { it.id == invalid }
             message = "${item?.lineKey.orEmpty()}「${item?.base.orEmpty()}」请只填写假名，清空可恢复自动读音"
-            tab = 1
+            showTab(1)
             return
         }
         busy = true
@@ -376,7 +382,7 @@ internal fun TtmlStudioDialog(
         val typedForeground = normalizeHex(foregroundDraft)
         val typedGlow = normalizeHex(glowDraft)
         if (!resetToCover && (typedForeground == null || typedGlow == null)) {
-            tab = 2
+            showTab(2)
             message = "颜色必须填写为 #RRGGBB，例如 #FFBDC1；本次未替换现有结果。"
             return
         }
@@ -414,7 +420,7 @@ internal fun TtmlStudioDialog(
         val typedForeground = normalizeHex(foregroundDraft)
         val typedGlow = normalizeHex(glowDraft)
         if (typedForeground == null || typedGlow == null) {
-            tab = 2
+            showTab(2)
             message = "颜色必须填写为 #RRGGBB，例如 #FFBDC1；本次未替换现有结果。"
             return
         }
@@ -482,7 +488,7 @@ internal fun TtmlStudioDialog(
                 val rows = shown.previewLines
                 val index = rows.indexOfFirst { it.lineKey == key }
                 if (index >= 0) {
-                    tab = 1
+                    showTab(1)
                     onlyIssues = false
                     editingText = false
                     selectedLine = key
@@ -494,7 +500,8 @@ internal fun TtmlStudioDialog(
             }
             Column(Modifier.fillMaxSize().background(paper)
                 .statusBarsPadding().navigationBarsPadding().imePadding()) {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                val studioTitle: @Composable () -> Unit = {
+                Row(Modifier.fillMaxWidth().workbenchGlass(0.dp, paper).padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(title?.takeIf { it.isNotBlank() } ?: "歌词编辑", color = ink,
@@ -502,10 +509,12 @@ internal fun TtmlStudioDialog(
                         Text(artist?.takeIf { it.isNotBlank() } ?: "TTML Studio", color = secondary,
                             fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    PillButton("关闭", ::closeEditor, style = PillButtonDefaults.style(PillButtonSize.Large))
+                    TextButton(onClick = ::closeEditor, modifier = Modifier.workbenchGlass(24.dp, paper)) { Text("关闭", color = ink) }
+                }
                 }
                 if (busy || searching != null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (current == null) {
+                    studioTitle()
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text(message ?: "正在读取歌词…", color = ink)
                     }
@@ -522,8 +531,7 @@ internal fun TtmlStudioDialog(
                     LaunchedEffect(current, onlyIssues) {
                         if (onlyIssues && !dirty && issues.none { it.lineKey == selectedLine }) selectedLine = null
                     }
-                    val filtered = lyrics && onlyIssues
-                    val previewState = if (filtered) issuesList else lists.getValue(tab)
+
                     val review = remember(current) { current.readings.count { it.review && it.resolved } }
                     val missing = current.unresolvedCount
                     val status = when {
@@ -533,15 +541,30 @@ internal fun TtmlStudioDialog(
                         current.readings.isEmpty() -> if (current.timePrecision == TtmlTimePrecision.LINE_LEVEL) "仅有逐行时间" else "无可编辑汉字"
                         else -> "已填 ${current.readings.size - missing} / ${current.readings.size} 项    待补 $missing    复核 $review"
                     }
+                    val edit: (TtmlReadingCandidate, String) -> Unit = { item, value ->
+                        if (!busy && readingDrafts[item.id] != value) {
+                            cancelLookup()
+                            if (historyField != item.id) {
+                                if (undo.size >= 12) undo.removeAt(0)
+                                undo.add(working to currentOverrides())
+                                historyField = item.id
+                            }
+                            redo.clear()
+                            readingDrafts = readingDrafts + (item.id to value)
+                        }
+                    }
+                    GlassHeader(Modifier.weight(1f).fillMaxWidth(), header = {
+                    studioTitle()
                     com.lonx.lyrico.ui.components.WorkbenchTabs(
-                        listOf("预览", "配色"), tab - 1, Modifier.padding(horizontal = 12.dp),
+                        listOf("预览", "配色"), tab - 1, Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         ink = ink, enabled = !busy && !dirty, tint = look.accent
                     ) { index ->
                         selectedLine = null
-                        tab = index + 1
+                        showTab(index + 1)
                     }
+                    Column(Modifier.fillMaxWidth().workbenchGlass(0.dp, paper)) {
                     Row(Modifier.fillMaxWidth().clickable(enabled = japanese && !dirty) {
-                        tab = 1
+                        showTab(1)
                         settingsOpen = !settingsOpen || !lyrics
                         if (settingsOpen) scope.launch { (if (onlyIssues) issuesList else lists.getValue(1)).scrollToItem(0) }
                     }
@@ -557,18 +580,6 @@ internal fun TtmlStudioDialog(
                     }
                     message?.let { InfoBanner(it, if (it.startsWith("已同步补全")) Positive else warning) }
                     exportMessage?.let { InfoBanner(it, ink) }
-                    val edit: (TtmlReadingCandidate, String) -> Unit = { item, value ->
-                        if (!busy && readingDrafts[item.id] != value) {
-                            cancelLookup()
-                            if (historyField != item.id) {
-                                if (undo.size >= 12) undo.removeAt(0)
-                                undo.add(working to currentOverrides())
-                                historyField = item.id
-                            }
-                            redo.clear()
-                            readingDrafts = readingDrafts + (item.id to value)
-                        }
-                    }
                     if (lyrics && (onlyIssues || issues.isNotEmpty())) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -588,13 +599,21 @@ internal fun TtmlStudioDialog(
                             }
                         }
                     }
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = previewState,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (lyrics) 2.dp else 10.dp)) {
+                    }
+                    }) { headerHeight ->
+                    androidx.compose.foundation.pager.HorizontalPager(
+                        state = studioPager, modifier = Modifier.fillMaxSize(),
+                        userScrollEnabled = !busy && !dirty
+                    ) { page ->
+                    val filtered = page == 0 && onlyIssues
+                    val previewState = if (filtered) issuesList else lists.getValue(page + 1)
+                    LazyColumn(Modifier.fillMaxSize(), state = previewState,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 14.dp, end = 14.dp, top = headerHeight + 6.dp, bottom = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (page == 0) 2.dp else 10.dp)) {
                         if (!current.report.canExport) item("issues") {
                             Column { current.report.blockers.forEach { CheckRow(it) } }
                         }
-                        if (lyrics) {
+                        if (page == 0) {
                             item("tip") {
                                 if (japanese && settingsOpen) StudioCard {
                                     OutlinedTextField(searchTitle, { searchTitle = it }, Modifier.fillMaxWidth(), label = { Text("歌名") })
@@ -727,7 +746,7 @@ internal fun TtmlStudioDialog(
                                     }
                                 }
                             }
-                        } else if (tab == 2) {
+                        } else {
                             item("palette") {
                                 ColorEditor(current, foregroundDraft, glowDraft, { cancelLookup(); foregroundDraft = it; coverRequested = true }, { cancelLookup(); glowDraft = it; coverRequested = true })
                             }
@@ -754,6 +773,8 @@ internal fun TtmlStudioDialog(
                             }, enabled = !busy,
                                 style = PillButtonDefaults.style(PillButtonSize.Large)) }
                         }
+                    }
+                    }
                     }
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         if (lyrics && active == null) Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)

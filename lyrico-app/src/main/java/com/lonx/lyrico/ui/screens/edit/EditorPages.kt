@@ -1,5 +1,7 @@
 package com.lonx.lyrico.ui.screens.edit
 
+import com.lonx.lyrico.ui.components.GlassHeader
+import com.lonx.lyrico.ui.components.workbenchGlass
 import androidx.compose.foundation.background
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
@@ -60,8 +62,9 @@ internal class EditorPages(
     fun Content(modifier: Modifier, padding: PaddingValues, replayGain: @Composable () -> Unit) {
         val scope = rememberCoroutineScope()
         val direction = LocalLayoutDirection.current
-        Column(modifier.fillMaxSize().padding(top = padding.calculateTopPadding(),
-            start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction))) {
+        GlassHeader(modifier.fillMaxSize().padding(
+            start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction)), header = {
+            Spacer(Modifier.height(padding.calculateTopPadding()))
             if (sections.size > 1) {
                 WorkbenchTabs(sections.map { listOf("数据", "歌词", "回放增益")[it] },
                     pager.currentPage, Modifier.padding(horizontal = Workbench.inset, vertical = 6.dp),
@@ -70,7 +73,9 @@ internal class EditorPages(
                     else scope.launch { pager.animateScrollToPage(target) }
                 }
             }
-            HorizontalPager(state = pager, key = { sections[it] }, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+            tools()
+        }) { headerHeight ->
+            HorizontalPager(state = pager, key = { sections[it] }, modifier = Modifier.fillMaxSize()) { page ->
                 val section = sections[page]
                 LazyColumn(state = lists[section], modifier = Modifier.fillMaxSize().graphicsLayer {
                     val distance = kotlin.math.abs(pager.currentPage - page + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
@@ -78,12 +83,9 @@ internal class EditorPages(
                     scaleY = scaleX
                     alpha = 1f - .28f * distance
                 },
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 14.dp)) {
+                    contentPadding = PaddingValues(top = headerHeight + 6.dp, bottom = padding.calculateBottomPadding() + 14.dp)) {
                     fields.invoke(this, section, replayGain)
                 }
-            }
-            Column(Modifier.fillMaxWidth().padding(bottom = padding.calculateBottomPadding())) {
-                tools()
             }
         }
     }
@@ -92,11 +94,8 @@ internal class EditorPages(
 @Composable
 internal fun EditorDock(section: Int, edit: (() -> Unit)?, search: () -> Unit, more: () -> Unit) {
     val ink = Workbench.ink
-    val tint = Workbench.accent
-    val surface = Workbench.background
-    Column(Modifier.fillMaxWidth().background(lerp(surface, tint, .036f))) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = .065f)))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.animation.AnimatedContent(targetState = section, modifier = Modifier.weight(1f),
                 transitionSpec = {
@@ -126,8 +125,7 @@ private fun Tool(icon: ImageVector, label: String, action: () -> Unit) {
     Box(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(CircleShape)
         .clickable(interactionSource = source, indication = null, onClick = action), contentAlignment = Alignment.Center) {
         Row(Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape).background(Brush.verticalGradient(listOf(lerp(fill, Color.White, .115f), fill)))
-            .border(1.dp, Color.White.copy(alpha = .24f), CircleShape)
+            .workbenchGlass(18.dp)
             .heightIn(min = 36.dp).padding(horizontal = 11.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(17.dp), tint = readableInk(accent, fill))
