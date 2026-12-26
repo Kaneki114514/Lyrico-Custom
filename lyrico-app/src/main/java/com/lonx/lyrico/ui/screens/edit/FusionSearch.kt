@@ -7,6 +7,10 @@ import com.lonx.lyrico.ui.components.sheet.ActionBottomSheet
 import com.lonx.lyrico.domain.ttmlstudio.StudioAssembly
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
@@ -74,10 +78,12 @@ private enum class Part(val label: String, val preferred: String) {
 
 
 
-private class Slot(val part: Part, title: String, artist: String, initial: String?) {
+private class Slot(val part: Part, val title: String, val artist: String, val album: String, initial: String?) {
     var name by mutableStateOf(title)
     var singer by mutableStateOf(artist)
-    val query get() = name.trim() to singer.trim()
+    var record by mutableStateOf(album)
+    var manual = false
+    val query get() = Triple(name.trim(), singer.trim(), record.trim())
     var source by mutableStateOf(initial)
     var hits by mutableStateOf<List<Hit>>(emptyList())
     var selected by mutableStateOf<Hit?>(null)
@@ -91,11 +97,13 @@ private class Slot(val part: Part, title: String, artist: String, initial: Strin
     var local by mutableStateOf(false)
     var customized = false
     fun toggle(hit: Hit) {
+        manual = true
         selected = if (selected == hit) null else hit
         status = ""
     }
     fun reset() {
         job?.cancel()
+        manual = false
         selected = null
         hits = emptyList()
         status = ""
@@ -123,12 +131,15 @@ internal fun FusionDefaults() {
             PillButton("${part.label} · $summary", { expanded = !expanded }, Modifier.fillMaxWidth())
             AnimatedVisibility(visible = expanded) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("点按来源设为首选", color = com.lonx.lyrico.ui.components.Workbench.ink.copy(alpha = .72f))
+                    Text("来源顺序用于搜索和展示，点按移到首位", color = com.lonx.lyrico.ui.components.Workbench.ink.copy(alpha = .72f))
                     order.forEachIndexed { i, id ->
                         Row(Modifier.fillMaxWidth()) {
                             PillButton("${i + 1}  ${names[id] ?: id}", {
                                 save(listOf(id) + (order - id))
                             }, Modifier.weight(1f), enabled = i > 0)
+                            if (i > 0) PillButton("上移", {
+                                save(order.toMutableList().apply { add(i - 1, removeAt(i)) })
+                            })
                             PillButton("移除", { save(order - id) })
                         }
                     }
@@ -146,17 +157,25 @@ internal fun FusionDefaults() {
 
 @Composable
 internal fun FusionSearch(
-    title: String, artist: String, local: String, metadata: List<SearchSource>, lyrics: List<SearchSource>,
+    title: String, artist: String, album: String, local: String, metadata: List<SearchSource>, lyrics: List<SearchSource>,
     tracks: StudioTracks, coverBytes: ByteArray?,
     tagsOnly: Boolean, dismiss: () -> Unit, apply: (SongSearchResult?, String?, Boolean, String, String?) -> Unit,
 ) {
     val prefs = FusionOrder(LocalContext.current)
-    val scope = androidx.compose.runtime.key(title, artist, tracks, tagsOnly) { rememberCoroutineScope() }
-    fun options(part: Part) = if (part == Part.Tags) metadata else lyrics
-    val slots = remember(title, artist, tracks, tagsOnly) {
+    val scope = androidx.compose.runtime.key(title, artist, album, tracks, tagsOnly) { rememberCoroutineScope() }
+    val ordered = remember(metadata, lyrics) {
+        Part.entries.associateWith { part ->
+            val order = prefs.read(part.name, part.preferred)
+            (if (part == Part.Tags) metadata else lyrics).distinctBy { it.id }.sortedBy {
+                order.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE
+            }
+        }
+    }
+    fun options(part: Part) = ordered.getValue(part)
+    val slots = remember(title, artist, album, tracks, tagsOnly) {
         Part.entries.map { part ->
             val order = prefs.read(part.name, part.preferred)
-            Slot(part, title, artist, order.firstOrNull().takeIf { tagsOnly == (part == Part.Tags) && (part != Part.Translation || tracks.translated) })
+            Slot(part, title, artist, album, order.firstOrNull().takeIf { tagsOnly == (part == Part.Tags) && (part != Part.Translation || tracks.translated) })
         }
     }
     val main = slots[1]
@@ -165,13 +184,13 @@ internal fun FusionSearch(
     // the second slot become relevant only after explicitly separating the tracks.
     var together by remember(slots) { mutableStateOf(!tagsOnly && tracks.translated && main.enabled) }
     var active by remember(slots) { mutableStateOf(if (tagsOnly) slots[0] else main) }
-    val cache = remember(title, artist, tracks, tagsOnly) { StudioCache<Triple<String, String, String>, List<Hit>>(16) }
+    val cache = remember(title, artist, album, tracks, tagsOnly) { StudioCache<Triple<String, String, String>, List<Hit>>(16) }
     fun search(slot: Slot, automatic: Boolean = false, page: Int = 1) {
         slot.page = page
         val region = slot.region
         slot.reset()
-        val (queryTitle, queryArtist) = slot.query
-        val keyword = "$queryTitle $queryArtist".trim().takeIf { it.isNotEmpty() } ?: return
+        val (queryTitle, queryArtist, queryAlbum) = slot.query
+        val keyword = "$queryTitle $queryArtist".trim().ifBlank { queryAlbum }.takeIf { it.isNotEmpty() } ?: return
         val ids = if (slot.all) options(slot.part).map { it.id } else if (automatic) prefs.read(slot.part.name, slot.part.preferred) else listOfNotNull(slot.source)
         val chain = ids.mapNotNull { id -> options(slot.part).firstOrNull { it.id == id } }
         if (chain.isEmpty()) {
@@ -188,22 +207,34 @@ internal fun FusionSearch(
                     val key = Triple("$role/${source.id}/$region/$page", queryTitle, queryArtist)
                     return runCatching {
                         cache.get(key, { it.isNotEmpty() }) {
-                            withTimeout(26000L) {
+                            withTimeout(if (source.id == APPLE) 30000L else 26000L) {
                                 FusionCandidates.search(source, keyword, queryTitle, queryArtist, region, page,
                                     tagsOnly || source.id == APPLE || source.capabilities.usesSongSearchForLyricsCandidates(),
                                     translation = false)
                             }
-                        }
+                        }.filter { queryAlbum.isBlank() || queryAlbum == album.trim() ||
+                            it.song.album.contains(queryAlbum, ignoreCase = true) }
+                            .sortedWith(compareByDescending<Hit> { FusionCandidates.rank(it.song, queryTitle, queryArtist) }
+                                .thenByDescending { queryAlbum.isNotBlank() && it.song.album.equals(queryAlbum, true) })
                     }
                 }
                 if (slot.all) {
-                    val responses = chain.map { source -> async { source to request(source) } }.awaitAll()
-                    val failures = responses.filter { it.second.isFailure }.joinToString("、") { it.first.name }
-                    val hits = responses.flatMap { it.second.getOrNull().orEmpty() }
-                        .sortedByDescending { FusionCandidates.rank(it.song, queryTitle, queryArtist) }
+                    val groups = mutableMapOf<String, List<Hit>>()
+                    coroutineScope {
+                        chain.forEach { source ->
+                            launch {
+                                val response = request(source)
+                                ensureActive()
+                                if (response.isFailure) issues += source.name
+                                groups[source.id] = response.getOrNull().orEmpty()
+                                slot.hits = chain.flatMap { groups[it.id].orEmpty() }
+                            }
+                        }
+                    }
                     ensureActive()
-                    slot.hits = hits
-                    if (tagsOnly) slot.selected = FusionCandidates.select(hits, queryTitle, queryArtist)
+                    val failures = issues.joinToString("、")
+                    val hits = slot.hits
+                    if (tagsOnly && !slot.manual) slot.selected = FusionCandidates.select(hits, queryTitle, queryArtist, queryAlbum)
                     slot.status = when {
                         failures.isNotBlank() -> "$failures 请求失败，可切换到该来源重试"
                         hits.isEmpty() -> "没有可用结果，请调整关键词"
@@ -262,6 +293,7 @@ internal fun FusionSearch(
         if (peer.query == slot.query && (peer.busy || peer.hits.isNotEmpty())) return
         peer.name = slot.name
         peer.singer = slot.singer
+        peer.record = slot.record
         search(peer)
     }
     LaunchedEffect(slots, metadata.map { it.id }, lyrics.map { it.id }) {
@@ -280,7 +312,9 @@ internal fun FusionSearch(
         details = extra
     }
     val basic = remember(picked) { picked?.normalizedFields().orEmpty() - "lyrics" }
-    val fields = remember(basic,details) { basic + details.orEmpty().filterKeys { it !in basic } }
+    val fields = remember(basic, details) {
+        details?.let { basic + it.filterKeys { field -> field !in basic } }.orEmpty()
+    }
     // Field choices follow field IDs across versions, even when one source lacks a field.
     val choicesByField = remember(slots) { mutableStateMapOf<String, Boolean>() }
     var defaultAll by remember(slots) { mutableStateOf<Boolean?>(null) }
@@ -290,7 +324,6 @@ internal fun FusionSearch(
         defaultAll = chosen.size != fields.size
         choicesByField.clear()
     }
-    var choosingFields by remember { mutableStateOf(false) }
     val tag = picked?.takeIf { tagsOnly }?.copy(title = "", artist = "", album = "", date = "", trackNumber = "", picUrl = "",
         fields = fields.filterKeys { it in chosen })
     val original = main.selected.takeIf { main.enabled }
@@ -303,7 +336,25 @@ internal fun FusionSearch(
     var keepCredits by remember(title, artist) { mutableStateOf(true) }
     val credits = canAddCredits && keepCredits
     val session = remember(lyrics.map { it.id }, title, artist) { FusionSession(lyrics) }
+    val types = remember(session) { mutableStateMapOf<SongSearchResult, String>() }
+    val appleHits = remember(active.hits) { active.hits.filter { it.song.pluginId == APPLE }.take(3) }
+    LaunchedEffect(session, appleHits, tagsOnly) {
+        if (!tagsOnly) for (hit in appleHits) {
+            if (hit.song in types) continue
+            delay(180)
+            val payload = runCatching { session.load(hit, false) }.getOrNull()
+            ensureActive()
+            if (payload != null) types[hit.song] = payload.timingLabel()
+        }
+    }
     val mainHit = if (same && original?.payload == null && translation?.payload != null) translation else original
+    LaunchedEffect(session, mainHit) {
+        if (mainHit != null && mainHit.song.pluginId == APPLE && mainHit.song !in types) {
+            val payload = runCatching { session.load(mainHit, false) }.getOrNull()
+            ensureActive()
+            if (payload != null) types[mainHit.song] = payload.timingLabel()
+        }
+    }
     val left = rememberVersion(session, mainHit, if (useLocal) local else "", title, artist, tracks.roman)
     val other = rememberVersion(session, translation.takeUnless { same }, "", title, artist, tracks.roman)
     val rightVersion = if (same) left.version else other.version
@@ -372,7 +423,7 @@ internal fun FusionSearch(
             problem = e.message ?: "歌词输出失败"
         }
     }
-    val valid = if (tagsOnly) tag != null && chosen.isNotEmpty() else !draftXml.isNullOrBlank() &&
+    val valid = if (tagsOnly) tag != null && details != null && !slots[0].busy && chosen.isNotEmpty() else !draftXml.isNullOrBlank() &&
         !loading && !failed && left.error == null && other.error == null && (!noTranslation || same || credits)
     val showReview = hasOriginal && translation != null && !loading && !noTranslation && !failed && other.error == null
     val missing = remember(result, title, artist, showReview) {
@@ -400,7 +451,6 @@ internal fun FusionSearch(
     fun close() {
         when {
             versions != null -> versions = null
-            choosingFields -> choosingFields = false
             finish == null -> finish = dismiss
         }
     }
@@ -414,7 +464,14 @@ internal fun FusionSearch(
             Surface(Modifier.fillMaxWidth().height(LocalWindowInfo.current.containerDpSize.height * .81f)
                 .imePadding().clip(RoundedCornerShape(22.dp)), color = background,
                 contentColor = Workbench.ink) {
-                Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 5.dp)) {
+                Box(Modifier.fillMaxSize()) {
+                    if (!tagsOnly && coverBytes != null) AsyncImage(
+                        model = coverBytes, contentDescription = null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize().blur(38.dp)
+                    )
+                }
+                Column(Modifier.fillMaxSize().background(background.copy(alpha = .74f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)) {
                     val focusManager = LocalFocusManager.current
                     val slot = active
                     val choices = options(slot.part)
@@ -427,6 +484,7 @@ internal fun FusionSearch(
                                 main.customized = right.customized
                                 main.name = right.name
                                 main.singer = right.singer
+                                main.record = right.record
                                 main.all = right.all
                                 main.source = right.source
                                 main.region = right.region
@@ -443,6 +501,7 @@ internal fun FusionSearch(
                                 right.reset()
                                 right.name = main.name
                                 right.singer = main.singer
+                                right.record = main.record
                             }
                             if (right.hits.isEmpty() && !right.busy && right.enabled) search(right)
                         }
@@ -466,17 +525,22 @@ internal fun FusionSearch(
                     val lists = slots.map { rememberLazyListState() }
                     val sourceLists = slots.map { rememberLazyListState() }
                     val list = lists[slot.part.ordinal]
+                    LaunchedEffect(slot, slot.page, slot.source, slot.all, versions) {
+                        if (versions == null && !tagsOnly) {
+                            val target = if (slot.selected == null) 0 else 1
+                            if (list.layoutInfo.visibleItemsInfo.isEmpty()) list.scrollToItem(target)
+                            else list.animateScrollToItem(target)
+                        }
+                    }
                     val sources = sourceLists[slot.part.ordinal]
                     val versionsFor = versions
                     if (versionsFor != null) {
-                        VersionsPane(versionsFor, { versions = null }) { next -> search(versionsFor, page = next) }
-                    } else if (choosingFields && picked != null) {
-                        FieldsPane(fields, chosen, ::toggleField, ::toggleAll) { choosingFields = false }
+                        VersionsPane(versionsFor, types, !tagsOnly, { versions = null }) { next -> search(versionsFor, page = next) }
                     } else {
                         LaunchedEffect(slot, slot.source, slot.all, choices) {
                             val at = if (slot.all) 0 else choices.indexOfFirst { it.id == slot.source } + 1
                             val info = sources.layoutInfo
-                            if (at > 0 && info.visibleItemsInfo.none { it.index == at &&
+                            if (at >= 0 && info.visibleItemsInfo.none { it.index == at &&
                                     it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset }) {
                                 sources.animateScrollToItem(at)
                             }
@@ -507,7 +571,7 @@ internal fun FusionSearch(
                                     finish = { apply(tag, xml, false, summary, null) }
                                 }
                             }
-                            if (!tagsOnly && tracks.translated && !together) {
+                            AnimatedVisibility(visible = !tagsOnly && tracks.translated && !together) {
                                 WorkbenchTabs(listOf("原文 · $primaryName", "翻译 · $donorName"),
                                     if (active === main) 0 else 1, Modifier.padding(top = 6.dp, bottom = 4.dp)) { index ->
                                     focusManager.clearFocus()
@@ -546,30 +610,33 @@ internal fun FusionSearch(
                                                 }
                                             }
                                         }
-                                        if (tagsOnly && picked != null) TextButton({ choosingFields = true }) {
-                                            Text("选字段  ${chosen.size}/${fields.size}")
-                                        }
                                         if (slot.hits.isNotEmpty()) TextButton({ focusManager.clearFocus(); versions = slot }) { Text("全部版本 (${slot.hits.size})") }
                                     }
-                                    if (slot.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp).clip(RoundedCornerShape(3.dp)))
+                                    Column {
+                                        AnimatedVisibility(visible = slot.busy) {
+                                            LinearProgressIndicator(Modifier.fillMaxWidth()
+                                                .padding(horizontal = 6.dp, vertical = 12.dp).clip(RoundedCornerShape(3.dp)))
+                                        }
+                                    }
                                     if (slot.status.isNotBlank()) Text(slot.status, style = MaterialTheme.typography.bodySmall)
                                     if (!slot.busy && slot.region == "jp" && slot.hits.isEmpty() && slot.status.isNotBlank()) {
                                         TextButton({ slot.region = null; search(slot) }) { Text("日区未命中，改用自动跨区") }
                                     }
                                 }
                             }
-                            if (slot.hits.isNotEmpty()) item {
+                            if (slot.hits.isNotEmpty()) item("versions-${slot.part}") {
                                 val state = androidx.compose.foundation.lazy.rememberLazyListState()
-                                LaunchedEffect(slot.hits, slot.selected) {
+                                LaunchedEffect(slot, slot.selected, slot.hits.indexOfFirst { it == slot.selected }) {
                                     val index = slot.hits.indexOfFirst { it == slot.selected }
                                     val layout = state.layoutInfo
-                                    if (index >= 0 && layout.visibleItemsInfo.none { it.index == index &&
+                                    if (index == -1) state.scrollToItem(0)
+                                    else if (layout.visibleItemsInfo.none { it.index == index &&
                                         it.offset >= 0 && it.offset + it.size <= layout.viewportEndOffset })
                                         state.animateScrollToItem(index)
                                 }
                                 LazyRow(Modifier.fillMaxWidth(), state = state, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(slot.hits) { hit ->
-                                        VersionCard(hit, slot.selected == hit, Modifier.fillParentMaxWidth(.91f)) {
+                                        VersionCard(hit, types[hit.song] ?: if (!tagsOnly) "未确认" else null, slot.selected == hit, Modifier.fillParentMaxWidth(.91f)) {
                                             focusManager.clearFocus()
                                             slot.toggle(hit)
                                         }
@@ -578,15 +645,11 @@ internal fun FusionSearch(
                             }
                             if (tagsOnly && picked != null) {
                                 item {
-                                    val extra = fields.size - basic.size
-                                    Text(when {
-                                        details == null -> "正在补查专辑信息和词曲署名…"
-                                        extra > 0 -> "已补充 " + (fields.keys - basic.keys).joinToString("、") { fieldTitles[it] ?: it }
-                                        else -> "未取得更多字段，保留已有信息"
-                                    }, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
-                                    FieldHeader(chosen.size, fields.size, ::toggleAll)
+                                    if (details == null || slot.busy) {
+                                        Text("正在核对歌曲数据…", Modifier.padding(vertical = 6.dp))
+                                    } else FieldHeader(chosen.size, fields.size, ::toggleAll)
                                 }
-                                items(fields.keys.toList(), key = { "field-$it" }) { field ->
+                                if (!slot.busy) items(fields.keys.toList(), key = { "field-$it" }) { field ->
                                     Box(Modifier.padding(bottom = 6.dp)) {
                                         TagRow(field, fields.getValue(field), field in chosen) { toggleField(field) }
                                     }
@@ -645,7 +708,9 @@ internal fun FusionSearch(
                                 }
                                 item("preview-title") {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(if (onlyTranslation) "仅译文" else if (translation == null) "仅原文" else "歌词预览",
+                                        Text(if (onlyTranslation) "仅译文" else if (original?.song?.pluginId == APPLE && translation == null)
+                                            "仅原文 · ${types[original.song] ?: "未确认"}"
+                                        else if (translation == null) "仅原文" else "歌词预览",
                                             Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                                         if (showReview && missing.isNotEmpty()) {
                                             FilterChip(!showingGaps, { gaps = false }, { Text("全部 ${result.lines.size}") })
@@ -688,6 +753,18 @@ internal fun FusionSearch(
     }
 }
 
+private fun com.lonx.lyrico.data.lyrics.LyricsResult.timingLabel(): String {
+    val timed = original.any { it.start > 0 || it.end > it.start }
+    return when {
+        original.any { line -> line.isWordByWord && line.words.any { it.end > it.start } } -> "逐字"
+        timed -> "逐行"
+        original.any { it.words.any { word -> word.text.isNotBlank() } } -> "纯文本"
+        rawTtml.contains(Regex("""<span\b[^>]*\bbegin\s*=""")) -> "逐字"
+        rawTtml.contains(Regex("""<p\b[^>]*\bbegin\s*=""")) -> "逐行"
+        else -> "未确认"
+    }
+}
+
 private val fieldTitles = mapOf("title" to "歌名", "artist" to "歌手", "album" to "专辑",
     "album_artist" to "专辑歌手", "track_number" to "音轨序号", "disc_number" to "碟片序号",
     "date" to "发行日期", "year" to "年份", "genre" to "流派", "composer" to "作曲",
@@ -698,7 +775,7 @@ private val fieldTitles = mapOf("title" to "歌名", "artist" to "歌手", "albu
     "replaygain_reference_loudness" to "参考响度", "cover_url" to "封面", "track_total" to "音轨总数", "disc_total" to "碟片总数")
 
 @Composable
-private fun VersionCard(hit: Hit, selected: Boolean, modifier: Modifier, choose: () -> Unit) {
+private fun VersionCard(hit: Hit, timing: String?, selected: Boolean, modifier: Modifier, choose: () -> Unit) {
     val song = hit.song
     val seconds = song.duration / 1000
     val duration = if (seconds > 0) "%d:%02d".format(seconds / 60, seconds % 60) else "时长未知"
@@ -722,7 +799,7 @@ private fun VersionCard(hit: Hit, selected: Boolean, modifier: Modifier, choose:
                 Text(song.album.ifBlank { "未知专辑" }, color = ink.copy(alpha = .76f), fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text((if (selected) "✓  " else "") + listOf(song.pluginName, song.internal[REGION_KEY]?.uppercase().orEmpty(),
-                    song.date).filter { it.isNotBlank() }.joinToString(" · "),
+                    if (song.pluginId == APPLE && timing != null) "仅原文 · $timing" else "", song.date).filter { it.isNotBlank() }.joinToString(" · "),
                     color = if (selected) tint else ink.copy(alpha = .68f), fontSize = 12.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
@@ -817,17 +894,17 @@ private fun rememberVersion(session: FusionSession, hit: Hit?, local: String, ti
 @Composable
 private fun PreviewRow(line: TtmlPreviewLine, index: Int, first: Boolean, last: Boolean,
                        translatedOnly: Boolean, editable: Boolean, edit: () -> Unit) {
-    Box(Modifier.fillMaxWidth().lyricEdge(first, last)
+    Box(Modifier.fillMaxWidth().animateContentSize().lyricEdge(first, last)
         .clickable(enabled = editable, onClickLabel = "编辑第 ${index + 1} 行", onClick = edit)) {
         StyledDraftLine(line, if (translatedOnly) MaterialTheme.colorScheme.primary else Workbench.ink,
-            colored = true, number = index + 1)
+            colored = true, number = index + 1, onArtwork = true)
     }
 }
 
 @Composable
 private fun FieldHeader(count: Int, total: Int, toggleAll: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("写入字段  $count / $total", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text("$count/$total", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         TextButton(toggleAll, enabled = total > 0) { Text(if (count == total) "取消全选" else "全选") }
     }
 }
@@ -851,7 +928,7 @@ private fun TagRow(field: String, value: String, checked: Boolean, toggle: () ->
 }
 
 @Composable
-private fun VersionsPane(side: Slot, done: () -> Unit, go: (Int) -> Unit) {
+private fun VersionsPane(side: Slot, types: Map<SongSearchResult, String>, lyrics: Boolean, done: () -> Unit, go: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         GlassAction(LucideIcons.ArrowLeft, "返回", onClick = done)
         Text("全部版本 · ${side.hits.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -860,9 +937,13 @@ private fun VersionsPane(side: Slot, done: () -> Unit, go: (Int) -> Unit) {
     }
     if (side.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp).clip(RoundedCornerShape(3.dp)))
     if (side.status.isNotBlank()) Text(side.status)
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val state = rememberLazyListState()
+    LaunchedEffect(side, side.page, side.hits.indexOfFirst { it == side.selected }) {
+        state.scrollToItem(side.hits.indexOfFirst { it == side.selected }.coerceAtLeast(0))
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(side.hits) { hit ->
-            VersionCard(hit, side.selected == hit, Modifier.fillMaxWidth()) {
+            VersionCard(hit, types[hit.song] ?: if (lyrics) "未确认" else null, side.selected == hit, Modifier.fillMaxWidth()) {
                 side.toggle(hit)
                 done()
             }
@@ -871,52 +952,23 @@ private fun VersionsPane(side: Slot, done: () -> Unit, go: (Int) -> Unit) {
 }
 
 @Composable
-private fun FieldsPane(fields: Map<String, String>, chosen: Set<String>, toggle: (String) -> Unit,
-                       toggleAll: () -> Unit, dismiss: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            GlassAction(LucideIcons.ArrowLeft, "返回搜索", onClick = dismiss)
-            Box(Modifier.weight(1f)) { FieldHeader(chosen.size, fields.size, toggleAll) }
-        }
-            LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(fields.keys.toList().chunked(3)) { group ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        group.forEach { field ->
-                            val checked = field in chosen
-                            Surface(Modifier.weight(1f), shape = RoundedCornerShape(16.dp),
-                                color = if (checked) MaterialTheme.colorScheme.secondaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant) {
-                                Column(Modifier.clickable { toggle(field) }.heightIn(min = 64.dp).padding(9.dp)) {
-                                    Text((if (checked) "✓ " else "") + (fieldTitles[field] ?: field),
-                                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                    val value = fields.getValue(field)
-                                    if (field == "cover_url") SearchArtwork(value, Modifier.size(48.dp))
-                                    else Text(value, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                        repeat(3 - group.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
-    }
-}
-
-@Composable
 private fun QueryBlock(slot: Slot, search: () -> Unit) {
     val focus = LocalFocusManager.current
-    val enabled = !slot.busy && (slot.name.isNotBlank() || slot.singer.isNotBlank())
+    val enabled = !slot.busy && (slot.name.isNotBlank() || slot.singer.isNotBlank() || slot.record.isNotBlank())
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
         .padding(start = 14.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            QueryField(slot.name, "歌名", ImeAction.Next, {
+            QueryField(slot.name, slot.title, "歌名", ImeAction.Next, {
                 focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
             }) { slot.reset(); slot.customized = true; slot.name = it }
             HorizontalDivider(color = Workbench.ink.copy(alpha = .08f))
-            QueryField(slot.singer, "歌手", ImeAction.Search, {
-                if (enabled) search()
+            QueryField(slot.singer, slot.artist, "歌手", ImeAction.Next, {
+                focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
             }) { slot.reset(); slot.customized = true; slot.singer = it }
+            HorizontalDivider(color = Workbench.ink.copy(alpha = .08f))
+            QueryField(slot.record, slot.album, "专辑", ImeAction.Search, {
+                if (enabled) search()
+            }) { slot.reset(); slot.customized = true; slot.record = it }
         }
         GlassAction(LucideIcons.Search, "搜索", Modifier.padding(start = 6.dp), enabled = enabled,
             tint = MaterialTheme.colorScheme.primary, onClick = search)
@@ -924,17 +976,23 @@ private fun QueryBlock(slot: Slot, search: () -> Unit) {
 }
 
 @Composable
-private fun QueryField(value: String, label: String, action: ImeAction, onAction: () -> Unit, change: (String) -> Unit) {
+private fun QueryField(value: String, initial: String, label: String, action: ImeAction, onAction: () -> Unit, change: (String) -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = if (focused) MaterialTheme.colorScheme.primary else Workbench.ink.copy(alpha = .66f),
             style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp))
-        BasicTextField(value, change, Modifier.weight(1f).onFocusChanged { focused = it.isFocused }
+        var edit by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(value)) }
+        val current = if (edit.text == value) edit else androidx.compose.ui.text.input.TextFieldValue(value)
+        BasicTextField(current, {
+            edit = it
+            if (it.text != value) change(it.text)
+        }, Modifier.weight(1f).onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = label }.padding(vertical = 10.dp),
             singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = Workbench.ink),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = action),
             keyboardActions = KeyboardActions(onNext = { onAction() }, onSearch = { onAction() }))
+        if (value != initial) TextButton({ change(initial) }) { Text("恢复") }
         if (focused && value.isNotEmpty()) IconButton(onClick = { change("") }) {
             Icon(LucideIcons.Close, "清空$label", Modifier.size(16.dp))
         }

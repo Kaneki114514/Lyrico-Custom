@@ -60,10 +60,11 @@ internal fun Modifier.lyricEdge(first: Boolean, last: Boolean): Modifier {
 @Composable
 internal fun StyledDraftLine(
     line: TtmlPreviewLine, fallback: Color, colored: Boolean, number: Int? = null,
-    live: List<DraftGlyph>? = null, foreground: Color? = null, glow: Color? = null, flagged: Boolean = false,
+    live: List<DraftGlyph>? = null, foreground: Color? = null, glow: Color? = null, flagged: Boolean = false, onArtwork: Boolean = false,
 ) {
     val base = foreground ?: line.runs.firstNotNullOfOrNull { it.color.asInk() }
     val background = when {
+        onArtwork -> Workbench.background
         colored && base != null && base.luminance() < .18f -> Color(0xFFFAF9FC)
         colored && number != null -> lerp(Color(0xFF191820), base ?: Workbench.accent, .065f)
         number != null -> lerp(Workbench.background, Workbench.accent, .055f)
@@ -71,10 +72,10 @@ internal fun StyledDraftLine(
         base != null && base.luminance() < .18f -> Color(0xFFF7F6FA)
         else -> Color(0xFF242128)
     }
-    val ink = readableInk(base ?: if (colored) Color.White else fallback, background)
+    val ink = readableInk(base ?: if (colored && !onArtwork) Color.White else fallback, background)
     val secondary = readableInk(ink.copy(alpha = .82f), background)
     val warning = readableInk(if (background.luminance() < .18f) Color(0xFFFFC77A) else Color(0xFF905100), background)
-    Row(Modifier.fillMaxWidth().background(background).padding(horizontal = 12.dp, vertical = 9.dp)) {
+    Row(Modifier.fillMaxWidth().background(if (onArtwork) background.copy(alpha = .22f) else background).padding(horizontal = 12.dp, vertical = 9.dp)) {
         if (number != null) Text(number.toString(), Modifier.widthIn(min = 30.dp).padding(end = 6.dp, top = 3.dp),
             color = if (flagged) warning else secondary, fontSize = 12.sp)
         Column(Modifier.weight(1f)) {
@@ -122,7 +123,7 @@ internal fun StyledDraftLine(
 internal fun Modifier.lyricViewport(state: LazyListState): Modifier {
     val depth = if (state.isScrollInProgress) 22f else 11f
     val top = animateFloatAsState(if (state.canScrollBackward) depth else 0f, tween(180), label = "lyrics in")
-    val bottom = animateFloatAsState(if (state.canScrollForward) depth else 0f, tween(180), label = "lyrics out")
+    val bottom = animateFloatAsState(if (state.canScrollBackward && state.canScrollForward) depth else 0f, tween(180), label = "lyrics out")
     return clip(RoundedCornerShape(24.dp)).graphicsLayer {
         compositingStrategy = CompositingStrategy.Offscreen
     }.drawWithContent {

@@ -924,8 +924,9 @@ fun EditMetadataScreen(
     val undoLyrics = fieldUndo.restoreAction("lyrics")
     val snackbarHost: @Composable () -> Unit = { SnackbarHost(snackbarHostState) }
     val fab: @Composable BoxScope.() -> Unit = {
-    com.lonx.lyrico.ui.components.sheet.ItemMenuBottomSheet(
-        show = isFabMenuExpanded, label = listOf("歌曲数据", "歌词工具", "回放增益")[editorPage],
+    com.lonx.lyrico.ui.components.sheet.ActionBottomSheet(
+        panelTint = com.lonx.lyrico.ui.components.Workbench.background.copy(alpha = 1f), groupContent = true,
+        show = isFabMenuExpanded, title = listOf("歌曲数据", "歌词工具", "回放增益")[editorPage],
         onDismissRequest = { isFabMenuExpanded = false }) {
         if (canEditLyrics) {
             FabMenuItem(label = stringResource(R.string.action_import_lyrics), icon = LucideIcons.FileDown,
@@ -1061,7 +1062,7 @@ fun EditMetadataScreen(
         FusionSearch(
             editingTagData?.title?.takeIf { it.isNotBlank() }
                 ?: uiState.songInfo?.tagData?.fileName?.substringBeforeLast(".").orEmpty(),
-            editingTagData?.artist.orEmpty(), raw, mainSearchSources, lyricsSearchSources,
+            editingTagData?.artist.orEmpty(), editingTagData?.album.orEmpty(), raw, mainSearchSources, lyricsSearchSources,
             tracks = tracks ?: return@let, coverBytes = editingTagData?.pictures?.frontCoverOrFallback()?.data,
             tagsOnly = section == 0, dismiss = { searchSection = null },
             apply = { song, xml, openStudio, summary, focus ->

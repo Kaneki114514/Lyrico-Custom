@@ -48,8 +48,15 @@ internal class EditorPages(
         val labels = sections.map { listOf("数据", "歌词", "回放增益")[it] }
         Box(Modifier.fillMaxSize().background(Workbench.background)
             .windowInsetsPadding(scaffoldPageWindowInsets()).imePadding()) {
-            GlassHeader(Modifier.fillMaxSize(), header = {
-                WorkbenchNavigation(title, labels, pager.currentPage, onBack, onSave, !saving,
+            val threshold = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
+            fun progress(section: Int) = lists[section].let {
+                if (it.firstVisibleItemIndex > 0) 1f else (it.firstVisibleItemScrollOffset / threshold).coerceIn(0f, 1f)
+            }
+            val offset = pager.currentPageOffsetFraction
+            val neighbor = (pager.currentPage + if (offset > 0) 1 else -1).coerceIn(sections.indices)
+            val fraction = progress(active) + (progress(sections[neighbor]) - progress(active)) * kotlin.math.abs(offset)
+            GlassHeader(Modifier.fillMaxSize(), scrollFraction = fraction, header = {
+                WorkbenchNavigation("", labels, pager.currentPage, onBack, onSave, !saving,
                     "保存歌曲", pager.currentPageOffsetFraction) { target ->
                     scope.launch {
                         if (target == pager.currentPage) lists[active].animateScrollToItem(0)
@@ -64,12 +71,14 @@ internal class EditorPages(
             }) { top ->
                 HorizontalPager(state = pager, key = { sections[it] }, modifier = Modifier.fillMaxSize()) { page ->
                     val section = sections[page]
-                    val viewport = if (section == 1) Modifier.fillMaxSize()
-                        .padding(start = 12.dp, end = 12.dp, top = top + 6.dp, bottom = 10.dp)
-                        .lyricViewport(lists[section]) else Modifier.fillMaxSize()
+                    val viewport = Modifier.fillMaxSize()
+                        .padding(start = if (section == 1) 12.dp else 0.dp,
+                            end = if (section == 1) 80.dp else 0.dp)
+                        .lyricViewport(lists[section])
                     LazyColumn(state = lists[section], modifier = viewport,
-                        contentPadding = PaddingValues(top = if (section == 1) 0.dp else top + 6.dp,
+                        contentPadding = PaddingValues(top = top + 6.dp,
                             bottom = when (section) { 1 -> 222.dp; 2 -> 94.dp; else -> 160.dp })) {
+                        item("editor-title") { com.lonx.lyrico.ui.components.WorkbenchTitle(title) }
                         fields.invoke(this, section, replayGain)
                     }
                 }

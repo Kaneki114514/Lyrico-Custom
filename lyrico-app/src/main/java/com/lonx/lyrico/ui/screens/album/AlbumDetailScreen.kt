@@ -32,7 +32,7 @@ import com.lonx.lyrico.ui.components.library.EmptyStateKind
 import com.lonx.lyrico.ui.components.library.IllustratedEmptyState
 import com.lonx.lyrico.ui.components.library.SelectableLibraryItem
 import com.lonx.lyrico.ui.components.scaffold.pageScroll
-import com.lonx.lyrico.ui.components.scaffold.scaffoldTopHorizontalPadding
+import com.lonx.lyrico.ui.components.scaffold.scaffoldContentPadding
 import com.lonx.lyrico.ui.components.song.SongActionSheets
 import com.lonx.lyrico.ui.components.song.SongListItemActions
 import com.lonx.lyrico.ui.components.song.SongListItemContent
@@ -157,22 +157,20 @@ fun AlbumDetailScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(scaffoldTopHorizontalPadding(paddingValues))
         ) {
-            header()
-
             LazyColumn(
                 modifier = Modifier
                     .pageScroll(topAppBarScrollBehavior)
                     .weight(1f),
                 state = listState,
-                contentPadding = PaddingValues(bottom = paddingValues.calculateBottomPadding() + 12.dp),
+                contentPadding = scaffoldContentPadding(paddingValues, bottomExtra = 12.dp),
                 overscrollEffect = if (LocalUiEngine.current == UiEngine.SALT) {
                     androidx.compose.foundation.rememberOverscrollEffect()
                 } else {
                     null
                 }
             ) {
+                item("album-header") { header() }
                 if (songs.isEmpty()) {
                     item("empty") {
                         IllustratedEmptyState(

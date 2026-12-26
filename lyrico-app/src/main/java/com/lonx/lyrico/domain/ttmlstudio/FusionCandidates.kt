@@ -91,10 +91,10 @@ internal object FusionCandidates {
         val began = System.nanoTime()
         for (query in requests) {
             currentCoroutineContext().ensureActive()
-            val left = (if (qq) 18500L else 23500L) - (System.nanoTime() - began) / 1000000L
+            val left = (if (qq) 18500L else if (jp) 27500L else 23500L) - (System.nanoTime() - began) / 1000000L
             if (left < 500L) break
             val hits = try {
-                withTimeoutOrNull(minOf(left, if (qq) 12500L else if (jp) 23000L else if (apple && region == null) 18000L else if (variants.size > 1) 6000L else 25000L)) {
+                withTimeoutOrNull(minOf(left, if (qq) 12500L else if (jp) 27000L else if (apple && region == null) 18000L else if (variants.size > 1) 6000L else 25000L)) {
                     StudioWork.request {
                         if (bySong || apple || qq) source.findVersions(query, title, artist, region, page).map { FusionHit(it) }
                         else {
@@ -137,7 +137,7 @@ internal object FusionCandidates {
             if (found.values.any { sameSong(it.song, title, artist) } ||
                 (title.isBlank() || artist.isBlank()) && found.isNotEmpty()) break
         }
-        if (qq && found.isEmpty()) {
+        if (qq && found.values.none { rank(it.song, title, artist) >= 78 }) {
             currentCoroutineContext().ensureActive()
             try {
                 val fallback = CatalogDetails.qqSearch(source.name, requests.firstOrNull() ?: keyword, page)

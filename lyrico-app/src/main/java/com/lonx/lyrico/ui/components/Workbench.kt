@@ -25,6 +25,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -70,6 +74,7 @@ internal object Workbench {
 @Composable
 internal fun GlassHeader(
     modifier: Modifier,
+    scrollFraction: Float? = null,
     header: @Composable () -> Unit,
     floating: @Composable BoxScope.() -> Unit = {},
     body: @Composable (Dp) -> Unit,
@@ -81,10 +86,21 @@ internal fun GlassHeader(
             body(with(density) { height.toDp() })
         }
     }, overlay = {
-        // Cover the spaces between controls without drawing a second navigation bar.
-        val paper = Workbench.background
-        Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height }
-            .background(paper)) { header() }
+        val opacity by animateFloatAsState(scrollFraction ?: 0f, label = "header glass")
+        Box(Modifier.fillMaxWidth().onSizeChanged { height = it.height }) {
+            if (scrollFraction != null && opacity > .001f) {
+                Box(Modifier.matchParentSize().graphicsLayer {
+                    alpha = opacity
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }.drawWithContent {
+                    drawContent()
+                    drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Black, Color.Transparent)),
+                        blendMode = BlendMode.DstIn)
+                }.workbenchGlass(20.dp))
+            }
+            Column(if (scrollFraction == null) Modifier.fillMaxWidth().background(Workbench.background)
+                else Modifier.fillMaxWidth()) { header() }
+        }
         floating()
     })
 }
@@ -126,6 +142,11 @@ internal fun WorkbenchNavigation(
         }
         GlassAction(LucideIcons.Check, confirmLabel, enabled = canConfirm, onClick = confirm)
     }
+    if (title.isNotBlank()) WorkbenchTitle(title)
+}
+
+@Composable
+internal fun WorkbenchTitle(title: String) {
     Text(title, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 6.dp),
         maxLines = 1, overflow = TextOverflow.Ellipsis, color = Workbench.ink,
         textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp)
