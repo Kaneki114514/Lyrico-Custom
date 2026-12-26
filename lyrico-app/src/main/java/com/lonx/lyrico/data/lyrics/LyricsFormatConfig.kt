@@ -15,7 +15,10 @@ data class LyricsFormatConfig(
     val threeColumnMapping: LyricsColumnMapping = LyricsColumnMapping.identity(3),
     @SerialName("columnEdits")
     val legacyColumnEdits: Map<String, LyricsColumnEdit> = emptyMap(),
-    val operation: LyricsOperation = LyricsOperation.CONVERT
+    val studioOrder: Map<String, List<String>> = emptyMap(),
+    val studioMode: String = "off",
+    val operation: LyricsOperation = LyricsOperation.CONVERT,
+    val lyricRenderConfig: LyricsRenderConfig? = null
 ) {
     fun processingOptions() = LyricsProcessingOptions(
         targetFormat = targetFormat,

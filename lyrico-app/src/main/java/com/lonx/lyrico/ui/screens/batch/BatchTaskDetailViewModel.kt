@@ -1,5 +1,7 @@
 package com.lonx.lyrico.ui.screens.batch
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lonx.lyrico.data.batch.BatchTaskRepository
@@ -20,6 +22,28 @@ class BatchTaskDetailViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val items: StateFlow<List<BatchTaskItemEntity>> = batchTaskRepository.observeItems(taskId)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    var error by androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
+
+    fun pauseStudio() = control { batchTaskRepository.pauseStudio(taskId) }
+
+    fun resumeStudio(ids: List<String>) = control {
+        val expected = task.value?.status ?: return@control
+        batchTaskScheduler.resumeStudio(taskId, expected, ids)
+    }
+
+    private fun control(action: suspend () -> Unit) {
+        viewModelScope.launch {
+            error = null
+            try {
+                action()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                error = e.message ?: "任务状态更新失败"
+            }
+        }
+    }
 
     fun cancelTask() {
         batchTaskScheduler.cancel(taskId)

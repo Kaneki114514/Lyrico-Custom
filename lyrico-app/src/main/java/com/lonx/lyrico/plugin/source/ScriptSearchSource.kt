@@ -93,12 +93,19 @@ class ScriptSearchSource(
                 return@execute emptyList()
             }
 
+            val region = currentCoroutineContext()[Storefront]?.code?.takeIf { id == APPLE }
             val request = PluginSearchSongsRequest(
                 keyword = keyword,
                 page = page,
                 pageSize = pageSize,
                 separator = separator,
-                config = config.values
+                // Apple configures the storefront and its response language independently.
+                // Scope this to search so the user's lyric localization is untouched.
+                config = when {
+                    region == "jp" -> config.values + mapOf("region" to "jp", "language" to "ja-JP")
+                    region != null -> config.values + ("region" to region)
+                    else -> config.values
+                }
             )
             val raw = callRuntime(FUNCTION_SEARCH_SONGS, json.encodeToString(request))
             val results = parser.parseSongResults(
@@ -150,11 +157,12 @@ class ScriptSearchSource(
                 return@execute emptyList()
             }
 
+            val region = song.internal[REGION_KEY]?.takeIf { id == APPLE && it in storefronts() }
             val request = PluginGetLyricsRequest(
                 song = song.toPluginSongRequest(),
                 page = page,
                 pageSize = pageSize,
-                config = config.values
+                config = if (region == null) config.values else config.values + ("region" to region)
             )
             val raw = callRuntime(FUNCTION_GET_LYRICS, json.encodeToString(request))
             val candidates = parser.parseLyricsCandidates(

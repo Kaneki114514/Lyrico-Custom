@@ -173,6 +173,7 @@ internal object BatchTaskLogFormatter {
             appendLine("targetFormat=${config.targetFormat?.name ?: "KEEP"}")
             appendLine("concurrency=${config.concurrency}")
             appendLine("operation=${config.operation}")
+            appendLine("studioMode=${config.studioMode}")
             appendLine("twoColumnMapping=${config.twoColumnMapping}")
             appendLine("threeColumnMapping=${config.threeColumnMapping}")
             appendLine("formatLineOrder=${config.formatLineOrder}")

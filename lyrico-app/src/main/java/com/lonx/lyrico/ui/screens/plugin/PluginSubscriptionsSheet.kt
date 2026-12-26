@@ -102,8 +102,10 @@ internal fun PluginSubscriptionsSheet(
     fun edit(source: PluginSubscriptionEntity?) {
         viewModel.beginSubscriptionEdit()
         editingId = source?.id
-        name.setTextAndPlaceCursorAtEnd(source?.name.orEmpty())
-        url.setTextAndPlaceCursorAtEnd(source?.url.orEmpty())
+        val official = "https://github.com/Replica0110/Lyrico-Plugins/releases/latest/download/catalog.json"
+        val suggestOfficial = source == null && sources.none { it.url == official }
+        name.setTextAndPlaceCursorAtEnd(if (suggestOfficial) "Lyrico-Plugins" else source?.name.orEmpty())
+        url.setTextAndPlaceCursorAtEnd(if (suggestOfficial) official else source?.url.orEmpty())
         showEditor = true
     }
 

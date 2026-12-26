@@ -1,5 +1,8 @@
 package com.lonx.lyrico.ui.screens.edit
 
+import com.lonx.audiotag.model.frontCoverOrFallback
+import com.lonx.lyrico.ui.screens.ttmlstudio.TtmlStudioDialog
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
@@ -183,6 +186,11 @@ fun EditMetadataScreen(
         artistNames = artistNames
     )
     // BottomSheet 状态
+    var searchSection by remember(songFileUri) { mutableStateOf<Int?>(null) }
+    var focusLyricKey by remember(songFileUri) { mutableStateOf<String?>(null) }
+    var showTtmlStudio by remember(songFileUri) { mutableStateOf(false) }
+    var showEmbedded by remember(songFileUri) { mutableStateOf(false) }
+    val raw = editingTagData?.lyrics.orEmpty()
     var showOffsetSheet by remember { mutableStateOf(false) }
     var showCoverOptionsSheet by remember { mutableStateOf(false) }
     var showLyricsActionBottomSheet by remember { mutableStateOf(false) }
@@ -495,7 +503,7 @@ fun EditMetadataScreen(
         }
     }
 
-    LaunchedEffect(songFileUri) { viewModel.readMetadata(songFileUri) }
+    LaunchedEffect(songFileUri) { viewModel.readMetadata(songFileUri, context.applicationContext) }
 
     LaunchedEffect(uiState.saveSuccess) {
         uiState.saveSuccess?.let { success ->
@@ -599,7 +607,7 @@ fun EditMetadataScreen(
                 modifier = Modifier.fillMaxSize(),
                 actionText = stringResource(R.string.refresh),
                 icon = LucideIcons.RefreshCw,
-                onAction = { viewModel.readMetadata(songFileUri) }
+                onAction = { viewModel.readMetadata(songFileUri, context.applicationContext) }
             )
         } else {
             EditMetadataPage(uiState = uiState)
@@ -803,7 +811,11 @@ fun EditMetadataScreen(
         onConfirm = { pendingDeleteCustomTag?.let(viewModel::removeCustomTag); pendingDeleteCustomTag = null },
     )
 
+    var showSource by remember(songFileUri) { mutableStateOf(false) }
+    val preview = rememberStudioPreview(if (showSource || "lyrics" in collapsedFields) "" else raw)
     val fieldsState = EditMetadataFieldsState(
+        preview = preview,
+        showSource = showSource,
         collapsedFields = collapsedFields,
         uiState = uiState,
         editingTagData = editingTagData,
@@ -865,6 +877,9 @@ fun EditMetadataScreen(
         onSimpleRevert = { definition, field ->
             revertSimpleTextField(definition, field, originalTagData, editingTagData)
         },
+        toggleSource = { showSource = !showSource },
+        openStudio = { focusLyricKey = it; showTtmlStudio = true },
+        openEmbedded = { showEmbedded = true },
         onShowLyricsOptions = { showLyricsActionBottomSheet = true },
     )
     val fields: LazyListScope.(@Composable () -> Unit) -> Unit = { replayGainHeader ->
@@ -876,6 +891,60 @@ fun EditMetadataScreen(
     val onBack = {
         if (externalEditRequestId == null || !uiState.isSaving) closeEditor(saved = uiState.saveSuccess == true)
     }
+    val renderConfig by viewModel.lyricRenderConfig.collectAsState()
+    val tracks = renderConfig?.let { com.lonx.lyrico.domain.ttmlstudio.StudioTracks.from(it) }
+    searchSection?.let { section ->
+        FusionSearch(
+            editingTagData?.title?.takeIf { it.isNotBlank() }
+                ?: uiState.songInfo?.tagData?.fileName?.substringBeforeLast(".").orEmpty(),
+            editingTagData?.artist.orEmpty(), editingTagData?.album.orEmpty(), raw, mainSearchSources, lyricsSearchSources,
+            tracks = tracks ?: return@let,
+            tagsOnly = section == 0, dismiss = { searchSection = null },
+            apply = { song, xml, openStudio, _, focus ->
+                focusLyricKey = focus
+                song?.let {
+                    viewModel.updateMetadataFromSearchResult(LyricsSearchResult(
+                        it.title, it.artist, it.album, null, it.date, it.trackNumber, null,
+                        it.pluginId, it.pluginName,
+                        applyTargets = it.normalizedFields().keys.mapNotNull { field ->
+                            com.lonx.lyrico.data.metadata.StandardPluginField.fromKey(field)?.target
+                        }.toSet(),
+                        fields = it.normalizedFields() - "lyrics"
+                    ))
+                }
+                if (xml != null && xml != raw) viewModel.updateTag { copy(lyrics = xml) }
+                searchSection = null
+                showTtmlStudio = openStudio
+            }
+        )
+    }
+    val studioResume = remember(songFileUri, editingTagData?.title, editingTagData?.artist, tracks,
+        editingTagData?.pictures?.frontCoverOrFallback()?.data) {
+        com.lonx.lyrico.ui.screens.ttmlstudio.StudioResume()
+    }
+    androidx.compose.runtime.LaunchedEffect(raw, studioResume) {
+        if (studioResume.saved?.input != raw) studioResume.saved = null
+    }
+    if (showTtmlStudio && tracks != null) {
+        TtmlStudioDialog(
+            tracks = tracks, initialLineKey = focusLyricKey, resume = studioResume,
+            rawLyrics = editingTagData?.lyrics.orEmpty(),
+            title = editingTagData?.title,
+            artist = editingTagData?.artist,
+            coverBytes = editingTagData?.pictures?.frontCoverOrFallback()?.data,
+            onDismiss = { focusLyricKey = null; showTtmlStudio = false },
+            onApply = { transformed ->
+                // Studio writes only the editor's in-memory draft. The existing explicit Save
+                // remains the sole path that writes the user's original audio/lyrics.
+                viewModel.updateTag { copy(lyrics = transformed) }
+                showTtmlStudio = false
+            },
+        )
+    }
+    if (showEmbedded) EmbeddedTracks(uiState, viewModel::updateSyncLyrics,
+        remove = viewModel::removeCustomFieldValue, restore = viewModel::revertCustomField,
+        load = { text -> viewModel.updateTag { copy(lyrics = text) } },
+        close = { showEmbedded = false })
     val fabMenuItemCount = remember(editingTagData) {
         var count = 3 // 固定项：添加自定义标签、播放、字段显示设置
         if (editingTagData != null) count += 3 // 歌词操作、封面操作、艺术家图片操作
@@ -886,7 +955,8 @@ fun EditMetadataScreen(
     val actionsFabBottomOffset = 48.dp
     val searchFabBottomOffset = actionsFabBottomOffset + fabStyle.mainFabSize + 12.dp
     val searchMenuItemCount = remember(mainSearchSources, lyricsSearchSources, coverSearchSources) {
-        listOf(mainSearchSources, lyricsSearchSources, coverSearchSources).count { it.isNotEmpty() }
+        listOf(mainSearchSources, lyricsSearchSources, coverSearchSources).count { it.isNotEmpty() } +
+            listOf(mainSearchSources, lyricsSearchSources).count { it.isNotEmpty() }
     }
     // Keep FAB clearance stable across IME changes so the list's scroll range does not jump.
     // System insets are added by each page scaffold.
@@ -908,6 +978,11 @@ fun EditMetadataScreen(
             }
         ) {
             if (mainSearchSources.isNotEmpty()) {
+                FabMenuItem(label = "合并搜索 · 标签", icon = LucideIcons.NotebookPen,
+                    iconTint = FabIconColors.indigo, onClick = {
+                        isSearchFabMenuExpanded = false
+                        searchSection = 0
+                    })
                 FabMenuItem(
                     label = stringResource(R.string.action_main_search),
                     icon = LucideIcons.Search,
@@ -925,6 +1000,11 @@ fun EditMetadataScreen(
                 )
             }
             if (lyricsSearchSources.isNotEmpty()) {
+                FabMenuItem(label = "合并搜索 · 歌词", icon = LucideIcons.NotebookPen,
+                    iconTint = FabIconColors.indigo, onClick = {
+                        isSearchFabMenuExpanded = false
+                        searchSection = 1
+                    })
                 FabMenuItem(
                     label = stringResource(R.string.action_search_lyrics),
                     icon = LucideIcons.Captions,

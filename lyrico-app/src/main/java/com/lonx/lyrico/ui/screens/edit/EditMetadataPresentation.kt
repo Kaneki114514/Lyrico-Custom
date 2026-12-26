@@ -1,6 +1,12 @@
 package com.lonx.lyrico.ui.screens.edit
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Modifier
+import com.lonx.lyrico.ui.components.StudioColors
+import com.lonx.lyrico.domain.ttmlstudio.TtmlPreviewLine
+import com.lonx.lyrico.ui.components.editor.EditorFieldHeader
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.text.input.TextFieldState
@@ -25,6 +31,8 @@ internal class EditMetadataFieldsState(
     val originalTagData: AudioTagData?,
     val fieldBlocks: List<EditFieldBlock>,
     val simpleTextFields: Map<String, SimpleTextField>,
+    val preview: List<TtmlPreviewLine>? = null,
+    val showSource: Boolean = false,
     val lyricsState: TextFieldState,
     val trackNumberState: TextFieldState,
     val discNumberState: TextFieldState,
@@ -43,6 +51,9 @@ internal class EditMetadataFieldsActions(
     val onTrackRevert: () -> Unit,
     val onDiscRevert: () -> Unit,
     val onSimpleRevert: (EditFieldDefinition, SimpleTextField) -> Unit,
+    val toggleSource: () -> Unit,
+    val openStudio: (String?) -> Unit,
+    val openEmbedded: () -> Unit,
     val onShowLyricsOptions: () -> Unit,
 )
 
@@ -52,6 +63,27 @@ internal fun LazyListScope.editMetadataFieldItems(
     replayGainHeader: @Composable () -> Unit,
 ) {
     state.fieldBlocks.forEach { block ->
+        val preview = state.preview
+        if (block.fields.first().code == "lyrics" && !state.showSource &&
+            !state.editingTagData?.lyrics.isNullOrBlank() && "lyrics" !in state.collapsedFields &&
+            (preview == null || preview.isNotEmpty())) {
+            item(key = block.key) {
+                EditorFieldHeader(stringResource(R.string.label_lyrics),
+                    headerModifier = Modifier.clickable { actions.onFieldExpandedChange("lyrics", false) }) {
+                    if (state.editingTagData?.lyrics != state.originalTagData?.lyrics)
+                        EditorIconAction(LucideIcons.Undo, "恢复歌词", actions.onLyricsRevert)
+                    state.fieldUndo.restoreAction("lyrics")?.let { EditorIconAction(LucideIcons.Redo, "重做", it) }
+                    LyricTools(state, actions)
+                }
+            }
+            if (preview != null) items(preview.size, key = { "studio-line-$it" }) { index ->
+                val line = preview[index]
+                Box(Modifier.clickable { actions.openStudio(line.lineKey) }) {
+                    StyledDraftLine(line, StudioColors.ink, colored = true, number = index + 1)
+                }
+            }
+            return@forEach
+        }
         item(key = block.key) {
             Column {
                 if (block.kind == EditFieldKind.ReplayGain) replayGainHeader()
@@ -115,11 +147,7 @@ private fun EditMetadataFieldBlock(
             onRevert = actions.onLyricsRevert,
             onCancelUndo = state.fieldUndo.restoreAction(definition.code),
             actionButtons = {
-                EditorIconAction(
-                    LucideIcons.EllipsisVertical,
-                    stringResource(R.string.action_lyrics_options),
-                    actions.onShowLyricsOptions,
-                )
+                LyricTools(state, actions)
             },
         )
         definition.code == "track_number" -> MetadataInputField(
@@ -159,4 +187,12 @@ private fun EditMetadataFieldBlock(
             )
         }
     }
+}
+
+@Composable
+private fun LyricTools(state: EditMetadataFieldsState, actions: EditMetadataFieldsActions) {
+    EditorIconAction(LucideIcons.CodeXml, if (state.showSource) "预览" else "编辑源文本", actions.toggleSource)
+    EditorIconAction(LucideIcons.Layers, "内嵌轨", actions.openEmbedded)
+    EditorIconAction(LucideIcons.NotebookPen, "TTML 编辑", { actions.openStudio(null) })
+    EditorIconAction(LucideIcons.EllipsisVertical, stringResource(R.string.action_lyrics_options), actions.onShowLyricsOptions)
 }

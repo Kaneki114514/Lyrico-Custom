@@ -12,6 +12,7 @@ import com.lonx.lyrico.R
 import com.lonx.lyrico.data.batch.BatchTaskRepository
 import com.lonx.lyrico.data.batch.BatchTaskStatus
 import com.lonx.lyrico.data.batch.BatchTaskType
+import com.lonx.lyrico.data.batch.isStudioTask
 import com.lonx.lyrico.data.log.AppLogLevel
 import com.lonx.lyrico.data.log.AppLogRepository
 import com.lonx.lyrico.data.log.AppLogType
@@ -63,12 +64,20 @@ class BatchTaskWorker(
                 return Result.success()
             }
             val task = BatchLyricsConfigSnapshot.prepare(storedTask, settingsRepository, taskRepository)
+            val studio = task.isStudioTask()
+            suspend fun ownsQueue(): Boolean {
+                if (!studio) return true
+                val latest = taskRepository.getTask(taskId) ?: return false
+                return latest.workId == id.toString() &&
+                    latest.status in setOf(BatchTaskStatus.RUNNING, BatchTaskStatus.QUEUED)
+            }
+            if (!ownsQueue()) return Result.success()
             val title = getTaskTitle(task.type)
             val total = task.total
             val startedAt = System.currentTimeMillis()
             val configSummary = BatchTaskLogFormatter.formatConfiguration(task.type, task.configJson)
 
-            setForeground(createForegroundInfo(title, 0, total))
+            setForeground(createForegroundInfo(title, task.current, total))
 
             taskRepository.markRunning(taskId)
 
@@ -105,7 +114,7 @@ class BatchTaskWorker(
             }
 
             val itemTotal = items.size
-            val concurrency = parseConcurrency(task.configJson)
+            val concurrency = if (studio) 1 else parseConcurrency(task.configJson)
             val semaphore = Semaphore(concurrency)
             val processedCount = AtomicInteger(0)
             val successCount = AtomicInteger(0)
@@ -113,73 +122,81 @@ class BatchTaskWorker(
             val failureCount = AtomicInteger(0)
             val itemDetails = ConcurrentLinkedQueue<String>()
 
-            coroutineScope {
-                val jobs = items.mapIndexed { index, item ->
-                    async(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            if (isStopped) throw CancellationException("Batch worker stopped")
-                            withContext(LogOperation("batch-$taskId-item-${item.itemId}", recordRoutine = index < ROUTINE_DETAIL_SAMPLES)) {
-                                val itemStarted = System.nanoTime()
-                                try {
-                                    appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch item started",
-                                        "task=$taskId\nitem=${item.itemId}\ntype=${task.type}\nuri=${item.songUri}", item.songUri)
-                                    taskRepository.markItemRunning(item.itemId)
-                                    val result = processor.process(task, item) { progress ->
-                                        taskRepository.updateItemProgress(item.itemId, progress)
-                                    }
-                                    if (result.updatedFilePath != null && result.updatedFileName != null) {
-                                        taskRepository.updateItemFileInfo(
-                                            itemId = item.itemId,
-                                            filePath = result.updatedFilePath,
-                                            fileName = result.updatedFileName
-                                        )
-                                    }
-                                    taskRepository.markItemSucceeded(item.itemId, result.resultJson)
-                                    successCount.incrementAndGet()
-                                    appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch item succeeded",
-                                        "task=$taskId\nitem=${item.itemId}\nuri=${item.songUri}\n" +
-                                            "elapsedMs=${(System.nanoTime() - itemStarted) / 1_000_000}\noutput=${result.updatedFilePath}", item.songUri)
-                                } catch (e: BatchTaskSkippedException) {
-                                    appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch item skipped",
-                                        "task=$taskId\nitem=${item.itemId}\nuri=${item.songUri}\nreason=${e.message}", item.songUri)
-                                    taskRepository.markItemSkipped(item.itemId, e.message)
-                                    skippedCount.incrementAndGet()
-                                    if (itemDetails.size < BatchTaskLogFormatter.MAX_ITEM_DETAILS) itemDetails.add("SKIPPED item=${item.itemId}: ${e.message ?: "No reason"}")
-                                } catch (e: Exception) {
-                                    if (e is kotlinx.coroutines.CancellationException) throw e
-                                    appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch item failed",
-                                        "task=$taskId\nitem=${item.itemId}\ntype=${task.type}\nuri=${item.songUri}\n" +
-                                            "elapsedMs=${(System.nanoTime() - itemStarted) / 1_000_000}\n${e.stackTraceToString()}", item.songUri, AppLogLevel.ERROR)
-                                    taskRepository.markItemFailed(item.itemId, e.message)
-                                    failureCount.incrementAndGet()
-                                    if (itemDetails.size < BatchTaskLogFormatter.MAX_ITEM_DETAILS) itemDetails.add("FAILED item=${item.itemId}: ${e.message ?: e::class.java.simpleName}")
-                                } finally {
-                                    val current = processedCount.incrementAndGet()
-                                    if (current % LOG_PROGRESS_INTERVAL == 0 || current == itemTotal) {
-                                        withContext(LogOperation("batch-$taskId")) {
-                                            appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch task progress",
-                                                "task=$taskId\nprocessed=$current/$itemTotal\nsuccess=${successCount.get()}\n" +
-                                                    "skipped=${skippedCount.get()}\nfailed=${failureCount.get()}\n" +
-                                                    "routineDetailSamples=$ROUTINE_DETAIL_SAMPLES; warnings and errors are not sampled",
-                                                taskId, AppLogLevel.INFO)
-                                        }
-                                    }
-                                    taskRepository.updateProgressFromItems(taskId, item.fileName)
+            // Bound the number of suspended workers even for multi-thousand track selections.
+            val completedBefore = (total - itemTotal).coerceAtLeast(0)
+            val chunkSize = if (studio) 1 else concurrency * 8
+            for ((chunkIndex, chunk) in items.chunked(chunkSize).withIndex()) {
+                if (!ownsQueue()) return Result.success()
+                coroutineScope {
+                    val jobs = chunk.mapIndexed { position, item ->
+                        val index = chunkIndex * chunkSize + position
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                if (isStopped) throw CancellationException("Batch worker stopped")
+                                withContext(LogOperation("batch-$taskId-item-${item.itemId}", recordRoutine = index < ROUTINE_DETAIL_SAMPLES)) {
+                                    val itemStarted = System.nanoTime()
                                     try {
-                                        setForeground(
-                                            createForegroundInfo(title, current, itemTotal)
-                                        )
+                                        appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch item started",
+                                            "task=$taskId\nitem=${item.itemId}\ntype=${task.type}\nuri=${item.songUri}", item.songUri)
+                                        taskRepository.markItemRunning(item.itemId)
+                                        val result = processor.process(task, item) { progress ->
+                                            taskRepository.updateItemProgress(item.itemId, progress)
+                                        }
+                                        if (result.updatedFilePath != null && result.updatedFileName != null) {
+                                            taskRepository.updateItemFileInfo(
+                                                itemId = item.itemId,
+                                                filePath = result.updatedFilePath,
+                                                fileName = result.updatedFileName
+                                            )
+                                        }
+                                        taskRepository.markItemSucceeded(item.itemId, result.resultJson)
+                                        successCount.incrementAndGet()
+                                        appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch item succeeded",
+                                            "task=$taskId\nitem=${item.itemId}\nuri=${item.songUri}\n" +
+                                                "elapsedMs=${(System.nanoTime() - itemStarted) / 1_000_000}\noutput=${result.updatedFilePath}", item.songUri)
+                                    } catch (e: BatchTaskSkippedException) {
+                                        appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch item skipped",
+                                            "task=$taskId\nitem=${item.itemId}\nuri=${item.songUri}\nreason=${e.message}", item.songUri)
+                                        taskRepository.markItemSkipped(item.itemId, e.message)
+                                        skippedCount.incrementAndGet()
+                                        if (itemDetails.size < BatchTaskLogFormatter.MAX_ITEM_DETAILS) itemDetails.add("SKIPPED item=${item.itemId}: ${e.message ?: "No reason"}")
                                     } catch (e: Exception) {
-                                        if (e is CancellationException) throw e
-                                        Log.w(TAG, "Failed to update foreground notification", e)
+                                        if (e is kotlinx.coroutines.CancellationException) throw e
+                                        appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch item failed",
+                                            "task=$taskId\nitem=${item.itemId}\ntype=${task.type}\nuri=${item.songUri}\n" +
+                                                "elapsedMs=${(System.nanoTime() - itemStarted) / 1_000_000}\n${e.stackTraceToString()}", item.songUri, AppLogLevel.ERROR)
+                                        taskRepository.markItemFailed(item.itemId, e.message)
+                                        failureCount.incrementAndGet()
+                                        if (itemDetails.size < BatchTaskLogFormatter.MAX_ITEM_DETAILS) itemDetails.add("FAILED item=${item.itemId}: ${e.message ?: e::class.java.simpleName}")
+                                    } finally {
+                                        val current = processedCount.incrementAndGet()
+                                        if (current % LOG_PROGRESS_INTERVAL == 0 || current == itemTotal) {
+                                            withContext(LogOperation("batch-$taskId")) {
+                                                appLogRepository.recordOperation(AppLogType.BATCH, TAG, "Batch task progress",
+                                                    "task=$taskId\nprocessed=$current/$itemTotal\nsuccess=${successCount.get()}\n" +
+                                                        "skipped=${skippedCount.get()}\nfailed=${failureCount.get()}\n" +
+                                                        "routineDetailSamples=$ROUTINE_DETAIL_SAMPLES; warnings and errors are not sampled",
+                                                    taskId, AppLogLevel.INFO)
+                                            }
+                                        }
+                                        taskRepository.updateProgressFromItems(taskId, item.fileName)
+                                        try {
+                                            setForeground(
+                                                createForegroundInfo(title, completedBefore + current, total)
+                                            )
+                                        } catch (e: Exception) {
+                                            if (e is CancellationException) throw e
+                                            Log.w(TAG, "Failed to update foreground notification", e)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    jobs.awaitAll()
                 }
-                jobs.awaitAll()
             }
+            if (!ownsQueue()) return Result.success()
             taskRepository.markSucceeded(taskId)
             logBatch(
                 level = if (failureCount.get() > 0) AppLogLevel.WARNING else AppLogLevel.INFO,

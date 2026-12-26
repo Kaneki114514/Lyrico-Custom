@@ -12,12 +12,21 @@ import com.lonx.lyrico.domain.lyrics.LyricsProcessor
 import com.lonx.lyrico.domain.song.usecase.SaveAudioTagsResult
 import com.lonx.lyrico.domain.song.usecase.SaveAudioTagsUseCase
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 class LyricsFormatProcessor(
     private val songLibraryRepository: SongLibraryRepository,
     private val saveAudioTagsUseCase: SaveAudioTagsUseCase,
-    private val audioTagRepository: AudioTagRepository
+    private val audioTagRepository: AudioTagRepository,
+    context: android.content.Context? = null,
+    sources: com.lonx.lyrico.plugin.source.SearchSourceProvider? = null,
+    client: okhttp3.OkHttpClient? = null,
 ) : BatchTaskProcessor {
+
+    private val external = context?.let { ExternalStudio(it) }
+    private val studioService = if (context != null && sources != null && client != null)
+        BatchStudio(context, sources, client) else null
 
     override suspend fun process(
         task: BatchTaskEntity,
@@ -31,9 +40,45 @@ class LyricsFormatProcessor(
         val song = songLibraryRepository.getSongByUri(item.songUri)
             ?: throw BatchTaskSkippedException("Song not found")
 
-        val lyrics = audioTagRepository.read(song.uri, AudioTagReadOptions(strict = true, readPictures = false)).lyrics
+        val tags = audioTagRepository.read(song.uri, AudioTagReadOptions(strict = true, readPictures = config.studioMode != "off"))
+        if (config.studioMode == "external") {
+            val io = requireNotNull(external)
+            val studio = requireNotNull(studioService)
+            val input = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                io.load(song.uri, song.fileName, tags.lyrics)
+            }
+            val checkpoint = studio.checkpoint(item, tags.copy(lyrics = input.raw), config)
+            val output = studio.prepare(tags, input.raw.removePrefix("\uFEFF"), config, checkpoint)
+            io.save(item, input, output.xml)
+            checkpoint.clear()
+            return BatchTaskProcessResult()
+        }
+        val lyrics = tags.lyrics
         if (lyrics.isNullOrBlank()) {
-            throw BatchTaskSkippedException("No lyrics")
+            throw BatchTaskSkippedException("缺少主歌词 · 未判定为纯音乐")
+        }
+
+        if (config.studioMode in setOf("quick", "fusion")) {
+            val studio = requireNotNull(studioService)
+            if (tags.customFields.any { com.lonx.lyrico.data.song.tag.isExtraLyric(it.key) && it.value.isNotBlank() })
+                throw BatchTaskSkippedException("其他内嵌歌词 · 请在歌词栏核对")
+            studio.checkEmbedded(song.uri, lyrics)
+            val checkpoint = studio.checkpoint(item, tags, config)
+            val prepared = studio.prepare(tags, lyrics, config, checkpoint)
+            val output = prepared.xml
+            currentCoroutineContext().ensureActive()
+            studio.backup(item, lyrics)
+            val before = audioTagRepository.read(song.uri, AudioTagReadOptions(strict = true, readPictures = false))
+            if (before.lyrics != lyrics || before.title != tags.title || before.artist != tags.artist) {
+                throw BatchTaskSkippedException("处理期间歌曲已变化")
+            }
+            currentCoroutineContext().ensureActive()
+            val write = saveAudioTagsUseCase.patch(item.songUri, AudioTagData(lyrics = output))
+            check(write is SaveAudioTagsResult.Success) { "写入失败" }
+            val checkBack = audioTagRepository.read(song.uri, AudioTagReadOptions(strict = true, readPictures = false))
+            check(checkBack.lyrics == output) { "回读不一致，已保留原歌词备份" }
+            checkpoint.clear()
+            return BatchTaskProcessResult(resultJson = prepared.notice)
         }
 
         val columnEdit = if (config.legacyColumnEdits.isEmpty()) null else {

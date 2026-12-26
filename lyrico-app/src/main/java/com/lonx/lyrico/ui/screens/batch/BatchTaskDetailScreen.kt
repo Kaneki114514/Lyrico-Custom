@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import com.lonx.lyrico.R
+import com.lonx.lyrico.data.batch.isStudioTask
 import com.lonx.lyrico.data.settings.UiEngine
 import com.lonx.lyrico.ui.components.bar.rememberPageScrollBehavior
 import com.lonx.lyrico.ui.components.scaffold.PageScaffold
@@ -54,7 +55,10 @@ fun BatchTaskDetailScreen(
             )
         }
     ) { paddingValues ->
-        BatchTaskDetailContent(
+        if (currentTask != null && currentTask.isStudioTask()) {
+            StudioTaskPanel(currentTask, items, paddingValues, viewModel::pauseStudio, viewModel::resumeStudio,
+                { navigator.navigate(EditMetadataDestination(it)) }, viewModel.error)
+        } else BatchTaskDetailContent(
             salt = salt,
             task = currentTask,
             items = items,

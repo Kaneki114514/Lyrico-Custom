@@ -81,6 +81,17 @@ class AudioTagRepositoryImpl(
                     ?: throw IllegalStateException("Unable to open writable descriptor")
                 writable.use { descriptor ->
                     stage = "write-tags"
+                    val sync = mutation.syncLyrics
+                    if (sync != null) {
+                        require(mutation.copy(syncLyrics = null).isEmpty()) { "内嵌轨请单独保存" }
+                        sync.save(descriptor.fileDescriptor)
+                        return@use
+                    }
+                    if ("LYRICS" in mutation.updates) {
+                        val current = read(uri, AudioTagReadOptions(strict = true, readPictures = false))
+                        if (current.fileName.orEmpty().substringAfterLast('.').lowercase() in setOf("mp3", "wav", "wave"))
+                            SyncLyrics.checkPlainTracks(descriptor.fileDescriptor, current.lyrics)
+                    }
                     val saved = AudioTagWriter.write(
                         pfd = descriptor,
                         updates = mutation.updates,

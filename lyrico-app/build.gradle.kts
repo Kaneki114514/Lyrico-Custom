@@ -17,16 +17,6 @@ aboutLibraries {
     }
 }
 
-fun gitOutput(vararg args: String): String = providers.exec {
-    workingDir(rootDir)
-    commandLine("git", *args)
-    isIgnoreExitValue = true
-}.standardOutput.asText.get().trim()
-
-val gitVersionCode = gitOutput("rev-list", "--first-parent", "--count", "HEAD").toIntOrNull()
-val gitVersionTag = gitOutput("describe", "--tags", "--first-parent", "--match", "v[0-9]*", "--abbrev=0", "HEAD")
-    .removePrefix("v")
-val gitCommitHash = gitOutput("rev-parse", "--short", "HEAD")
 
 val buildDate: String = LocalDate.now()
     .format(DateTimeFormatter.ofPattern("yyyyMMdd"))
@@ -67,8 +57,9 @@ android {
         minSdk = 28
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = gitVersionCode ?: 1
-        versionName = "${gitVersionTag.ifEmpty { "1.0.0" }}-${gitCommitHash.ifEmpty { "unknown" }}"
+        // Official v1.8.0 has 681 first-parent commits. Keep upgrades stable in shallow checkouts.
+        versionCode = 682
+        versionName = "1.8.0-V39"
 
         externalNativeBuild {
             cmake {
@@ -84,6 +75,8 @@ android {
     packaging {
         resources {
             // OpenCC supplies its own trie; nlp-common's general word-frequency dictionary is unused.
+            merges += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/CONTRIBUTORS*",
+                "META-INF/AUTHORS*", "META-INF/COPYING*", "META-INF/DEPENDENCIES*")
             excludes += "nlp/word_freq_dict.txt"
         }
     }
@@ -110,8 +103,6 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -164,6 +155,8 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 dependencies {
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
+    implementation("org.jsoup:jsoup:1.18.3")
     implementation(libs.vico.compose)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)

@@ -8,6 +8,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.await
 import com.lonx.lyrico.data.batch.BatchTaskRepository
+import com.lonx.lyrico.data.batch.BatchTaskStatus
 import com.lonx.lyrico.data.batch.BatchTaskType
 import com.lonx.lyrico.data.db.dao.SongFileRow
 import kotlinx.coroutines.CancellationException
@@ -46,7 +47,20 @@ class BatchTaskScheduler(
             }
         }
 
-    private suspend fun enqueue(taskId: String) {
+    suspend fun resumeStudio(taskId: String, expected: BatchTaskStatus, ids: List<String>) =
+        schedulingLock.withLock {
+            withContext(NonCancellable) {
+                if (!taskRepository.restartStudio(taskId, expected, ids)) return@withContext
+                try {
+                    enqueue(taskId, ExistingWorkPolicy.APPEND_OR_REPLACE)
+                } catch (e: Exception) {
+                    taskRepository.markFailed(taskId, e.message)
+                    throw e
+                }
+            }
+        }
+
+    private suspend fun enqueue(taskId: String, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
         val request = OneTimeWorkRequestBuilder<BatchTaskWorker>()
             .setInputData(
                 Data.Builder()
@@ -61,7 +75,7 @@ class BatchTaskScheduler(
 
         WorkManager.getInstance(context).enqueueUniqueWork(
             "batch_task_$taskId",
-            ExistingWorkPolicy.KEEP,
+            policy,
             request
         ).await()
     }

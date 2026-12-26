@@ -1,6 +1,7 @@
 package com.lonx.lyrico.ui.screens.edit
 
 import android.app.RecoverableSecurityException
+import com.lonx.lyrico.data.song.tag.SyncLyrics
 import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
@@ -88,6 +89,7 @@ data class EditMetadataUiState(
 
     val replayGainCalculateProgress: Float? = null,
     val isEditing: Boolean = false,
+    val syncLyrics: SyncLyrics? = null,
     val fileName: String? = null,
     /**
      * 编辑态封面（只要不为 null，就代表用户替换过封面）
@@ -131,7 +133,7 @@ class EditMetadataViewModel(
 ) : ViewModel() {
 
     private val TAG = "EditMetadataVM"
-    private val lyricRenderConfig = settingsRepository.lyricRenderConfigFlow.stateIn(
+    internal val lyricRenderConfig = settingsRepository.lyricRenderConfigFlow.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
         null
@@ -200,7 +202,17 @@ class EditMetadataViewModel(
                 initialValue = emptyList(),
             )
 
-    fun readMetadata(uriString: String) {
+    fun updateSyncLyrics(index: Int, value: String) {
+        _uiState.update { state ->
+            val sync = state.syncLyrics ?: return@update state
+            if (state.isSaving || index !in sync.draft.indices) return@update state
+            state.copy(isEditing = true, syncLyrics = sync.copy(
+                draft = sync.draft.toMutableList().apply { set(index, value) }
+            ))
+        }
+    }
+
+    fun readMetadata(uriString: String, appContext: Context? = null) {
         if (currentSongUri != uriString) pendingWritePermissionUri = null
         val changedSong = currentSongUri != uriString
         val hadLoadedSong = !changedSong && loadedSongUri == uriString
@@ -218,6 +230,14 @@ class EditMetadataViewModel(
             try {
                 val song = songLibraryRepository.getSongByUri(uriString)
                 val audioTagData = readAudioTagsUseCase(uriString)
+                val sync = withContext(Dispatchers.IO) {
+                    try { appContext?.let { SyncLyrics.read(it, uriString, audioTagData.lyrics) } }
+                    catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Log.w(TAG, "Cannot inspect SYLT", e)
+                        null
+                    }
+                }
                 currentCoroutineContext().ensureActive()
                 if (!pictures.isCurrent(ticket)) return@launch
                 currentSong = song
@@ -230,6 +250,7 @@ class EditMetadataViewModel(
                     val keepDraft = hadLoadedSong && state.isEditing && state.songInfo?.uriString == uriString
                     state.copy(
                         isEditing = keepDraft,
+                        syncLyrics = if (keepDraft) state.syncLyrics else sync,
                         songInfo = SongInfo(
                             uriString = uriString,
                             tagData = audioTagData
@@ -466,9 +487,15 @@ class EditMetadataViewModel(
                 val audioTagData = editingTagData.preserveHiddenEditFields(
                     original = original,
                     visibleFieldCodes = editFieldConfigRepository.configFlow.first()
-                        .visibleFieldCodesForScene(EditFieldScene.SingleEdit),
+                        .visibleFieldCodesForScene(EditFieldScene.SingleEdit) + original.customFields
+                            .filter { com.lonx.lyrico.data.song.tag.isExtraLyric(it.key) }
+                            .map { com.lonx.lyrico.data.editfield.EditFieldRegistry.customTagCode(it.key.uppercase()) },
                 )
-                val saveResult = saveAudioTagsUseCase.saveEdits(uriString, original, audioTagData)
+                val embedded = state.syncLyrics
+                val saveResult = if (embedded?.changed == true) {
+                    require(original == audioTagData) { "内嵌轨请与标签分开保存" }
+                    saveAudioTagsUseCase(uriString, com.lonx.lyrico.data.song.tag.AudioTagMutation(syncLyrics = embedded), true)
+                } else saveAudioTagsUseCase.saveEdits(uriString, original, audioTagData)
                 if (!pictures.isCurrent(ticket)) return@launch
                 when (saveResult) {
                     is SaveAudioTagsResult.Success -> {
@@ -484,6 +511,7 @@ class EditMetadataViewModel(
                                 isEditing = false,
                                 songInfo = SongInfo(uriString, savedTagData),
                                 originalTagData = savedTagData,
+                                syncLyrics = state.syncLyrics?.saved(),
                                 editingTagData = savedTagData,
                                 originalCover = savedDisplayCover,
                                 coverUri = savedDisplayCover,

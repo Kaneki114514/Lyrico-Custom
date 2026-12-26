@@ -12,5 +12,6 @@ enum class BatchTaskStatus(
     SUCCEEDED(R.string.batch_task_status_succeeded),
     FAILED(R.string.batch_task_status_failed),
     SKIPPED(R.string.batch_task_status_skipped),
-    CANCELLED(R.string.batch_task_status_cancelled)
+    CANCELLED(R.string.batch_task_status_cancelled),
+    PAUSED(R.string.batch_task_status_paused)
 }

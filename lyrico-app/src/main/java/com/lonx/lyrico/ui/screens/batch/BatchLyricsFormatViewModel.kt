@@ -27,6 +27,7 @@ data class LyricsSongDraft(
 )
 
 data class BatchLyricsFormatUiState(
+    val studioMode: String = "off",
     val operation: LyricsOperation = LyricsOperation.CONVERT,
     val isRunning: Boolean = false,
     val concurrency: Int = 3,
@@ -53,7 +54,8 @@ class BatchLyricsFormatViewModel(
     private val songLibraryRepository: SongLibraryRepository,
     private val batchTaskRepository: BatchTaskRepository,
     private val batchTaskScheduler: BatchTaskScheduler,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val appContext: android.content.Context? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BatchLyricsFormatUiState())
@@ -92,8 +94,10 @@ class BatchLyricsFormatViewModel(
                 val config = task.configJson?.let { raw -> runCatching { Json.decodeFromString<LyricsFormatConfig>(raw) }.getOrNull() }
                 _uiState.update {
                     it.copy(
+                        studioMode = config?.studioMode ?: it.studioMode,
                         operation = config?.operation ?: it.operation,
-                        targetFormat = config?.targetFormat ?: it.targetFormat,
+                        targetFormat = if (config != null && config.studioMode != "off") LyricsFormat.TTML
+                            else config?.targetFormat ?: it.targetFormat,
                         twoColumnMapping = config?.twoColumnMapping ?: it.twoColumnMapping,
                         threeColumnMapping = config?.threeColumnMapping ?: it.threeColumnMapping,
                         progress = task.current to task.total,
@@ -107,7 +111,7 @@ class BatchLyricsFormatViewModel(
                 }
                 if (task.status == BatchTaskStatus.SUCCEEDED ||
                     task.status == BatchTaskStatus.FAILED ||
-                    task.status == BatchTaskStatus.CANCELLED
+                    task.status == BatchTaskStatus.PAUSED || task.status == BatchTaskStatus.CANCELLED
                 ) {
                     val duration = if (task.startedAt != null && task.finishedAt != null) {
                         task.finishedAt - task.startedAt
@@ -125,7 +129,7 @@ class BatchLyricsFormatViewModel(
 
     fun openConfig(initialConcurrency: Int, operation: LyricsOperation = LyricsOperation.CONVERT) {
         _uiState.update {
-            it.copy(concurrency = initialConcurrency.coerceIn(1, 5), operation = operation,
+            it.copy(studioMode = "off", concurrency = initialConcurrency.coerceIn(1, 5), operation = operation,
                 targetFormat = LyricsFormat.PLAIN_LRC, formatLineOrder = false,
                 removeEmptyLines = operation == LyricsOperation.REMOVE_EMPTY,
                 removeTagLines = operation == LyricsOperation.REMOVE_TAGS,
@@ -143,6 +147,10 @@ class BatchLyricsFormatViewModel(
         _uiState.update { it.copy(concurrency = count.coerceIn(1, 5)) }
     }
 
+    fun setStudioMode(mode: String) {
+        _uiState.update { it.copy(studioMode = mode) }
+    }
+
     fun setTargetFormat(targetFormat: LyricsFormat?) {
         _uiState.update { it.copy(targetFormat = targetFormat) }
     }
@@ -155,7 +163,7 @@ class BatchLyricsFormatViewModel(
         val uris = selectedUris.toList()
         if (uris.isEmpty()) return
 
-        val concurrency = state.concurrency
+        val concurrency = if (state.studioMode == "off") state.concurrency else 1
         val options = LyricsProcessingOptions(
             targetFormat = if (state.operation == LyricsOperation.CONVERT) state.targetFormat else null,
             formatLineOrder = state.operation == LyricsOperation.SORT || state.formatLineOrder,
@@ -165,7 +173,7 @@ class BatchLyricsFormatViewModel(
             twoColumnMapping = state.twoColumnMapping,
             threeColumnMapping = state.threeColumnMapping
         )
-        if (!options.hasOperation()) return
+        if (state.studioMode == "off" && !options.hasOperation()) return
 
         _uiState.update {
             it.copy(
@@ -191,7 +199,7 @@ class BatchLyricsFormatViewModel(
             val configJson = Json.encodeToString(
                 LyricsFormatConfig.serializer(),
                 LyricsFormatConfig(
-                    targetFormat = options.targetFormat,
+                    targetFormat = if (state.studioMode == "off") options.targetFormat else LyricsFormat.TTML,
                     concurrency = concurrency,
                     formatLineOrder = options.formatLineOrder,
                     removeTagLines = options.removeTagLines,
@@ -199,6 +207,10 @@ class BatchLyricsFormatViewModel(
                     removeEmptyLines = options.removeEmptyLines,
                     twoColumnMapping = options.twoColumnMapping,
                     threeColumnMapping = options.threeColumnMapping,
+                    studioOrder = if (state.studioMode == "fusion" && appContext != null)
+                        com.lonx.lyrico.data.lyrics.FusionOrder(appContext).snapshot() else emptyMap(),
+                    studioMode = state.studioMode,
+                    lyricRenderConfig = if (state.studioMode == "fusion") settingsRepository.getLyricRenderConfig() else null,
                     operation = state.operation
                 )
             )

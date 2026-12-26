@@ -6,9 +6,10 @@ import com.lonx.audiotag.model.AudioPicture
 data class AudioTagMutation(
     val updates: Map<String, String> = emptyMap(),
     val rating: Int? = null,
-    val pictureUpdate: PictureUpdate = PictureUpdate.Unchanged
+    val pictureUpdate: PictureUpdate = PictureUpdate.Unchanged,
+    val syncLyrics: SyncLyrics? = null,
 ) {
-    fun isEmpty(): Boolean = updates.isEmpty() && rating == null && pictureUpdate == PictureUpdate.Unchanged
+    fun isEmpty(): Boolean = syncLyrics == null && updates.isEmpty() && rating == null && pictureUpdate == PictureUpdate.Unchanged
 }
 
 sealed interface PictureUpdate {
