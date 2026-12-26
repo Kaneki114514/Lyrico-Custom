@@ -1,13 +1,14 @@
 package com.lonx.lyrico.ui.screens.edit
 
 import com.lonx.audiotag.model.AudioPicture
+import com.lonx.audiotag.model.AudioPictureSupport
 import com.lonx.audiotag.model.AudioPictureType
 import com.lonx.audiotag.model.AudioTagData
 import com.lonx.audiotag.model.frontCoverOrFallback
 import com.lonx.audiotag.model.pictureOfType
 import com.lonx.lyrico.data.artwork.ArtworkFiles
+import com.lonx.lyrico.data.db.dao.SongListRow
 import okhttp3.OkHttpClient
-import com.lonx.lyrico.data.db.entity.SongEntity
 import com.lonx.lyrico.data.log.AppLogRepository
 import com.lonx.lyrico.data.settings.ArtistSplitConfig
 import com.lonx.lyrico.data.settings.SettingsRepository
@@ -264,17 +265,62 @@ class EditPicturesControllerTest {
         }
     }
 
+    @Test
+    fun `replace remove and undo a lone untyped cover in MP4 and ID3`() = runBlocking {
+        for (support in listOf(AudioPictureSupport.CoverOnly, AudioPictureSupport.Typed)) {
+            checkUntypedCover(support)
+        }
+    }
+
+    private fun checkUntypedCover(support: AudioPictureSupport) {
+        Fixture().use { fixture ->
+            val untyped = picture(4, AudioPictureType.Other)
+            val original = AudioTagData(pictures = listOf(untyped), pictureSupport = support)
+            fixture.state.update { it.copy(originalTagData = original, editingTagData = original, originalCover = untyped.data) }
+            val replacement = picture(5)
+            fixture.editor.importCover("local") { replacement }
+            assertEquals(listOf(replacement), fixture.state.value.editingTagData!!.pictures)
+            fixture.editor.revertCover()
+            assertEquals(listOf(untyped), fixture.state.value.editingTagData!!.pictures)
+            fixture.editor.restoreCoverSnapshot("local", replacement, listOf(replacement), null)
+            assertEquals(listOf(replacement), fixture.state.value.editingTagData!!.pictures)
+            fixture.editor.revertCover()
+            fixture.editor.removeFrontCover()
+            assertTrue(fixture.state.value.editingTagData!!.pictures.isEmpty())
+            assertNull(fixture.state.value.picture)
+        }
+    }
+
+    @Test
+    fun `removing then replacing a cover keeps the independent Other picture`() {
+        Fixture().use { fixture ->
+            val other = picture(4, AudioPictureType.Other)
+            val original = AudioTagData(
+                pictures = listOf(fixture.cover, other),
+                pictureSupport = AudioPictureSupport.Typed
+            )
+            fixture.state.update { it.copy(originalTagData = original, editingTagData = original) }
+            fixture.editor.removeFrontCover()
+            val replacement = picture(5)
+            fixture.editor.importCover("local") { replacement }
+            assertEquals(listOf(replacement, other), fixture.state.value.editingTagData!!.pictures)
+        }
+    }
+
     private class Fixture : AutoCloseable {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val cover = picture(1)
         val artist = picture(2, AudioPictureType.Artist, "A")
-        private val initial = AudioTagData(title = "Title", album = "Album", artist = "A/B", pictures = listOf(cover, artist))
+        private val initial = AudioTagData(
+            title = "Title", album = "Album", artist = "A/B", pictures = listOf(cover, artist),
+            pictureSupport = AudioPictureSupport.Typed
+        )
         val state = MutableStateFlow(EditMetadataUiState(songInfo = SongInfo("song-a", initial),
             editingTagData = initial, originalTagData = initial, coverUri = cover.data, originalCover = cover.data,
             picture = cover, fileName = "a.live"))
         var uri: String? = "song-a"
         val errors = mutableListOf<Throwable>()
-        var albumSongs = emptyList<SongEntity>()
+        var albumSongs = emptyList<SongListRow>()
         var readTags: suspend (String) -> AudioTagData = { error("Unexpected tag read: $it") }
         private val settings = proxy<SettingsRepository> { name, _ ->
             when (name) { "getSeparator" -> flowOf("/"); else -> error("Unexpected settings call: $name") }
@@ -284,11 +330,12 @@ class EditPicturesControllerTest {
         }
         private val tags = object : AudioTagRepository {
             override suspend fun read(uri: String, options: AudioTagReadOptions): AudioTagData = readTags(uri)
-            override suspend fun overwrite(uri: String, mutation: AudioTagMutation): AudioTagWriteResult = error("No tag writes")
-            override suspend fun patch(uri: String, mutation: AudioTagMutation): AudioTagWriteResult = error("No tag writes")
+            override suspend fun write(
+                uri: String, mutation: AudioTagMutation, readBackPictures: Boolean
+            ): AudioTagWriteResult = error("No tag writes")
         }
         val editor = EditPicturesController(scope, state, { uri }, { ArtistSplitConfig() }, settings, library,
-            ReadAudioTagsUseCase(tags, settings), proxy<AppLogRepository> { name, _ -> error("Unexpected log call: $name") },
+            ReadAudioTagsUseCase(tags), proxy<AppLogRepository> { name, _ -> error("Unexpected log call: $name") },
             recordFailure = { _, _, _ -> error("Unexpected read failure") },
             artworkFiles = ArtworkFiles(OkHttpClient()),
             recordException = { _, _, error -> errors += error }, ioDispatcher = Dispatchers.Unconfined)
@@ -310,8 +357,14 @@ class EditPicturesControllerTest {
         fun picture(value: Int, type: AudioPictureType = AudioPictureType.FrontCover, description: String = "") =
             AudioPicture(byteArrayOf(value.toByte()), "image/jpeg", description, type.tagLibName)
 
-        fun song(uri: String) = SongEntity(uri = uri, folderId = 1, mediaId = 0,
-            filePath = "/$uri", fileName = "$uri.flac", title = uri, artist = "A/B", album = "Album")
+        fun song(uri: String) = SongListRow(
+            id = 1, folderId = 1, mediaId = 0, source = "MEDIA_STORE", uri = uri,
+            filePath = "/$uri", fileName = "$uri.flac", fileSize = 0, fileExtension = "FLAC",
+            title = uri, artist = "A/B", albumArtist = null, album = "Album",
+            discNumber = null, trackerNumber = null, genre = null, date = null,
+            durationMilliseconds = 0, bitrate = 0, sampleRate = 0, channels = 0,
+            fileLastModified = 0, fileAdded = 0, titleGroupKey = "#", artistGroupKey = "#", albumGroupKey = "#"
+        )
 
         inline fun <reified T> proxy(crossinline invoke: (String, Array<out Any?>) -> Any?): T =
             Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, arguments ->

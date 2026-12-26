@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+private const val PROGRESS_INTERVAL_NS = 50_000_000L
+
 data class LibraryScanState(
     val isScanning: Boolean = false,
     val progress: LibraryScanProgress? = null,
@@ -23,15 +25,18 @@ data class LibraryScanState(
     val queuedFolderIds: Set<Long> = emptySet(),
     val queuedScanCount: Int = 0,
     val error: String? = null
-)
+) {
+    val isBusy: Boolean get() = isScanning || queuedScanCount > 0
+}
 
 interface LibraryScanManager {
     val state: StateFlow<LibraryScanState>
 
+    /** 返回的任务在本轮队列处理完毕或取消后结束，包括成功回调。 */
     fun scanAll(
         fullRescan: Boolean = false,
         onSuccess: (suspend () -> Unit)? = null
-    )
+    ): Job
     fun scanFolders(folderIds: Set<Long>, fullRescan: Boolean = false)
     fun addFolderAndScan(path: String, treeUri: String)
     suspend fun clearLibrary(): Boolean
@@ -55,8 +60,8 @@ class LibraryScanManagerImpl(
     override fun scanAll(
         fullRescan: Boolean,
         onSuccess: (suspend () -> Unit)?
-    ) {
-        requestScan(
+    ): Job {
+        return requestScan(
             ScanRequest(
                 fullRescan = fullRescan,
                 folderIds = null,
@@ -106,25 +111,25 @@ class LibraryScanManagerImpl(
         }
     }
 
-    private fun requestScan(request: ScanRequest) {
+    private fun requestScan(request: ScanRequest): Job {
         val generation = synchronized(queueLock) { requestGeneration }
-        appScope.launch {
-            requestMutex.withLock {
-                if (generation == synchronized(queueLock) { requestGeneration }) enqueueScan(request)
+        return appScope.launch {
+            val worker = requestMutex.withLock {
+                if (generation != synchronized(queueLock) { requestGeneration }) return@launch
+                enqueueScan(request)
             }
+            // 等待期间释放请求锁，允许其他目录入队和清空曲库取消扫描。
+            worker.join()
         }
     }
 
-    private fun enqueueScan(request: ScanRequest) {
+    private fun enqueueScan(request: ScanRequest): Job {
         AppLog.record(AppLogType.APP, "LibraryScanQueue", "Scan requested",
             "roots=${request.folderIds}\nfullRescan=${request.fullRescan}\ncurrentlyScanning=${state.value.isScanning}")
-        synchronized(queueLock) {
+        return synchronized(queueLock) {
             mergePendingRequest(request)
             updateQueuedState()
-
-            if (scanJob?.isActive != true) {
-                scanJob = appScope.launch { processQueue() }
-            }
+            scanJob?.takeIf { it.isActive } ?: appScope.launch { processQueue() }.also { scanJob = it }
         }
     }
 
@@ -174,17 +179,18 @@ class LibraryScanManagerImpl(
                 }
             } ?: break
 
-            updateQueuedState()
             _state.update {
                 it.copy(
                     isScanning = true,
-                    progress = null,
+                    progress = LibraryScanProgress(LibraryScanStage.LISTING_FILES),
                     scanningFolderIds = request.folderIds.orEmpty(),
                     error = null
                 )
             }
 
+            updateQueuedState()
             try {
+                var lastUpdate = 0L
                 val result = libraryScanRepository.synchronize(
                     request = LibraryScanRequest(
                         fullRescan = request.fullRescan,
@@ -192,7 +198,14 @@ class LibraryScanManagerImpl(
                         ignoreShortAudio = settingsRepository.ignoreShortAudio.first()
                     ),
                     onProgress = { progress ->
-                        _state.update { it.copy(progress = progress) }
+                        val now = System.nanoTime()
+                        if (progress.stage != LibraryScanStage.READING_METADATA ||
+                            progress.current == 0 || progress.current == progress.total ||
+                            now - lastUpdate >= PROGRESS_INTERVAL_NS
+                        ) {
+                            lastUpdate = now
+                            _state.update { it.copy(progress = progress) }
+                        }
                     }
                 )
                 if (result.failures.isEmpty()) {

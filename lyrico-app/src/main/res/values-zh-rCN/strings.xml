@@ -25,7 +25,6 @@
     <string name="network_custom">自定义</string>
     <string name="network_custom_seconds">自定义（%1$d 秒）</string>
     <string name="network_timeout_hint">1–120 秒</string>
-    <string name="network_restart_required">重启应用后生效</string>
     <string name="app_language">应用语言</string>
     <string name="language_system">跟随系统</string>
     <string name="search_settings">搜索设置</string>
@@ -80,7 +79,10 @@
     <string name="theme_mode">主题模式</string>
 
     <string name="lyric_index_title">歌词索引</string>
-    <string name="lyric_index_summary">用于本地歌词搜索，开启后需重新扫描已有歌曲</string>
+    <string name="lyric_index_summary">开启后自动在后台建立本地歌词索引</string>
+    <string name="lyric_index_progress">正在整理歌词 %1$d / %2$d</string>
+    <string name="lyric_index_paused">正在更新音乐库，已暂停整理歌词</string>
+    <string name="lyric_index_failed">歌词索引未完成，部分结果可能缺失</string>
     <!-- 扫描 -->
     <string name="folder_manager">音频文件夹</string>
     <string name="all_files_access_title">所有文件访问权限</string>
@@ -151,9 +153,6 @@
     <string name="settings_replay_gain_peak_mode">回放增益峰值类型</string>
     <string name="replay_gain_peak_mode_sample">采样峰值</string>
     <string name="replay_gain_peak_mode_true">真实峰值</string>
-    <string name="replay_gain_target_preset_ebu">-23 LUFS（EBU R128）</string>
-    <string name="replay_gain_target_preset_default">-18 LUFS（默认）</string>
-    <string name="replay_gain_target_preset_streaming">-14 LUFS（流媒体常用）</string>
     <string name="replay_gain_target_preset_custom">自定义</string>
     <string name="replay_gain_target_custom_hint">自定义（LUFS）</string>
     <string name="replay_gain_target_invalid">请输入 -60 到 0 之间的数值</string>
@@ -190,6 +189,7 @@
     <string name="update_already_latest">已经是最新版本</string>
 
     <string name="update_api_error">API 错误：%1$d</string>
+    <string name="update_direct_unavailable">无法直连，请检查网络和 VPN 是否允许应用绕过</string>
     <string name="update_network_error">网络错误，请检查连接</string>
     <string name="update_parse_error">解析更新信息失败</string>
     <string name="update_timeout">检查更新超时</string>
@@ -236,7 +236,8 @@
     <string name="action_add_folder">添加文件夹</string>
     <string name="action_refresh_folder">刷新文件夹</string>
     <string name="scan_progress_listing">正在扫描文件夹…</string>
-    <string name="scan_progress_reading">正在读取标签 %1$d / %2$d</string>
+    <string name="scan_progress_reading">正在读取标签</string>
+    <string name="scan_progress_read_complete">已处理 %1$d / %2$d 个文件</string>
     <string name="scan_progress_writing">正在更新音乐库…</string>
     <string name="scan_progress_finished">扫描完成</string>
     <string name="cd_search">搜索</string>
@@ -505,7 +506,7 @@
     <string name="release_to_refresh">松开刷新</string>
     <string name="refresh">刷新</string>
     <string name="refreshing">正在刷新</string>
-    <string name="refresh_success">刷新成功</string>
+    <string name="refresh_complete">刷新完成</string>
     <string name="lyrics_empty">无歌词</string>
     <string name="lyrics_source_empty">没有已启用的插件同时支持歌曲搜索和歌词获取</string>
     <string name="cover_source_empty">没有启用任何封面源</string>
@@ -661,6 +662,38 @@
     <string name="batch_task_detail_title">任务详情</string>
     <string name="batch_task_detail_progress">进度：%1$d / %2$d</string>
     <string name="batch_task_detail_no_records">无记录</string>
+    <string name="batch_skip_unrecorded">未记录跳过原因</string>
+    <string name="batch_skip_no_config">缺少任务配置</string>
+    <string name="batch_skip_song_not_found">曲库中找不到这首歌</string>
+    <string name="batch_skip_same_name">文件名没有变化</string>
+    <string name="batch_skip_gain_exists">已有回放增益信息</string>
+    <string name="batch_skip_no_changes">标签无需更新</string>
+    <string name="batch_skip_no_fields">没有需要处理的字段</string>
+    <string name="batch_skip_no_metadata_source">所选标签源均不可用</string>
+    <string name="batch_skip_no_match">未找到匹配的歌曲</string>
+    <string name="batch_skip_no_match_detail">缺少匹配详情</string>
+    <string name="batch_skip_no_lyrics">没有内嵌歌词</string>
+    <string name="batch_skip_no_cover">没有内嵌封面</string>
+    <string name="batch_skip_lyrics_exist">已有歌词</string>
+    <string name="batch_skip_cover_exists">已有封面</string>
+    <string name="batch_skip_lyrics_disabled">未开启歌词匹配</string>
+    <string name="batch_skip_cover_disabled">未开启封面匹配</string>
+    <string name="batch_skip_no_lyrics_source">未启用歌词源</string>
+    <string name="batch_skip_no_cover_source">未启用封面源</string>
+    <string name="batch_skip_no_lyrics_match">未找到匹配度足够高的歌词</string>
+    <string name="batch_skip_no_cover_match">未找到匹配度足够高的封面</string>
+    <string name="batch_skip_empty_lyrics">匹配到的歌词为空</string>
+    <string name="batch_skip_empty_output">处理后歌词为空，已保留原文</string>
+    <string name="batch_skip_no_rule_match">没有歌词行匹配过滤规则</string>
+    <string name="batch_skip_no_empty_lines">没有可移除的空行</string>
+    <string name="batch_skip_lyrics_unchanged">处理后歌词没有变化</string>
+    <string name="batch_skip_lyrics_changed">任务创建后歌词已被修改</string>
+    <string name="batch_skip_no_mapping">未设置这首歌的歌词列映射</string>
+    <string name="batch_skip_same_format">歌词已是目标格式</string>
+    <string name="batch_skip_no_original">未找到原文歌词</string>
+    <string name="batch_skip_unknown_format">无法识别歌词格式</string>
+    <string name="batch_skip_no_word_timing">原歌词缺少目标格式所需的逐字时间戳</string>
+    <string name="batch_skip_low_score">匹配分数低于要求</string>
 
     <string name="extra_write_mode_disabled">禁用</string>
     <string name="extra_write_mode_supplement">补充</string>

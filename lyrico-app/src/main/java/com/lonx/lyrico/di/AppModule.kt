@@ -19,11 +19,10 @@ import com.lonx.lyrico.data.editfield.CustomTagKeyRepository
 import com.lonx.lyrico.data.editfield.EditFieldConfigRepository
 import com.lonx.lyrico.data.log.AppLogRepository
 import com.lonx.lyrico.data.log.AppLogRepositoryImpl
+import com.lonx.lyrico.data.network.NetworkCallFactory
 import com.lonx.lyrico.data.network.NetworkLoggingInterceptor
-import com.lonx.lyrico.data.network.applyNetworkSettings
 import com.lonx.lyrico.data.plugin.SourcePluginRepository
 import com.lonx.lyrico.data.plugin.SourcePluginRepositoryImpl
-import com.lonx.lyrico.data.settings.NetworkSettings
 import com.lonx.lyrico.data.settings.SettingsRepository
 import com.lonx.lyrico.data.settings.SettingsRepositoryImpl
 import com.lonx.lyrico.data.song.file.AudioFileAccess
@@ -42,16 +41,15 @@ import com.lonx.lyrico.data.song.scan.LibraryScanManagerImpl
 import com.lonx.lyrico.data.song.scan.LibraryScanRepository
 import com.lonx.lyrico.data.song.scan.LibraryScanRepositoryImpl
 import com.lonx.lyrico.data.song.scan.MediaScanner
+import com.lonx.lyrico.data.song.search.LyricIndexManager
 import com.lonx.lyrico.data.song.search.SongSearchRepository
 import com.lonx.lyrico.data.song.search.SongSearchRepositoryImpl
-import com.lonx.lyrico.data.song.tag.AudioTagMutationResolver
 import com.lonx.lyrico.data.song.tag.AudioTagRepository
 import com.lonx.lyrico.data.song.tag.AudioTagRepositoryImpl
 import com.lonx.lyrico.data.song.tag.DefaultImageBytesFetcher
 import com.lonx.lyrico.data.song.tag.ImageBytesFetcher
 import com.lonx.lyrico.data.song.tag.ImageMimeTypeDetector
 import com.lonx.lyrico.data.song.tag.PictureMutationResolver
-import com.lonx.lyrico.data.song.tag.TagMapBuilder
 import com.lonx.lyrico.data.update.UpdateRepository
 import com.lonx.lyrico.data.update.UpdateRepositoryImpl
 import com.lonx.lyrico.diagnostics.ProblemReproductionRecorder
@@ -60,6 +58,7 @@ import com.lonx.lyrico.domain.song.usecase.ReadAudioTagsUseCase
 import com.lonx.lyrico.domain.song.usecase.RenameSongUseCase
 import com.lonx.lyrico.domain.song.usecase.SaveAudioTagsUseCase
 import com.lonx.lyrico.platform.audio.ReplayGainScanner
+import com.lonx.lyrico.platform.network.AndroidDirectNetworks
 import com.lonx.lyrico.platform.player.ExternalPlayerLauncher
 import com.lonx.lyrico.plugin.distribution.PluginCatalogRepository
 import com.lonx.lyrico.plugin.distribution.PluginDistributionClient
@@ -124,15 +123,16 @@ import com.lonx.lyrico.worker.processor.ReplayGainProcessor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
+import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
+import org.koin.dsl.bind
 import org.koin.dsl.module
+import org.koin.dsl.onClose
 import java.util.concurrent.TimeUnit
 
 
@@ -146,24 +146,24 @@ val appModule = module {
             encodeDefaults = true
         }
     }
-    // OkHttpClient
-    single<NetworkSettings> { runBlocking { get<SettingsRepository>().networkSettings.first() } }
     single {
         val cacheDir = CacheDirectories.directory(androidContext().cacheDir, CacheCategory.NETWORK)
-        val cache = Cache(cacheDir, 15 * 1024 * 1024) // 15 MiB
-
-        OkHttpClient.Builder()
-            .applyNetworkSettings(get())
+        Cache(cacheDir, 15 * 1024 * 1024) // 15 MiB
+    }
+    single { AndroidDirectNetworks(androidContext()) } onClose { it?.close() }
+    single {
+        val base = OkHttpClient.Builder()
             .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES)) // 高并发连接池
             .retryOnConnectionFailure(true)
             .addInterceptor(get<NetworkLoggingInterceptor>())
-            .cache(cache)
+            .cache(get<Cache>())
             .build()
-    }
+        NetworkCallFactory(base, get<SettingsRepository>().networkSettings, get<AndroidDirectNetworks>()::current)
+    } bind Call.Factory::class
     single { SharedSelectionManager() }
     single {
         val context = androidContext()
-        val okHttpClient = get<OkHttpClient>()
+        val calls = get<NetworkCallFactory>()
         PluginLocales.initialize(context)
         ScriptSearchSourceFactory(
             json = get(),
@@ -179,7 +179,7 @@ val appModule = module {
                             buildType = BuildConfig.BUILD_TYPE,
                             debug = BuildConfig.DEBUG
                         ),
-                        okHttpClient = okHttpClient,
+                        httpClient = calls::currentClient,
                         pluginId = plugin.id,
                         pluginStrings = strings,
                         cacheRootDir = CacheDirectories.directory(context.cacheDir, CacheCategory.PLUGIN)
@@ -192,7 +192,13 @@ val appModule = module {
     single {
         PluginCatalogRepository(
             get<LyricoDatabase>().pluginSubscriptionDao(),
-            PluginDistributionClient(PluginDistributionClient.defaultClient(settings = get())),
+            PluginDistributionClient(
+                NetworkCallFactory(
+                    PluginDistributionClient.defaultClient(),
+                    get<SettingsRepository>().networkSettings,
+                    get<AndroidDirectNetworks>()::current,
+                )
+            ),
         )
     }
     single { PluginDistributionManager(androidContext(), get(), get(), get(), get()) }
@@ -235,7 +241,8 @@ val appModule = module {
                 LyricoDatabase.MIGRATION_19_20,
                 LyricoDatabase.MIGRATION_20_21,
                 LyricoDatabase.MIGRATION_21_22,
-                LyricoDatabase.MIGRATION_22_23
+                LyricoDatabase.MIGRATION_22_23,
+                LyricoDatabase.MIGRATION_23_24
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) {
@@ -253,7 +260,7 @@ val appModule = module {
     single { get<LyricoDatabase>().libraryIndexDao() }
     single { get<LyricoDatabase>().sourcePluginDao() }
     single { get<LyricoDatabase>().songCustomTagKeyDao() }
-    single<SettingsRepository> { SettingsRepositoryImpl(androidContext()) }
+    single<SettingsRepository> { SettingsRepositoryImpl(androidContext(), get()) }
     single { CustomTagKeyRepository(get()) }
     single { EditFieldConfigRepository(androidContext()) }
     single<UpdateRepository> { UpdateRepositoryImpl(get(), get()) }
@@ -261,27 +268,26 @@ val appModule = module {
     single<LibraryIndexRepository> { LibraryIndexRepositoryImpl(get(), get<LyricoDatabase>().songDao(), get(), get()) }
     single { LibraryOperationLock() }
     single { LibraryFolderRepository(get(), get(), androidContext(), get(), get()) }
-    single { CacheManager(androidContext(), get()) }
+    single { CacheManager(androidContext(), get<Cache>()) }
     single { AudioFileAccess(androidContext()) }
     single { ImageMimeTypeDetector() }
     single<ImageBytesFetcher> { DefaultImageBytesFetcher(get(), get()) }
-    single { ArtworkDimensionsReader(get<OkHttpClient>()) }
+    single { ArtworkDimensionsReader(get()) }
     single { PictureMutationResolver(get(), get()) }
-    single { TagMapBuilder() }
-    single { AudioTagMutationResolver(get(), get()) }
-    single<AudioTagRepository> { AudioTagRepositoryImpl(androidContext(), get(), get(), get()) }
+    single<AudioTagRepository> { AudioTagRepositoryImpl(androidContext(), get(), get(), get(), get()) }
     single { ArtistPosterReader(androidContext(), get(), get(), get()) }
     single<SongFileRepository> { SongFileRepositoryImpl(androidContext(), get(), get()) }
     single { SortKeyUpdater() }
     single { SongMetadataMapper(get()) }
-    single<SongLibraryRepository> { SongLibraryRepositoryImpl(get(), get(), get(), get()) }
+    single<SongLibraryRepository> { SongLibraryRepositoryImpl(get(), get(), get(), get(), get()) }
+    single { LyricIndexManager(get(), get(), get()) }
     single<SongSearchRepository> { SongSearchRepositoryImpl(get()) }
     single<LibraryScanRepository> {
         LibraryScanRepositoryImpl(androidContext(), get(), get(), get(), get(), get(), get(), get(), get())
     }
-    single { ReadAudioTagsUseCase(get(), get()) }
+    single { ReadAudioTagsUseCase(get()) }
     single { SaveAudioTagsUseCase(get(), get(), get()) }
-    single { DeleteSongsUseCase(get(), get()) }
+    single { DeleteSongsUseCase(get(), get(), get()) }
     single { RenameSongUseCase(get(), get(), get()) }
     single<SourcePluginRepository> { SourcePluginRepositoryImpl(get()) }
     single<LibraryScanManager> { LibraryScanManagerImpl(get(), get(), get(), get()) }
@@ -319,7 +325,7 @@ val appModule = module {
     viewModel { AlbumActionsViewModel(get(), get(), get(), get(), get()) }
     viewModel { SongListViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { SongSelectionViewModel(get(), get(), get(), get()) }
-    viewModel { LocalSearchViewModel(get(), get(), get()) }
+    viewModel { LocalSearchViewModel(get(), get(), get(), get()) }
     viewModel { (albumId: Long) ->
         AlbumDetailViewModel(
             libraryIndexRepository = get(),

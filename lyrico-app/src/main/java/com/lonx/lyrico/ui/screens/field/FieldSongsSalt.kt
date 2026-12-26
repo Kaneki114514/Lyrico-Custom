@@ -22,10 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lonx.lyrico.R
-import com.lonx.lyrico.data.db.entity.SongEntity
+import com.lonx.lyrico.data.db.dao.SongListRow
 import com.lonx.lyrico.ui.components.icons.LucideIcons
-import com.lonx.lyrico.ui.components.library.EmptyStateKind
 import com.lonx.lyrico.ui.components.library.IllustratedEmptyState
+import com.lonx.lyrico.ui.components.library.illustration.LoadErrorIllustration
+import com.lonx.lyrico.ui.components.library.illustration.SongsIllustration
 import com.lonx.lyrico.ui.components.scaffold.PageScaffold
 import com.lonx.lyrico.ui.components.scaffold.scaffoldContentPadding
 import com.lonx.lyrico.ui.components.tabs.AppTabs
@@ -77,7 +78,7 @@ internal fun FieldSongsSalt(
 
 @Composable
 private fun FieldSongsPageContentSalt(
-    songs: List<SongEntity>,
+    songs: List<SongListRow>,
     state: FieldSongsPresentationState,
     actions: FieldSongsActions,
     padding: PaddingValues,
@@ -96,7 +97,9 @@ private fun FieldSongsPageContentSalt(
         }
 
         songs.isEmpty() -> IllustratedEmptyState(
-            kind = EmptyStateKind.Songs,
+            illustration = {
+                if (state.loadFailed) LoadErrorIllustration(it) else SongsIllustration(it)
+            },
             title = stringResource(if (state.loadFailed) R.string.load_failed else R.string.edit_field_songs_empty),
             summary = if (state.loadFailed) stringResource(R.string.edit_field_songs_load_failed_hint) else null,
             icon = LucideIcons.RefreshCw,
@@ -150,5 +153,5 @@ private fun FieldSongsPageContentSalt(
     }
 }
 
-private fun songsForPage(state: FieldSongsPresentationState, page: Int): List<SongEntity> =
+private fun songsForPage(state: FieldSongsPresentationState, page: Int): List<SongListRow> =
     if (page == 0) state.songsWithField else state.songsWithoutField

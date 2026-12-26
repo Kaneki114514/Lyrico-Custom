@@ -26,12 +26,14 @@ import com.lonx.lyrico.data.db.entity.PluginCatalogCacheEntity
 import com.lonx.lyrico.data.db.entity.PluginSubscriptionEntity
 import com.lonx.lyrico.data.db.entity.SongCustomTagKeyEntity
 import com.lonx.lyrico.data.db.entity.SongEntity
+import com.lonx.lyrico.data.db.entity.SongLyricsEntity
 import com.lonx.lyrico.data.db.entity.SourcePluginEntity
 
 
 @Database(
     entities = [
-        SongEntity::class, 
+        SongEntity::class,
+        SongLyricsEntity::class,
         FolderEntity::class,
         BatchTaskEntity::class,
         BatchTaskItemEntity::class,
@@ -45,7 +47,7 @@ import com.lonx.lyrico.data.db.entity.SourcePluginEntity
         PluginSubscriptionEntity::class,
         PluginCatalogCacheEntity::class
     ],
-    version = 23,
+    version = 24,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 2, to = 3),
@@ -72,6 +74,13 @@ abstract class LyricoDatabase : RoomDatabase() {
     abstract fun pluginSubscriptionDao(): PluginSubscriptionDao
 
     companion object {
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                splitSongLyrics(db)
+                configureLibraryIndexes(db)
+            }
+        }
+
         val MIGRATION_22_23 = object : Migration(22, 23) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS plugin_subscriptions (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL, sortOrder INTEGER NOT NULL)")
@@ -459,6 +468,8 @@ abstract class LyricoDatabase : RoomDatabase() {
         }
 
         fun createLyricFtsTable(db: SupportSQLiteDatabase) {
+            // 解析规则的升级记录随本地 FTS 保存，不随用户设置备份或还原。
+            db.execSQL("CREATE TABLE IF NOT EXISTS lyric_index_migrations (version INTEGER PRIMARY KEY)")
             db.execSQL(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS song_lyric_lines_fts

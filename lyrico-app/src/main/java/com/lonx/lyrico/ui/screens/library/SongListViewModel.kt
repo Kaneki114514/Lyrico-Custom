@@ -3,7 +3,7 @@ package com.lonx.lyrico.ui.screens.library
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.lonx.lyrico.data.db.entity.SongEntity
+import com.lonx.lyrico.data.db.dao.SongListRow
 import com.lonx.lyrico.data.settings.SettingsRepository
 import com.lonx.lyrico.data.song.library.LibraryFolderRepository
 import com.lonx.lyrico.data.song.library.SongLibraryRepository
@@ -56,9 +56,6 @@ class SongListViewModel(
     private val TAG = "SongListViewModel"
     private var batchMatchJob: Job? = null
 
-    val sortInfo: StateFlow<SongSortInfo> = settingsRepository.sortInfo
-        .stateIn(viewModelScope, SharingStarted.Eagerly, SongSortInfo())
-
     val hasFolders: StateFlow<Boolean> = folderRepository.observeFolders()
         .map { it.isNotEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -70,21 +67,22 @@ class SongListViewModel(
 
     private val _searchType = MutableStateFlow(LocalSearchType.ALL)
     val searchType = _searchType.asStateFlow()
-    val songs: StateFlow<List<SongEntity>> = combine(
-        sortInfo,
+    internal val page: StateFlow<LibraryPageState<SongListRow, SongSortInfo>> = combine(
+        settingsRepository.sortInfo.distinctUntilChanged(),
         _uiState.map { it.searchQuery }.distinctUntilChanged(),
         searchType
     ) { sort, query, type ->
         Triple(sort, query, type)
     }.flatMapLatest { (sort, query, type) ->
-        if (query.isBlank()) {
+        val rows = if (query.isBlank()) {
             songLibraryRepository.observeSongs(sort.sortBy, sort.order)
         } else {
             songSearchRepository.searchSongs(query, type)
         }
+        rows.map { LibraryPageState(it, sort) }
     }.onEach {
         _uiState.update { it.copy(isSearching = false) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.libraryPageState(viewModelScope, scanState, SongSortInfo())
 
     fun clearSearch() {
         _uiState.update { it.copy(searchQuery = "") }
@@ -106,9 +104,9 @@ class SongListViewModel(
             settingsRepository.saveSortInfo(newSortInfo)
         }
     }
-    fun refreshSongs() {
+    fun refreshSongs(): Job {
         Log.d(TAG, "用户手动刷新歌曲列表")
-        libraryScanManager.scanAll()
+        return libraryScanManager.scanAll()
     }
 
     fun addSafFolderAndRefresh(path: String, treeUri: String) {

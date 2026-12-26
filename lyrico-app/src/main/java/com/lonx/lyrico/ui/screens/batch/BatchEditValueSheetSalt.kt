@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lonx.lyrico.R
 import com.lonx.lyrico.ui.components.library.IllustratedEmptyState
+import com.lonx.lyrico.ui.components.library.illustration.TagsIllustration
 import com.lonx.lyrico.ui.components.sheet.SaltBottomSheet
 import com.moriafly.salt.ui.Card
 import com.moriafly.salt.ui.RoundedColumn
@@ -32,7 +33,7 @@ internal fun BatchEditValueSaltSheet(
     loading: Boolean,
     options: List<BatchEditSelectableValue>,
     onDismiss: () -> Unit,
-    onPick: (String) -> Unit
+    onPick: (BatchEditSelectableValue) -> Unit
 ) {
     SaltBottomSheet(show, onDismiss, title = title) {
         when {
@@ -40,6 +41,7 @@ internal fun BatchEditValueSaltSheet(
                 Text(stringResource(R.string.batch_edit_loading_selected_values), modifier = Modifier.padding(16.dp))
             }
             options.isEmpty() -> IllustratedEmptyState(
+                illustration = { TagsIllustration(it) },
                 title = stringResource(R.string.batch_edit_no_selected_values),
                 compact = true,
                 modifier = Modifier.fillMaxWidth()
@@ -49,11 +51,11 @@ internal fun BatchEditValueSaltSheet(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(options, key = { "${it.sourceUri}\n${it.value}" }) { option ->
+                items(options, key = { it.sourceUri }) { option ->
                     Card(Modifier.fillMaxWidth()) {
                         Box(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                                .clickable { onPick(option.value) }
+                                .clickable { onPick(option) }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {

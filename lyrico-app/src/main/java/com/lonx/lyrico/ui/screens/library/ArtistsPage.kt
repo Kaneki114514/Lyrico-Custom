@@ -42,10 +42,13 @@ import com.lonx.lyrico.ui.components.crop.ImageCropperSheet
 import com.lonx.lyrico.ui.components.icons.LucideIcons
 import com.lonx.lyrico.ui.components.icons.PreferenceIconTone
 import com.lonx.lyrico.ui.components.image.ImageViewer
-import com.lonx.lyrico.ui.components.library.EmptyStateKind
 import com.lonx.lyrico.ui.components.library.IllustratedEmptyState
+import com.lonx.lyrico.ui.components.library.LibraryScanStatus
 import com.lonx.lyrico.ui.components.library.LocalLibraryBottomContentPadding
 import com.lonx.lyrico.ui.components.library.SelectableLibraryItem
+import com.lonx.lyrico.ui.components.library.illustration.ArtistPosterIllustration
+import com.lonx.lyrico.ui.components.library.illustration.ArtistsIllustration
+import com.lonx.lyrico.ui.components.library.illustration.LoadErrorIllustration
 import com.lonx.lyrico.ui.components.library.libraryOverlayInsets
 import com.lonx.lyrico.ui.components.library.libraryScrollbarOverlay
 import com.lonx.lyrico.ui.components.poster.viewerItem
@@ -107,17 +110,17 @@ fun ArtistsPage(
         else if (swipeAnchor == null) R.string.swipe_selection_range_start else R.string.swipe_selection_range_end)
     val swipeSecondaryLabel = if (!selecting) stringResource(R.string.swipe_selection_range_start) else null
     var pendingRemoval by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
+    val page by viewModel.page.collectAsStateWithLifecycle()
     var artistGridColumns by remember {
         mutableIntStateOf(1)
     }
-    val artists by viewModel.artists.collectAsStateWithLifecycle()
+    val artists = page.items
     LaunchedEffect(artists) { selectionViewModel.retainVisible(artists) }
     val artistCoverCandidates by viewModel.artistCoverCandidates.collectAsStateWithLifecycle()
     fun coverCandidates(id: Long): List<CoverCandidate> = artistCoverCandidates[id].orEmpty().map {
         CoverCandidate(uri = it.uri.toUri(), lastUpdate = it.lastModified)
     }
-    val sortInfo by viewModel.sortInfo.collectAsStateWithLifecycle()
+    val sortInfo = page.sortInfo
     val gridState = rememberLazyGridState()
     val alphabetScrollController = rememberAlphabetSideBarScrollController(gridState)
 
@@ -139,12 +142,6 @@ fun ArtistsPage(
         map
     }
     val enableIndex = artists.isNotEmpty() && sortInfo.sortBy.supportsIndex
-    val refreshTexts = listOf(
-        stringResource(R.string.pull_to_refresh),
-        stringResource(R.string.release_to_refresh),
-        stringResource(R.string.refreshing),
-        stringResource(R.string.refresh_success)
-    )
     val pageContent: @Composable (PaddingValues, LibraryPageContent) -> Unit = { paddingValues, appearance ->
         Box(modifier = Modifier.fillMaxSize()) {
             if (artists.isEmpty()) {
@@ -153,22 +150,26 @@ fun ArtistsPage(
                         .padding(scaffoldTopHorizontalPadding(paddingValues))
                         .fillMaxSize()
                 ) {
-                    IllustratedEmptyState(
-                        kind = EmptyStateKind.Artists,
-                        title = stringResource(R.string.empty_artists_title),
-                        modifier = Modifier.align(Alignment.Center),
-                        icon = LucideIcons.RefreshCw,
-                        actionText = stringResource(R.string.refresh),
-                        onAction = { viewModel.refreshSongs() },
-                    )
+                    if (page.refreshing) {
+                        val scan by viewModel.scanState.collectAsStateWithLifecycle()
+                        LibraryScanStatus(progress = scan.displayProgress)
+                    } else {
+                        IllustratedEmptyState(
+                            illustration = { ArtistsIllustration(it) },
+                            title = stringResource(R.string.empty_artists_title),
+                            modifier = Modifier.align(Alignment.Center),
+                            icon = LucideIcons.RefreshCw,
+                            actionText = stringResource(R.string.refresh),
+                            onAction = { viewModel.refreshSongs() },
+                        )
+                    }
                 }
             } else {
                 appearance.Refresh(
-                    isRefreshing = scanState.isScanning,
+                    isRefreshing = page.refreshing,
                     onRefresh = { viewModel.refreshSongs() },
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = paddingValues.calculateTopPadding()),
-                    refreshTexts = refreshTexts
                 ) {
                     BoxWithConstraints {
                         val targetColumns = if (maxWidth >= 600.dp) 2 else 1
@@ -308,7 +309,7 @@ fun ArtistsPage(
                 }
             }
             posterMenu.error -> IllustratedEmptyState(
-                kind = EmptyStateKind.Cover,
+                illustration = { LoadErrorIllustration(it) },
                 title = stringResource(R.string.artist_poster_read_error),
                 compact = true,
                 icon = LucideIcons.RefreshCw,
@@ -316,7 +317,7 @@ fun ArtistsPage(
                 onAction = { menuArtist?.let { editor.loadPoster(it.id, coverCandidates(it.id)) } }
             )
             source == null -> IllustratedEmptyState(
-                kind = EmptyStateKind.Cover,
+                illustration = { ArtistPosterIllustration(it) },
                 title = stringResource(R.string.artist_poster_missing_title),
                 compact = true,
                 summary = stringResource(R.string.artist_poster_missing_summary),

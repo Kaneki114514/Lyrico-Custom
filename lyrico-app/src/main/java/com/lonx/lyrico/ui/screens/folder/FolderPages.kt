@@ -14,13 +14,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lonx.lyrico.R
+import com.lonx.lyrico.data.db.dao.SongListRow
 import com.lonx.lyrico.data.db.entity.FolderEntity
-import com.lonx.lyrico.data.db.entity.SongEntity
 import com.lonx.lyrico.data.settings.UiEngine
 import com.lonx.lyrico.domain.folder.FolderTree
 import com.lonx.lyrico.ui.components.bar.BindMiuixTopBarScrollState
 import com.lonx.lyrico.ui.components.bar.PageScrollBehavior
-import com.lonx.lyrico.ui.components.library.EmptyStateKind
+import com.lonx.lyrico.ui.components.library.illustration.FoldersIllustration
+import com.lonx.lyrico.ui.components.library.illustration.SongsIllustration
 import com.lonx.lyrico.ui.components.library.IllustratedEmptyState
 import com.lonx.lyrico.ui.components.library.SelectableLibraryItem
 import com.lonx.lyrico.ui.components.scaffold.pageScroll
@@ -61,7 +62,7 @@ internal fun FolderChildrenPage(
         if (folders.isEmpty()) {
             item("empty") {
                 IllustratedEmptyState(
-                    kind = EmptyStateKind.Folders,
+                    illustration = { FoldersIllustration(it) },
                     title = stringResource(R.string.empty_folders_title),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -90,16 +91,16 @@ internal fun FolderChildrenPage(
 
 @Composable
 internal fun FolderSongsPage(
-    songs: List<SongEntity>,
+    songs: List<SongListRow>,
     isSelectionMode: Boolean,
     selectedSongUris: Set<String>,
     swipeSelectionLabel: String,
     swipeSelectionSecondaryLabel: String?,
     topAppBarScrollBehavior: PageScrollBehavior,
-    onSongClick: (SongEntity) -> Unit,
-    onToggleSelection: (SongEntity) -> Unit,
-    onSwipeSelection: (SongEntity) -> Unit,
-    onShowSongMenu: (SongEntity) -> Unit,
+    onSongClick: (SongListRow) -> Unit,
+    onToggleSelection: (SongListRow) -> Unit,
+    onSwipeSelection: (SongListRow) -> Unit,
+    onShowSongMenu: (SongListRow) -> Unit,
     modifier: Modifier = Modifier,
     active: Boolean = true,
 ) {
@@ -118,7 +119,7 @@ internal fun FolderSongsPage(
         if (songs.isEmpty()) {
             item("empty") {
                 IllustratedEmptyState(
-                    kind = EmptyStateKind.Songs,
+                    illustration = { SongsIllustration(it) },
                     title = stringResource(R.string.empty_songs_title),
                     modifier = Modifier.fillMaxWidth(),
                 )

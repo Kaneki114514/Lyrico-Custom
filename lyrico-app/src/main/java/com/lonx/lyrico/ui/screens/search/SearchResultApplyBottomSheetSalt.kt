@@ -38,6 +38,7 @@ import com.lonx.lyrico.ui.components.icons.LucideIcons
 import com.lonx.lyrico.ui.components.image.PreviewableImage
 import com.lonx.lyrico.ui.components.image.rememberTintedPainter
 import com.lonx.lyrico.ui.components.library.IllustratedEmptyState
+import com.lonx.lyrico.ui.components.library.illustration.TagsIllustration
 import com.lonx.lyrico.ui.components.lyrics.LyricsPreviewPane
 import com.lonx.lyrico.ui.components.sheet.SheetActionBar
 import com.lonx.lyrico.ui.theme.LyricoColors
@@ -105,7 +106,12 @@ internal fun SearchResultApplyDataPageSalt(
     RoundedColumn(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
             if (options.isEmpty()) item("empty") {
-                IllustratedEmptyState(title = stringResource(R.string.search_no_results), modifier = Modifier.fillMaxWidth())
+                IllustratedEmptyState(
+                    illustration = { TagsIllustration(it) },
+                    title = stringResource(R.string.search_no_results),
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             } else items(options, key = { it.target.name }) { option ->
                 SearchResultApplyOptionItemSalt(option, option.enabled && option.target in selectedTargets) { selected ->
                     if (option.enabled) onSelectedTargetsChange(

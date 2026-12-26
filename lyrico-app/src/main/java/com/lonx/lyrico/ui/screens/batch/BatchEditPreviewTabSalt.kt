@@ -23,8 +23,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lonx.lyrico.R
-import com.lonx.lyrico.ui.components.library.EmptyStateKind
 import com.lonx.lyrico.ui.components.library.IllustratedEmptyState
+import com.lonx.lyrico.ui.components.library.illustration.EditPreviewIllustration
 import com.moriafly.salt.ui.Item
 import com.moriafly.salt.ui.RoundedColumn
 import com.moriafly.salt.ui.SaltTheme
@@ -41,7 +41,7 @@ internal fun BatchEditPreviewTabSalt(
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = bottomPadding + 12.dp)) {
         if (previews.isEmpty()) item {
             IllustratedEmptyState(
-                kind = EmptyStateKind.Tasks,
+                illustration = { EditPreviewIllustration(it) },
                 title = stringResource(R.string.batch_edit_preview_empty),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -50,7 +50,7 @@ internal fun BatchEditPreviewTabSalt(
             RoundedColumn {
                 Item(
                     text = preview.fileName,
-                    sub = stringResource(R.string.batch_edit_preview_change_count, preview.changes.size),
+                    sub = stringResource(R.string.batch_edit_preview_change_count, preview.changeCount),
                     onClick = { expandedKey = if (expandedKey == preview.songUri) null else preview.songUri }
                 )
                 AnimatedVisibility(expandedKey == preview.songUri) {
@@ -58,7 +58,7 @@ internal fun BatchEditPreviewTabSalt(
                         Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        preview.changes.forEach { change ->
+                        preview.expandedChanges().forEach { change ->
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 SaltText(
                                     change.labelResId?.let { stringResource(it) } ?: change.customLabel.orEmpty(),

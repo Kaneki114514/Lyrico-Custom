@@ -12,12 +12,13 @@ import com.lonx.audiotag.model.AudioPicture
 import com.lonx.audiotag.model.AudioPictureType
 import com.lonx.lyrico.R
 import com.lonx.lyrico.data.artwork.ArtistPosterFileWriter
+import com.lonx.lyrico.data.db.dao.SongListRow
 import com.lonx.lyrico.data.db.entity.AlbumEntity
 import com.lonx.lyrico.data.db.entity.ArtistEntity
-import com.lonx.lyrico.data.db.entity.SongEntity
 import com.lonx.lyrico.data.settings.ArtistSplitConfig
 import com.lonx.lyrico.data.settings.SettingsRepository
 import com.lonx.lyrico.data.song.library.LibraryIndexRepository
+import com.lonx.lyrico.data.song.tag.AudioTagReadOptions
 import com.lonx.lyrico.data.song.tag.AudioTagRepository
 import com.lonx.lyrico.domain.artist.ArtistNameSplitter
 import com.lonx.lyrico.domain.song.usecase.SaveAudioTagsResult
@@ -89,7 +90,7 @@ class ArtistDetailViewModel(
             null
         )
 
-    val songs: StateFlow<List<SongEntity>> = libraryIndexRepository
+    val songs: StateFlow<List<SongListRow>> = libraryIndexRepository
         .observeSongsByArtistId(artistId)
         .stateIn(
             viewModelScope,
@@ -175,7 +176,7 @@ class ArtistDetailViewModel(
      */
     fun embedArtistImageForAllSongs(
         artistName: String,
-        targetSongs: List<SongEntity>,
+        targetSongs: List<SongListRow>,
         source: ArtistImageSource
     ) {
         val name = artistName.trim()
@@ -369,31 +370,26 @@ class ArtistDetailViewModel(
         application.getString(resId, *args)
 
     /**
-     * 把 [source] 写进 [song]：读取当前标签，按该歌的艺术家字段算出描述，再整份写回。
-     * 必须整份覆盖：只改一张会让写入与读取的图片列表对不上。
+     * 按 [song] 的艺术家字段为 [source] 设置归属，只提交更新后的图片列表。
      */
     private suspend fun writeArtistPicture(
-        song: SongEntity,
+        song: SongListRow,
         artistName: String,
         source: AudioPicture
     ): SaveAudioTagsResult? {
-        val current = audioTagRepository.read(song.uri, com.lonx.lyrico.data.song.tag.AudioTagReadOptions(strict = true))
-        // MP4/M4A cannot retain an artist type or owner description. Leave its covers intact.
+        val current = audioTagRepository.read(song.uri, AudioTagReadOptions(strict = true))
+        // Skip formats that cannot retain an artist type and owner description.
         if (!current.supportsTypedPictures) return null
         val artistNames = ArtistNameSplitter.splitArtists(current.artist, artistSplitConfig.value)
         val nextPictures = com.lonx.lyrico.domain.poster.ArtistPosterBatchEdit.apply(
             current.pictures, artistNames, setOf(artistName), source
         )
-        if (nextPictures == current.pictures) return SaveAudioTagsResult.Success(song = song, tagData = current)
+        if (nextPictures == current.pictures) return SaveAudioTagsResult.Success(song = null, tagData = current)
 
-        return saveAudioTagsUseCase.overwrite(
-            uri = song.uri,
-            tagData = current.copy(pictures = nextPictures),
-            picturesAuthored = true
-        )
+        return saveAudioTagsUseCase.replacePictures(song.uri, nextPictures)
     }
 
-    private fun SongEntity.displayTitle(): String =
+    private fun SongListRow.displayTitle(): String =
         title?.takeIf { it.isNotBlank() } ?: fileName
 
     private suspend fun refreshArtistPostersSafely() {

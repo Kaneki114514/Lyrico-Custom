@@ -25,7 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lonx.lyrico.R
-import com.lonx.lyrico.data.db.entity.SongEntity
+import com.lonx.lyrico.data.db.dao.SongListRow
 import com.lonx.lyrico.data.settings.UiEngine
 import com.lonx.lyrico.data.song.library.SongSortBy
 import com.lonx.lyrico.data.song.library.SortOrder
@@ -33,15 +33,16 @@ import com.lonx.lyrico.platform.storage.UriUtils
 import com.lonx.lyrico.ui.components.bar.AlphabetSideBar
 import com.lonx.lyrico.ui.components.bar.rememberAlphabetSideBarScrollController
 import com.lonx.lyrico.ui.components.icons.LucideIcons
-import com.lonx.lyrico.ui.components.library.EmptyStateKind
 import com.lonx.lyrico.ui.components.library.IllustratedEmptyState
+import com.lonx.lyrico.ui.components.library.LibraryScanStatus
 import com.lonx.lyrico.ui.components.library.LocalLibraryBottomContentPadding
 import com.lonx.lyrico.ui.components.library.SelectableLibraryItem
+import com.lonx.lyrico.ui.components.library.illustration.FoldersIllustration
+import com.lonx.lyrico.ui.components.library.illustration.SongsIllustration
 import com.lonx.lyrico.ui.components.library.libraryOverlayInsets
 import com.lonx.lyrico.ui.components.library.libraryScrollbarOverlay
 import com.lonx.lyrico.ui.components.scaffold.scaffoldContentPadding
 import com.lonx.lyrico.ui.components.scaffold.scaffoldTopHorizontalPadding
-import com.lonx.lyrico.ui.components.song.LibraryScanProgressText
 import com.lonx.lyrico.ui.components.song.SongActionSheets
 import com.lonx.lyrico.ui.components.song.SongListItemActions
 import com.lonx.lyrico.ui.components.song.SongListItemContent
@@ -63,10 +64,10 @@ fun SongsPage(
 ) {
     val viewModel: SongListViewModel = koinActivityViewModel()
     val selectionViewModel: SongSelectionViewModel = koinViewModel()
-    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
+    val page by viewModel.page.collectAsStateWithLifecycle()
 
-    val sortInfo by viewModel.sortInfo.collectAsState()
-    val songs by viewModel.songs.collectAsState()
+    val sortInfo = page.sortInfo
+    val songs = page.items
     val isSelectionMode by selectionViewModel.isSelectionMode.collectAsState(initial = false)
     val selectedSongUris by selectionViewModel.selectedSongUris.collectAsState()
     val allSongsSelected = songs.isNotEmpty() && selectedSongUris.containsAll(songs.map { it.uri })
@@ -92,7 +93,7 @@ fun SongsPage(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showMenuSheet by remember { mutableStateOf(false) }
     var showDetailSheet by remember { mutableStateOf(false) }
-    var selectedSong by remember { mutableStateOf<SongEntity?>(null) }
+    var selectedSong by remember { mutableStateOf<SongListRow?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.clearSearch()
@@ -140,18 +141,11 @@ fun SongsPage(
     }
     val enableIndex = sections.isNotEmpty() && sortInfo.sortBy.supportsIndex
 
-    val refreshTexts = listOf(
-        stringResource(R.string.pull_to_refresh),
-        stringResource(R.string.release_to_refresh),
-        stringResource(R.string.refreshing),
-        stringResource(R.string.refresh_success)
-    )
     val pageContent: @Composable (PaddingValues, LibraryPageContent) -> Unit = { paddingValues, appearance ->
         Box(
             modifier = Modifier.fillMaxSize()
         ) {
             if (songs.isEmpty()) {
-                val scanProgress = scanState.progress
                 Box(
                     modifier = Modifier
                         .padding(scaffoldTopHorizontalPadding(paddingValues))
@@ -159,13 +153,14 @@ fun SongsPage(
                     contentAlignment = Alignment.Center
                 ) {
                     when {
-                        scanProgress != null -> {
-                            LibraryScanProgressText(progress = scanProgress)
+                        page.refreshing -> {
+                            val scan by viewModel.scanState.collectAsStateWithLifecycle()
+                            LibraryScanStatus(progress = scan.displayProgress)
                         }
 
                         !hasFolders -> {
                             IllustratedEmptyState(
-                                kind = EmptyStateKind.Songs,
+                                illustration = { FoldersIllustration(it) },
                                 title = stringResource(R.string.song_list_empty_title),
                                 icon = LucideIcons.FolderPlus,
                                 actionText = stringResource(R.string.action_add_folder),
@@ -175,7 +170,7 @@ fun SongsPage(
 
                         else -> {
                             IllustratedEmptyState(
-                                kind = EmptyStateKind.Songs,
+                                illustration = { SongsIllustration(it) },
                                 title = stringResource(R.string.empty_songs_title),
                                 icon = LucideIcons.RefreshCw,
                                 actionText = stringResource(R.string.refresh),
@@ -186,11 +181,10 @@ fun SongsPage(
                 }
             } else {
                 appearance.Refresh(
-                    isRefreshing = scanState.isScanning,
+                    isRefreshing = page.refreshing,
                     onRefresh = { viewModel.refreshSongs() },
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = paddingValues.calculateTopPadding()),
-                    refreshTexts = refreshTexts
                 ) {
                     LazyColumn(
                         modifier = Modifier
@@ -345,7 +339,7 @@ fun SongsPage(
     )
 }
 
-private fun SongEntity.sectionKey(sortBy: SongSortBy): String {
+private fun SongListRow.sectionKey(sortBy: SongSortBy): String {
     return when (sortBy) {
         SongSortBy.ARTISTS -> artistGroupKey
         SongSortBy.ALBUM -> albumGroupKey

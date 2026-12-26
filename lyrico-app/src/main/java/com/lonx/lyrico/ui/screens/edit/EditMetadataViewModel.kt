@@ -71,7 +71,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
+import okhttp3.Call
 
 
 data class SongInfo(
@@ -81,6 +81,7 @@ data class SongInfo(
 
 data class EditMetadataUiState(
     val songInfo: SongInfo? = null,
+    val readFailed: Boolean = false,
 
     val originalTagData: AudioTagData? = null,
     val editingTagData: AudioTagData? = null,
@@ -126,7 +127,7 @@ class EditMetadataViewModel(
     private val replayGainScanner: ReplayGainScanner,
     private val appLogRepository: AppLogRepository,
     private val editFieldConfigRepository: EditFieldConfigRepository,
-    okHttpClient: OkHttpClient,
+    calls: Call.Factory,
 ) : ViewModel() {
 
     private val TAG = "EditMetadataVM"
@@ -174,7 +175,7 @@ class EditMetadataViewModel(
         songLibraryRepository = songLibraryRepository,
         readAudioTagsUseCase = readAudioTagsUseCase,
         appLogRepository = appLogRepository,
-        artworkFiles = ArtworkFiles(okHttpClient),
+        artworkFiles = ArtworkFiles(calls),
         recordFailure = { message, uri, detail -> recordMetadataFailure(message, uri, detail) },
         recordException = { message, uri, error -> recordMetadataException(message, uri, error) },
     )
@@ -206,11 +207,14 @@ class EditMetadataViewModel(
         currentSongUri = uriString
         if (changedSong) {
             loadedSongUri = null
+            currentSong = null
+            _uiState.value = EditMetadataUiState()
             pictures.onSongChanged(uriString)
         }
         metadataReadJob?.cancel()
         val ticket = pictures.songTicket()
         metadataReadJob = viewModelScope.launch {
+            _uiState.update { it.copy(readFailed = false) }
             try {
                 val song = songLibraryRepository.getSongByUri(uriString)
                 val audioTagData = readAudioTagsUseCase(uriString)
@@ -230,7 +234,7 @@ class EditMetadataViewModel(
                             uriString = uriString,
                             tagData = audioTagData
                         ),
-                        originalTagData = audioTagData,
+                        originalTagData = if (keepDraft) state.originalTagData else audioTagData,
                         fileName = displayFileName.substringBeforeLast(
                             ".",
                             missingDelimiterValue = displayFileName
@@ -243,6 +247,8 @@ class EditMetadataViewModel(
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                if (!pictures.isCurrent(ticket)) return@launch
+                if (!hadLoadedSong) _uiState.update { it.copy(readFailed = true) }
                 Log.e(TAG, "读取音频元数据失败: $uriString", e)
                 recordMetadataException(
                     message = "Failed to read metadata",
@@ -432,7 +438,10 @@ class EditMetadataViewModel(
     private fun saveMetadata(afterPermission: Boolean, expectedUri: String? = null) {
         val state = _uiState.value
         val uriString = state.songInfo?.uriString ?: return
-        if (expectedUri != null && (uriString != expectedUri || currentSongUri != expectedUri)) return
+        if (uriString != loadedSongUri || uriString != currentSongUri) return
+        if (expectedUri != null && uriString != expectedUri) return
+        val ticket = pictures.songTicket()
+        val original = state.originalTagData ?: return
         val editingTagData = state.editingTagData ?: return
 
         if (_uiState.value.isSaving) return
@@ -455,18 +464,13 @@ class EditMetadataViewModel(
                 appLogRepository.recordOperation(AppLogType.METADATA, TAG, "Editor save attempt",
                     "uri=$uriString\nattempt=$attempt\nafterPermission=$afterPermission", uriString)
                 val audioTagData = editingTagData.preserveHiddenEditFields(
-                    original = state.originalTagData,
+                    original = original,
                     visibleFieldCodes = editFieldConfigRepository.configFlow.first()
                         .visibleFieldCodesForScene(EditFieldScene.SingleEdit),
                 )
-                when (
-                    val saveResult = saveAudioTagsUseCase.overwrite(
-                        uri = uriString,
-                        tagData = audioTagData,
-                        // 用户基于读取到的图片列表改过图（含删空）时，必须把这份列表写下去
-                        picturesAuthored = audioTagData.pictures != state.originalTagData?.pictures
-                    )
-                ) {
+                val saveResult = saveAudioTagsUseCase.saveEdits(uriString, original, audioTagData)
+                if (!pictures.isCurrent(ticket)) return@launch
+                when (saveResult) {
                     is SaveAudioTagsResult.Success -> {
                         saveAttempt = 0
                         val savedTagData = saveResult.tagData
@@ -478,6 +482,7 @@ class EditMetadataViewModel(
                                 isSaving = false,
                                 saveSuccess = true,
                                 isEditing = false,
+                                songInfo = SongInfo(uriString, savedTagData),
                                 originalTagData = savedTagData,
                                 editingTagData = savedTagData,
                                 originalCover = savedDisplayCover,
@@ -507,6 +512,7 @@ class EditMetadataViewModel(
 
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                if (!pictures.isCurrent(ticket)) return@launch
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && e is RecoverableSecurityException) {
                     handleWritePermissionRequired(uriString, attempt, e.userAction.actionIntent.intentSender, afterPermission)
                 } else {

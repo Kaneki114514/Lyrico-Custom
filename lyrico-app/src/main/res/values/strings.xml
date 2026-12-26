@@ -24,7 +24,6 @@
     <string name="network_custom">Custom</string>
     <string name="network_custom_seconds">Custom (%1$d seconds)</string>
     <string name="network_timeout_hint">1–120 seconds</string>
-    <string name="network_restart_required">Takes effect after restarting the app</string>
     <string name="app_language">App language</string>
     <string name="language_system">Follow system</string>
     <string name="language_english" translatable="false">English</string>
@@ -88,7 +87,10 @@
     <!-- Sections -->
     <string name="section_appearance">Appearance</string>
     <string name="lyric_index_title">Lyrics indexing</string>
-    <string name="lyric_index_summary">Used for local lyrics search. Rescan existing songs after enabling</string>
+    <string name="lyric_index_summary">Index local lyrics automatically in the background</string>
+    <string name="lyric_index_progress">Indexing lyrics %1$d / %2$d</string>
+    <string name="lyric_index_paused">Lyrics indexing paused while updating the library</string>
+    <string name="lyric_index_failed">Lyrics indexing incomplete. Some results may be missing.</string>
     <string name="section_scan">File scanning</string>
     <string name="section_search">Result display</string>
     <string name="section_lyrics">Lyrics</string>
@@ -155,9 +157,7 @@
     <string name="settings_replay_gain_peak_mode">ReplayGain peak type</string>
     <string name="replay_gain_peak_mode_sample">Sample peak</string>
     <string name="replay_gain_peak_mode_true">True peak</string>
-    <string name="replay_gain_target_preset_ebu">-23 LUFS (EBU R128)</string>
-    <string name="replay_gain_target_preset_default">-18 LUFS (Default)</string>
-    <string name="replay_gain_target_preset_streaming">-14 LUFS (Streaming)</string>
+    <string name="replay_gain_target_value" translatable="false">%1$s LUFS</string>
     <string name="replay_gain_target_preset_custom">Custom</string>
     <string name="replay_gain_target_custom_hint">Custom (LUFS)</string>
     <string name="replay_gain_target_invalid">Enter a number between -60 and 0</string>
@@ -192,6 +192,7 @@
     <string name="update_already_latest">You are already on the latest version</string>
 
     <string name="update_api_error">API error: %1$d</string>
+    <string name="update_direct_unavailable">No direct connection available. Check your network and whether your VPN allows bypass.</string>
     <string name="update_network_error">Network error. Please check your connection</string>
     <string name="update_parse_error">Failed to parse update info</string>
     <string name="update_timeout">Update check timed out</string>
@@ -236,7 +237,9 @@
     <string name="action_add_folder">Add folder</string>
     <string name="action_refresh_folder">Refresh folder</string>
     <string name="scan_progress_listing">Scanning folders…</string>
-    <string name="scan_progress_reading">Reading metadata %1$d / %2$d</string>
+    <string name="scan_progress_reading">Reading metadata</string>
+    <string name="scan_progress_count" translatable="false">%1$d / %2$d</string>
+    <string name="scan_progress_read_complete">Processed %1$d / %2$d files</string>
     <string name="scan_progress_writing">Updating library…</string>
     <string name="scan_progress_finished">Scan complete</string>
     <string name="cd_search">Search</string>
@@ -518,7 +521,7 @@
     <string name="release_to_refresh">Release to refresh</string>
     <string name="refresh">Refresh</string>
     <string name="refreshing">Refreshing</string>
-    <string name="refresh_success">Refreshed</string>
+    <string name="refresh_complete">Refresh complete</string>
     <string name="lyrics_empty">Lyrics is empty</string>
     <string name="lyrics_source_empty">No enabled plugin supports both song search and lyrics</string>
     <string name="cover_source_empty">No cover source enabled</string>
@@ -659,6 +662,38 @@
     <string name="batch_task_detail_title">Task Detail</string>
     <string name="batch_task_detail_progress">Progress: %1$d / %2$d</string>
     <string name="batch_task_detail_no_records">No records</string>
+    <string name="batch_skip_unrecorded">No skip reason recorded</string>
+    <string name="batch_skip_no_config">Task settings are missing</string>
+    <string name="batch_skip_song_not_found">Song no longer in the library</string>
+    <string name="batch_skip_same_name">File name is unchanged</string>
+    <string name="batch_skip_gain_exists">ReplayGain already exists</string>
+    <string name="batch_skip_no_changes">No tags need updating</string>
+    <string name="batch_skip_no_fields">No fields need processing</string>
+    <string name="batch_skip_no_metadata_source">None of the selected metadata sources are available</string>
+    <string name="batch_skip_no_match">No matching song found</string>
+    <string name="batch_skip_no_match_detail">Match details are unavailable</string>
+    <string name="batch_skip_no_lyrics">No embedded lyrics</string>
+    <string name="batch_skip_no_cover">No embedded cover</string>
+    <string name="batch_skip_lyrics_exist">Lyrics already exist</string>
+    <string name="batch_skip_cover_exists">Cover already exists</string>
+    <string name="batch_skip_lyrics_disabled">Lyrics matching is off</string>
+    <string name="batch_skip_cover_disabled">Cover matching is off</string>
+    <string name="batch_skip_no_lyrics_source">No lyrics source is enabled</string>
+    <string name="batch_skip_no_cover_source">No cover source is enabled</string>
+    <string name="batch_skip_no_lyrics_match">No reliable lyrics match found</string>
+    <string name="batch_skip_no_cover_match">No reliable cover match found</string>
+    <string name="batch_skip_empty_lyrics">Matched lyrics are empty</string>
+    <string name="batch_skip_empty_output">Processing would leave the lyrics empty</string>
+    <string name="batch_skip_no_rule_match">No lines matched the cleanup rules</string>
+    <string name="batch_skip_no_empty_lines">No empty lines to remove</string>
+    <string name="batch_skip_lyrics_unchanged">Processing left the lyrics unchanged</string>
+    <string name="batch_skip_lyrics_changed">Lyrics have changed since the task was created</string>
+    <string name="batch_skip_no_mapping">No column mapping for this song</string>
+    <string name="batch_skip_same_format">Lyrics are already in the target format</string>
+    <string name="batch_skip_no_original">No original lyrics found</string>
+    <string name="batch_skip_unknown_format">Unrecognized lyrics format</string>
+    <string name="batch_skip_no_word_timing">The target format requires word timestamps</string>
+    <string name="batch_skip_low_score">Match score below the required threshold</string>
     <string name="msg_save_failed_with_reason">Save failed: %1$s</string>
     <string name="app_log_title">App Logs</string>
     <string name="app_log_summary">Crashes, tag edits, and batch tasks</string>

@@ -40,9 +40,8 @@ internal fun IllustratedEmptyStateSalt(
     modifier: Modifier = Modifier,
     actionText: String? = null,
     onAction: () -> Unit = {},
-    illustration: (@Composable () -> Unit)? = null,
     icon: ImageVector,
-    kind: EmptyStateKind,
+    illustration: @Composable (compact: Boolean) -> Unit,
 ) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val scrollModifier = if (constraints.hasBoundedHeight) {
@@ -58,7 +57,7 @@ internal fun IllustratedEmptyStateSalt(
                 .padding(if (compact) 16.dp else 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (illustration != null) illustration() else EmptyStateAnimation(kind, compact)
+            illustration(compact)
             Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
 
             Text(text = title, textAlign = TextAlign.Center)

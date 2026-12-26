@@ -20,7 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
+import okhttp3.Call
 import java.io.FileInputStream
 import java.io.OutputStream
 
@@ -34,7 +34,7 @@ data class BatchExportTaskConfig(
 class BatchExportProcessor(
     private val context: Context,
     private val audioTagRepository: AudioTagRepository,
-    private val okHttpClient: OkHttpClient,
+    private val calls: Call.Factory,
 ) : BatchTaskProcessor {
 
     private val audioDirectoryWriteMutex = Mutex()
@@ -48,7 +48,10 @@ class BatchExportProcessor(
             Json.decodeFromString<BatchExportTaskConfig>(it)
         } ?: throw BatchTaskSkippedException("No config")
 
-        val tagData = audioTagRepository.read(item.songUri, AudioTagReadOptions(strict = true))
+        val tagData = audioTagRepository.read(
+            item.songUri,
+            AudioTagReadOptions(strict = true, readPictures = task.type == BatchTaskType.EXPORT_COVER)
+        )
         val result = when (task.type) {
             BatchTaskType.EXPORT_LYRICS -> when (config.destination) {
                 ExportDestination.SELECTED_DIRECTORY -> exportLyrics(
@@ -185,7 +188,7 @@ class BatchExportProcessor(
             CoverSourceType.BYTE_ARRAY -> outputStream.write(coverSource as ByteArray)
 
             CoverSourceType.NETWORK_URL -> {
-                okHttpClient.readNetworkStream(coverSource.toString()) { inputStream ->
+                calls.readNetworkStream(coverSource.toString()) { inputStream ->
                     inputStream.copyTo(outputStream)
                 }
             }

@@ -23,6 +23,7 @@ import com.lonx.lyrico.data.log.AppLogRepository
 import com.lonx.lyrico.data.log.AppLogType
 import com.lonx.lyrico.data.settings.SettingsRepository
 import com.lonx.lyrico.data.settings.ThemeMode
+import com.lonx.lyrico.data.song.search.LyricIndexManager
 import com.lonx.lyrico.di.appModule
 import com.lonx.lyrico.worker.BatchTaskScheduler
 import com.moriafly.salt.ui.app.SaltApplication
@@ -31,7 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
+import okhttp3.Call
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.core.context.startKoin
@@ -52,6 +53,10 @@ class App : SaltApplication(), SingletonImageLoader.Factory {
         installCrashLogger()
         val koin = org.koin.core.context.GlobalContext.get()
         AppLog.initialize(koin.get(), koin.get())
+
+        koin.get<CoroutineScope>().launch(Dispatchers.IO) {
+            koin.get<LyricIndexManager>().run()
+        }
 
         koin.get<CoroutineScope>().launch(Dispatchers.IO) {
             try {
@@ -131,7 +136,7 @@ class App : SaltApplication(), SingletonImageLoader.Factory {
         return ImageLoader.Builder(context)
             .components {
                 add(OkHttpNetworkFetcherFactory(
-                    callFactory = { org.koin.core.context.GlobalContext.get().get<OkHttpClient>() }
+                    callFactory = { org.koin.core.context.GlobalContext.get().get<Call.Factory>() }
                 ))
                 add(AudioCoverKeyer())
                 add(PosterFileFetcherFactory())

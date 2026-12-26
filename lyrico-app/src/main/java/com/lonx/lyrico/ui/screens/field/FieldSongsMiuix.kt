@@ -32,7 +32,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lonx.lyrico.R
-import com.lonx.lyrico.data.db.entity.SongEntity
+import com.lonx.lyrico.data.db.dao.SongListRow
 import com.lonx.lyrico.ui.components.bar.BindMiuixTopBarScrollState
 import com.lonx.lyrico.ui.components.bar.MiuixTopAppBar
 import com.lonx.lyrico.ui.components.bar.MiuixTopBarIconButton
@@ -41,8 +41,9 @@ import com.lonx.lyrico.ui.components.bar.SongSelectionTopAppBar
 import com.lonx.lyrico.ui.components.bar.miuixTopBarSource
 import com.lonx.lyrico.ui.components.bar.rememberMiuixTopBarBackdrop
 import com.lonx.lyrico.ui.components.icons.LucideIcons
-import com.lonx.lyrico.ui.components.library.EmptyStateKind
 import com.lonx.lyrico.ui.components.library.IllustratedEmptyState
+import com.lonx.lyrico.ui.components.library.illustration.LoadErrorIllustration
+import com.lonx.lyrico.ui.components.library.illustration.SongsIllustration
 import com.lonx.lyrico.ui.components.scaffold.PageScaffold
 import com.lonx.lyrico.ui.components.scaffold.pageOverscrollMiuix
 import com.lonx.lyrico.ui.components.scaffold.scaffoldContentPadding
@@ -147,7 +148,7 @@ internal fun FieldSongsMiuix(
 
 @Composable
 private fun FieldSongsPageContentMiuix(
-    songs: List<SongEntity>,
+    songs: List<SongListRow>,
     active: Boolean,
     state: FieldSongsPresentationState,
     actions: FieldSongsActions,
@@ -165,7 +166,9 @@ private fun FieldSongsPageContentMiuix(
         }
 
         songs.isEmpty() -> IllustratedEmptyState(
-            kind = EmptyStateKind.Songs,
+            illustration = {
+                if (state.loadFailed) LoadErrorIllustration(it) else SongsIllustration(it)
+            },
             title = stringResource(if (state.loadFailed) R.string.load_failed else R.string.edit_field_songs_empty),
             summary = if (state.loadFailed) stringResource(R.string.edit_field_songs_load_failed_hint) else null,
             icon = LucideIcons.RefreshCw,
@@ -222,7 +225,7 @@ private fun FieldSongsPageContentMiuix(
     }
 }
 
-private fun songsForPage(state: FieldSongsPresentationState, page: Int): List<SongEntity> =
+private fun songsForPage(state: FieldSongsPresentationState, page: Int): List<SongListRow> =
     if (page == 0) state.songsWithField else state.songsWithoutField
 
-private fun currentSongs(state: FieldSongsPresentationState, page: Int): List<SongEntity> = songsForPage(state, page)
+private fun currentSongs(state: FieldSongsPresentationState, page: Int): List<SongListRow> = songsForPage(state, page)
