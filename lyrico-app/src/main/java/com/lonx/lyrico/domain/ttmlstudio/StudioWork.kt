@@ -18,7 +18,7 @@ internal object StudioWork {
     suspend fun <T> request(block: suspend () -> T): T = withContext(Dispatchers.IO) {
         network.withPermit {
             ensureActive()
-            val result = block()
+            val result = withContext(active.asContextElement(coroutineContext.job)) { block() }
             ensureActive()
             result
         }

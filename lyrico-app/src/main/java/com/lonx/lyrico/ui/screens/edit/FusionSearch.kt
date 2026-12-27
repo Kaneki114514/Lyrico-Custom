@@ -209,16 +209,21 @@ internal fun FusionSearch(
                     val role = if (tagsOnly) Part.Tags else Part.Original
                     val key = Triple("$role/${source.id}/$region/$page/$keyword", queryTitle, queryArtist)
                     return runCatching {
-                        cache.get(key, { it.isNotEmpty() }) {
+                        val response = cache.get(key, { it.isNotEmpty() }) {
                             withTimeout(if (source.id == APPLE) 30000L else 26000L) {
                                 FusionCandidates.search(source, keyword, queryTitle, queryArtist, region, page,
                                     tagsOnly || source.id == APPLE || source.capabilities.usesSongSearchForLyricsCandidates(),
                                     translation = false)
                             }
-                        }.filter { queryAlbum.isBlank() || queryAlbum == album.trim() ||
+                        }
+                        StudioWork.compute {
+                            response.filter { queryAlbum.isBlank() || queryAlbum == album.trim() ||
                             it.song.album.contains(queryAlbum, ignoreCase = true) }
-                            .sortedWith(compareByDescending<Hit> { FusionCandidates.rank(it.song, queryTitle, queryArtist) }
-                                .thenByDescending { queryAlbum.isNotBlank() && it.song.album.equals(queryAlbum, true) })
+                                .map { it to FusionCandidates.rank(it.song, queryTitle, queryArtist) }
+                                .sortedWith(compareByDescending<Pair<Hit, Int>> { it.second }
+                                    .thenByDescending { queryAlbum.isNotBlank() && it.first.song.album.equals(queryAlbum, true) })
+                                .map { it.first }
+                        }
                     }
                 }
                 if (slot.all) {
@@ -429,12 +434,16 @@ internal fun FusionSearch(
     val valid = if (tagsOnly) tag != null && details != null && chosen.isNotEmpty() else !draftXml.isNullOrBlank() &&
         !loading && !failed && left.error == null && other.error == null && (!noTranslation || same || credits)
     val showReview = hasOriginal && translation != null && !loading && !noTranslation && !failed && other.error == null
-    val missing = remember(result, title, artist, showReview) {
+    val missing by androidx.compose.runtime.key(result, title, artist, showReview) {
+        androidx.compose.runtime.produceState<List<Int>>(emptyList()) {
+            value = StudioWork.compute {
         if (!showReview || result == null) emptyList() else result.lines.indices.filter { i ->
             val line = result.lines[i]
             line.translation.isNullOrBlank() && !line.lineKey.startsWith("QQCredit") &&
                 !TtmlDomEditor.isNonSungLine(line.original, title, artist, i) &&
                 (JapaneseScript.containsHan(line.original) || JapaneseScript.containsKana(line.original))
+        }
+            }
         }
     }
     val showingGaps = showReview && gaps && missing.isNotEmpty()
@@ -520,7 +529,7 @@ internal fun FusionSearch(
                     val list = lists[slot.part.ordinal]
                     LaunchedEffect(slot, slot.page, slot.source, slot.all, versions) {
                         if (versions == null && !tagsOnly) {
-                            val target = if (slot.selected == null) 0 else 1
+                            val target = 0
                             if (list.layoutInfo.visibleItemsInfo.isEmpty()) list.scrollToItem(target)
                             else list.animateScrollToItem(target)
                         }
@@ -554,13 +563,6 @@ internal fun FusionSearch(
                                     finish = { apply(tag, xml, false, summary, null) }
                                 }
                             }
-                            AnimatedVisibility(visible = !tagsOnly && tracks.translated && !together) {
-                                StudioTabs(listOf("原文 · $primaryName", "翻译 · $donorName"),
-                                    if (active === main) 0 else 1, Modifier.padding(top = 6.dp, bottom = 4.dp)) { index ->
-                                    focusManager.clearFocus()
-                                    active = if (index == 0) main else right
-                                }
-                            }
                         }) {
                         LazyColumn(Modifier.fillMaxSize().padding(top = 6.dp),
                             contentPadding = PaddingValues(bottom = 12.dp),
@@ -572,10 +574,17 @@ internal fun FusionSearch(
                                 if (!tagsOnly && tracks.translated && (main.enabled || slot === right && right.enabled && right.hits.isNotEmpty())) {
                                     Row(Modifier.fillMaxWidth().clickable { link(!together) }.heightIn(min = 48.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
-                                        Text(if (together) "同一版本 · 原文和翻译" else "原文和翻译用同一版本", Modifier.weight(1f), fontSize = 14.sp)
+                                        Text("原文和翻译用同一版本", Modifier.weight(1f), fontSize = 14.sp)
                                         Switch(together, null)
                                     }
                                 }
+                            AnimatedVisibility(visible = !tagsOnly && tracks.translated && !together) {
+                                StudioTabs(listOf("原文 · $primaryName", "翻译 · $donorName"),
+                                    if (active === main) 0 else 1, Modifier.padding(top = 6.dp, bottom = 4.dp)) { index ->
+                                    focusManager.clearFocus()
+                                    active = if (index == 0) main else right
+                                }
+                            }
                                 if (slot.enabled) {
                                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                         verticalAlignment = Alignment.CenterVertically) {

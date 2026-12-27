@@ -26,7 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lonx.lyrico.domain.ttmlstudio.TtmlPreviewLine
 
-private fun String?.asInk(): Color? = this?.takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?")) }
+private val inkPattern = Regex("#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?")
+private fun String?.asInk(): Color? = this?.takeIf { it.matches(inkPattern) }
     ?.let { Color(android.graphics.Color.parseColor(if (it.length == 9) "#" + it.takeLast(2) + it.substring(1,7) else it)) }
 
 // This modifies display ink only. Exported TTML retains the original accent.
@@ -65,7 +66,8 @@ internal fun StyledDraftLine(
     val base = foreground ?: line.runs.firstNotNullOfOrNull { it.color.asInk() }
     val background = if (onArtwork) StudioColors.background
         else lerp(StudioColors.background, StudioColors.accent, .045f)
-    val ink = readableInk(base ?: fallback, background)
+    val ink = androidx.compose.runtime.remember(base, fallback, background) { readableInk(base ?: fallback, background) }
+    val noteInk = androidx.compose.runtime.remember(glow, ink, background) { readableInk(glow ?: ink, background) }
     val secondary = readableInk(ink.copy(alpha = .82f), background)
     val warning = readableInk(if (background.luminance() < .18f) Color(0xFFFFC77A) else Color(0xFF905100), background)
     Row(Modifier.fillMaxWidth().background(if (onArtwork) background.copy(alpha = .22f) else background).padding(horizontal = 12.dp, vertical = 9.dp)) {
@@ -73,7 +75,6 @@ internal fun StyledDraftLine(
             color = if (flagged) warning else secondary, fontSize = 12.sp)
         Column(Modifier.weight(1f)) {
             if (!live.isNullOrEmpty()) {
-                val noteInk = readableInk(glow ?: ink, background)
                 FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (unit in live) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -83,7 +84,7 @@ internal fun StyledDraftLine(
                         }
                     }
                 }
-            } else if (line.rubies.isEmpty() && line.runs.map { it.color }.distinct().size <= 1) {
+            } else if (line.rubies.isEmpty() && line.runs.all { it.color == line.runs.first().color }) {
                 Text(line.original, color = ink, fontSize = 17.sp, lineHeight = 24.sp)
             } else FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 var at = 0
@@ -96,9 +97,9 @@ internal fun StyledDraftLine(
                             run.text + next.text, run.note.orEmpty() + next.note.orEmpty())
                     if (join) at++
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (line.rubies.isNotEmpty()) Text(if (join) run.note.orEmpty() + next?.note.orEmpty() else run.note ?: " ", color = readableInk(glow ?: run.noteColor.asInk() ?: ink, background),
+                        if (line.rubies.isNotEmpty()) Text(if (join) run.note.orEmpty() + next?.note.orEmpty() else run.note ?: " ", color = if (glow != null || run.noteColor == null) noteInk else readableInk(run.noteColor.asInk() ?: ink, background),
                             fontSize = 11.sp, lineHeight = 15.sp)
-                        Text(if (join) run.text + next?.text.orEmpty() else run.text, color = readableInk(foreground ?: run.color.asInk() ?: ink, background),
+                        Text(if (join) run.text + next?.text.orEmpty() else run.text, color = if (foreground != null || run.color == null) ink else readableInk(run.color.asInk() ?: ink, background),
                             style = androidx.compose.ui.text.TextStyle(shadow = run.noteColor.asInk()?.let {
                                 androidx.compose.ui.graphics.Shadow(color = it.copy(alpha = .5f), blurRadius = 9f)
                             }), fontSize = 17.sp, lineHeight = 24.sp)

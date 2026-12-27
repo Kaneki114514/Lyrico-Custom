@@ -86,6 +86,7 @@ internal object TtmlDomEditor {
         }
         val cache = memo ?: StudioMemo()
         val (page, sourceOffsets) = cache.begin(onlineReadings, vocalLines, readingOverrides)
+        val hasNestedRuby = all.any { it.isRuby("base") && it.childElements().isNotEmpty() }
         val lineTimed = all.none { it.localName == "span" && beginEnd(it) != null }
         paragraphs.forEachIndexed { paragraphIndex, paragraph ->
             StudioWork.checkpoint()
@@ -93,6 +94,8 @@ internal object TtmlDomEditor {
                 ?.takeIf { it.isNotBlank() } ?: "L${paragraphIndex + 1}"
             lineKeys.add(lineKey)
             val header = vocalLines[paragraphIndex].isBlank()
+            val savedGroups = if (hasNestedRuby && paragraph.descendants().any { it.isRuby("base") && it.childElements().isNotEmpty() })
+                ReadingGroups.open(paragraph, lineKey) else emptyMap()
             if (!header) prepareRubyBases(document, paragraph, lineTimed)
             // Existing Ruby is canonicalised first (textContainer/timed annotations are
             // flattened to exactly base + text; the timed base is kept).
@@ -145,7 +148,7 @@ internal object TtmlDomEditor {
             }
             val japanese = !metadata &&
                 (
-                    JapaneseScript.containsKana(collected.surface) ||
+                    JapaneseScript.containsKana(collected.surface) || ReadingGroups.supports(collected.surface) || savedGroups.isNotEmpty() ||
                         (hasJapaneseContext && JapaneseScript.hasRubyBase(collected.surface))
                     )
 
@@ -167,10 +170,14 @@ internal object TtmlDomEditor {
             if (unbound > 0) untimed[lineKey] = unbound
             japaneseLineCount++
             val leading = collected.surface.length - collected.surface.trimStart().length
-            readings += resolution.readings.map { candidate ->
+            val individual = resolution.readings.map { candidate ->
                 candidate.copy(position = candidate.position - leading,
                     wordStart = if (candidate.wordStart >= 0) candidate.wordStart - leading else -1)
             }
+            val displayed = ReadingGroups.group(lineKey, collected.surface.trim(), individual, readingOverrides,
+                savedGroups, if (ReadingGroups.supports(collected.surface)) page?.lineMatches(collected.surface, start).orEmpty() else emptyMap())
+            readings += displayed
+            val groups = displayed.filter { it.id.startsWith("$lineKey:g") && it.resolved }
             timedLeafCount += leaves.size
 
             val byLeaf = resolution.readings.groupBy { it.sourceLeafId }
@@ -178,7 +185,15 @@ internal object TtmlDomEditor {
                 val reading = resolution.readingById[leaf.id]
                 val pieces = byLeaf[leaf.id].orEmpty()
                 val split = leaf.id + JapaneseRubyPerKanjiResolver.SPLIT_LEAF in readingOverrides
-                if (pieces.size > 1 && (split || pieces.any { it.manual }) &&
+                val internalBoundary = groups.any { group ->
+                    val inside = (leaf.offset + 1) until (leaf.offset + leaf.text.length)
+                    group.position + leading in inside || group.position + leading + group.base.length in inside
+                }
+                val wholeGroup = groups.any { group ->
+                    val first = group.position + leading
+                    first <= leaf.offset && first + group.base.length >= leaf.offset + leaf.text.length
+                }
+                if (pieces.size > 1 && (internalBoundary || !wholeGroup && (split || pieces.any { it.manual })) &&
                     pieces.joinToString("") { it.base } == leaf.text) {
                     val existing = canonicalRubies.firstOrNull { it.leaf.id == leaf.id }
                     val node = existing?.container ?: plainNodes[leaf.id]
@@ -202,6 +217,11 @@ internal object TtmlDomEditor {
                         addedCount++
                     }
                 }
+            }
+            for (group in groups) {
+                val from = group.position + leading
+                ReadingGroups.write(paragraph, from, from + group.base.length, requireNotNull(group.reading))
+                addedCount++
             }
         }
 
@@ -350,7 +370,7 @@ internal object TtmlDomEditor {
             if (base.childElements().isNotEmpty()) continue
             if (!ruby && !span.isTimedLeaf() && !lineTimed) continue
             val value = base.textContent
-            if (value.none(JapaneseScript::isRubyBase) || value.all(JapaneseScript::isRubyBase)) continue
+            if (value.none(JapaneseScript::isRubyBase) || value.all(JapaneseScript::isRubyBase) && !(value.any(Char::isDigit) && value.any(JapaneseScript::isHan))) continue
             val notes = if (ruby) span.descendants().filter { it.isRuby("text") } else emptyList()
             val old = notes.joinToString("") { normalizeAnnotation(it.textContent) }
             val chunks = baseRuns.findAll(value).toList()
@@ -390,7 +410,7 @@ internal object TtmlDomEditor {
         }
     }
 
-    private val baseRuns = Regex("""[々〇0-9０-９㐀-䶿一-鿿豈-﫿]+""")
+    private val baseRuns = Regex("""奇跡|軌跡|[0-9０-９]{3,}|[々〇㐀-䶿一-鿿豈-﫿]+|[0-9０-９]+""")
 
     private fun canonicalizeExistingRuby(document: Document, old: Element): CanonicalRuby? {
         val direct = old.childElements().filter { it.localName == "span" }
@@ -515,7 +535,7 @@ internal object TtmlDomEditor {
     fun hasJapaneseVocals(lines: List<String>, title: String?, artist: String?) =
         lines.withIndex().any { (i, line) ->
             !isNonSungLine(line, title, artist, i) &&
-                line.any { JapaneseScript.isHiragana(it) || JapaneseScript.isKatakana(it) || it in 'ｦ'..'ﾝ' }
+                (ReadingGroups.supports(line) || line.any { JapaneseScript.isHiragana(it) || JapaneseScript.isKatakana(it) || it in 'ｦ'..'ﾝ' })
         }
 
     private val aliases = Regex("""[(（【\[][^()（）【】\[\]]{1,100}[)）】\]]""")

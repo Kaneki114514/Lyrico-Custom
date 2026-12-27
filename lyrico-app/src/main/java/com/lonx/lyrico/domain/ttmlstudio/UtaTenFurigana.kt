@@ -17,6 +17,9 @@ data class UtaTenLookup(
     val attemptedUrl: String? = null,
     val error: String? = null,
     val matchedPercent: Int? = null,
+    val identity: String = "",
+    val titleMatches: Boolean = true,
+    val artistMatches: Boolean = true,
 ) {
     val successful: Boolean get() = entries.isNotEmpty()
 }
@@ -50,11 +53,20 @@ object UtaTenFurigana {
     }
 
     internal fun verify(lookup: UtaTenLookup, lines: List<String>): UtaTenLookup {
-        if (!lookup.successful || lines.isEmpty()) return lookup
+        if (!lookup.successful) return lookup
+        if (lines.isEmpty()) return if (lookup.titleMatches && lookup.artistMatches) lookup
+            else UtaTenLookup(error = "歌名或歌手不同，缺少原文供核对", attemptedUrl = lookup.sourceUrl)
         val page = lookup.entries as? UtaTenPageReadings
         val percent = page?.coverage(lines) ?: 0
-        return if (percent >= 60) lookup.copy(matchedPercent = percent)
-        else UtaTenLookup(error = "候选网页歌词匹配度 $percent%，未采用", attemptedUrl = lookup.sourceUrl, matchedPercent = percent)
+        val threshold = when {
+            !lookup.artistMatches -> 95
+            !lookup.titleMatches -> 80
+            else -> 60
+        }
+        val enough = lookup.artistMatches && lookup.titleMatches ||
+            lines.sumOf { songKey(it).length } >= if (lookup.artistMatches) 8 else 24
+        return if (percent >= threshold && enough) lookup.copy(matchedPercent = percent)
+        else UtaTenLookup(error = "候选 ${lookup.identity} 匹配 $percent%，需至少 $threshold% 和足够的歌词，未采用", attemptedUrl = lookup.sourceUrl, matchedPercent = percent)
     }
 
     fun lookup(title: String, artist: String, client: OkHttpClient = http,
@@ -70,6 +82,7 @@ object UtaTenFurigana {
         val start = System.nanoTime()
         fun expired() = System.nanoTime() - start > 24_000_000_000L
         fun consider(url: String, from: String): Boolean {
+            StudioWork.checkpoint()
             if (!visited.add(url) || expired()) return false
             val html = runCatching { fetchHtml(reader, url) }.getOrNull() ?: return false
             val candidate = verify(pageLookup(html, url, from, t, a), lines)
@@ -84,6 +97,7 @@ object UtaTenFurigana {
         for (url in firstPages(t, a)) if (consider(url, url)) return requireNotNull(best)
         val deferred = linkedMapOf<String, String>()
         for (search in advancedSearchUrls(t, a, lines, metadataLines)) {
+            StudioWork.checkpoint()
             if (expired()) break
             val html = runCatching { fetchHtml(reader, search) }.getOrNull() ?: continue
             val urls = lyricUrlsFromSearchHtml(html, t, a).take(3)
@@ -91,6 +105,7 @@ object UtaTenFurigana {
             if (urls.firstOrNull()?.let { consider(it, search) } == true) return requireNotNull(best)
         }
         for ((url, from) in deferred) {
+            StudioWork.checkpoint()
             if (expired()) break
             if (consider(url, from)) break
         }
@@ -204,20 +219,28 @@ object UtaTenFurigana {
             val score = if (song.isNotEmpty() && key == song) 20 else if (song.isNotEmpty() && key.contains(song)) 10 else 0
             Triple(url(titleLink) ?: return@mapNotNull null, score, artistMatches)
         }
-        return if (rows.isNotEmpty()) rows.filter { it.third }.sortedByDescending { it.second }
+        return if (rows.isNotEmpty()) rows.sortedByDescending { it.second + if (it.third) 30 else 0 }
             .map { it.first }.distinct().take(20)
         else doc.select("a[href]").mapNotNull { url(it) }.distinct().take(5)
     }
 
+    private val artistAlias = Regex("""[(【][^()【】]*[)】]""")
     private fun artistKey(value: String): String =
         java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
-            .filterNot(Char::isWhitespace).lowercase(java.util.Locale.ROOT)
+            .replace(artistAlias, "")
+            .filter(Char::isLetterOrDigit).lowercase(java.util.Locale.ROOT)
 
     internal fun sameArtist(expected: String, found: String): Boolean =
         artistKey(expected).isNotEmpty() && artistKey(expected) == artistKey(found)
 
-    internal fun sameTitle(expected: String, found: String): Boolean =
-        songKey(found).isNotEmpty() && searchQueries(expected, "artist").any { songKey(it.first) == songKey(found) }
+    internal fun sameTitle(expected: String, found: String): Boolean {
+        val key = songKey(expected)
+        val actual = songKey(found)
+        if (key.isEmpty() || actual.isEmpty()) return false
+        if (key == actual) return true
+        val variants = searchQueries(expected, "artist").map { songKey(it.first) }.filter(String::isNotEmpty).toSet()
+        return actual in variants || searchQueries(found, "artist").any { songKey(it.first) in variants }
+    }
 
     /** Detail-page identity, not a related artist or songwriter elsewhere on the page. */
     internal fun pageLookup(html: String, url: String, from: String, title: String, artist: String): UtaTenLookup {
@@ -230,16 +253,11 @@ object UtaTenFurigana {
             .takeWhile { !it.hasClass("lyricBody") && it.tagName() != "h2" }
             .firstOrNull { it.tagName() == "h3" }
             ?.selectFirst("a[href*=\"/artist/lyric/\"]")?.text().orEmpty()
-        if (artist.isNotBlank() && !sameArtist(artist, actualArtist)) {
-            return UtaTenLookup(attemptedUrl = url,
-                error = "歌手不匹配：本地 $artist，网页 ${actualArtist.ifBlank { "未确认" }}，未采用")
-        }
-        if (title.isNotBlank() && !sameTitle(title, actualTitle)) {
-            return UtaTenLookup(attemptedUrl = url,
-                error = "歌名不匹配：本地 $title，网页 ${actualTitle.ifBlank { "未确认" }}，未采用")
-        }
-        val entries = entriesFromHtml(html)
-        return if (entries.isNotEmpty()) UtaTenLookup(entries, url, from)
+        val entries = parseEntries(doc)
+        return if (entries.isNotEmpty()) UtaTenLookup(entries, url, from,
+            identity = listOf(actualTitle, actualArtist).filter(String::isNotBlank).joinToString(" / "),
+            titleMatches = title.isBlank() || sameTitle(title, actualTitle),
+            artistMatches = artist.isBlank() || sameArtist(artist, actualArtist))
             else UtaTenLookup(attemptedUrl = url, error = "该网页没有可解析的注音")
     }
 
@@ -279,7 +297,7 @@ object UtaTenFurigana {
             return UtaTenLookup(error = "仅支持 UtaTen、歌ロイド和 marumaru 的 HTTPS 歌词页")
         }
         val path = uri.path.orEmpty()
-        if (!path.startsWith("/lyric/") && !path.startsWith("/search")) {
+        if (!path.matches(Regex("/lyric/[a-zA-Z0-9]+/?")) && !path.startsWith("/search")) {
             return UtaTenLookup(error = "请粘贴 UtaTen 歌词页或搜索结果页链接")
         }
         var target = cleaned
@@ -320,8 +338,9 @@ object UtaTenFurigana {
     /** Read DOM nodes instead of pairing arbitrary nested spans with regex.
      * Preserve the base text once, even with mobile wrapper markup or invalid notes.
      */
-    fun entriesFromHtml(html: String): List<JapaneseReadingEntry> {
-        val doc = Jsoup.parse(html)
+    fun entriesFromHtml(html: String): List<JapaneseReadingEntry> = parseEntries(Jsoup.parse(html))
+
+    private fun parseEntries(doc: org.jsoup.nodes.Document): List<JapaneseReadingEntry> {
         val body = doc.selectFirst(".lyricBody .hiragana") ?: doc.selectFirst(".lyricBody")
             ?: doc.selectFirst(".hiragana") ?: return emptyList()
         val counts = linkedMapOf<JapaneseReadingEntry, Int>()

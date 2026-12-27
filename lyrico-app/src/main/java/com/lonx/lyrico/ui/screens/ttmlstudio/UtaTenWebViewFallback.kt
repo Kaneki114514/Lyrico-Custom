@@ -2,6 +2,7 @@ package com.lonx.lyrico.ui.screens.ttmlstudio
 
 import android.annotation.SuppressLint
 import android.content.Context
+import com.lonx.lyrico.domain.ttmlstudio.StudioWork
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.lonx.lyrico.domain.ttmlstudio.UtaTenFurigana
@@ -28,15 +29,15 @@ internal suspend fun lookupUtaTenWithWebView(
     for (url in UtaTenFurigana.firstPages(title, artist)) {
         if (!visited.add(url)) continue
         val page = withTimeoutOrNull(6_000) { loadPublicHtml(context, url) } ?: continue
-        val found = UtaTenFurigana.verify(UtaTenFurigana.pageLookup(page, url, url, title, artist), lines)
+        val found = StudioWork.compute { UtaTenFurigana.verify(UtaTenFurigana.pageLookup(page, url, url, title, artist), lines) }
         if (found.successful) return@withTimeoutOrNull found
     }
     for (search in UtaTenFurigana.advancedSearchUrls(title, artist, lines, metadataLines).take(5)) {
         val html = withTimeoutOrNull(6_000) { loadPublicHtml(context, search) } ?: continue
-        for (url in UtaTenFurigana.lyricUrlsFromSearchHtml(html, title, artist).take(2)) {
+        for (url in StudioWork.compute { UtaTenFurigana.lyricUrlsFromSearchHtml(html, title, artist).take(2) }) {
             if (!visited.add(url)) continue
             val page = withTimeoutOrNull(6_000) { loadPublicHtml(context, url) } ?: continue
-            val found = UtaTenFurigana.verify(UtaTenFurigana.pageLookup(page, url, search, title, artist), lines)
+            val found = StudioWork.compute { UtaTenFurigana.verify(UtaTenFurigana.pageLookup(page, url, search, title, artist), lines) }
             if (found.successful) return@withTimeoutOrNull found
         }
     }
@@ -46,9 +47,9 @@ internal suspend fun lookupUtaTenWithWebView(
 internal suspend fun lookupUtaTenFromUrlWithWebView(context: Context, url: String, title: String = "", artist: String = ""): UtaTenLookup? {
     val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
     if (uri.scheme != "https" || uri.host !in setOf("utaten.com", "happy.utaten.com") ||
-        !uri.path.orEmpty().startsWith("/lyric/")) return null
+        uri.userInfo != null || uri.port !in setOf(-1, 443) || !uri.path.orEmpty().matches(Regex("/lyric/[a-zA-Z0-9]+/?"))) return null
     val html = withTimeoutOrNull(9_000) { loadPublicHtml(context, url) } ?: return null
-    return UtaTenFurigana.pageLookup(html, url, url, title, artist)
+    return StudioWork.compute { UtaTenFurigana.pageLookup(html, url, url, title, artist) }
 }
 
 @SuppressLint("SetJavaScriptEnabled")

@@ -812,7 +812,15 @@ fun EditMetadataScreen(
     )
 
     var showSource by remember(songFileUri) { mutableStateOf(false) }
-    val preview = rememberStudioPreview(if (showSource || "lyrics" in collapsedFields) "" else raw)
+    val pager = rememberPagerState { 3 }
+    val section = pager.currentPage
+    var opened by remember(songFileUri, raw) { mutableStateOf(false) }
+    LaunchedEffect(section, raw) {
+        if (section == 1) opened = true
+        isSearchFabMenuExpanded = false
+        isFabMenuExpanded = false
+    }
+    val preview = if (!opened) null else rememberStudioPreview(if (showSource || "lyrics" in collapsedFields) "" else raw)
     val fieldsState = EditMetadataFieldsState(
         preview = preview,
         showSource = showSource,
@@ -882,8 +890,8 @@ fun EditMetadataScreen(
         openEmbedded = { showEmbedded = true },
         onShowLyricsOptions = { showLyricsActionBottomSheet = true },
     )
-    val fields: LazyListScope.(@Composable () -> Unit) -> Unit = { replayGainHeader ->
-        editMetadataFieldItems(fieldsState, fieldsActions, replayGainHeader)
+    val fields = EditorPages(pager, List(3) { androidx.compose.foundation.lazy.rememberLazyListState() }) { page, replayGainHeader ->
+        editMetadataFieldItems(fieldsState, fieldsActions, page, replayGainHeader)
     }
     val title = uiState.songInfo?.tagData?.title
         ?: uiState.songInfo?.tagData?.fileName
@@ -893,6 +901,7 @@ fun EditMetadataScreen(
     }
     val renderConfig by viewModel.lyricRenderConfig.collectAsState()
     val tracks = renderConfig?.let { com.lonx.lyrico.domain.ttmlstudio.StudioTracks.from(it) }
+    AlbumEditorTheme(editingTagData?.pictures?.frontCoverOrFallback()?.data) {
     searchSection?.let { section ->
         FusionSearch(
             editingTagData?.title?.takeIf { it.isNotBlank() }
@@ -945,18 +954,19 @@ fun EditMetadataScreen(
         remove = viewModel::removeCustomFieldValue, restore = viewModel::revertCustomField,
         load = { text -> viewModel.updateTag { copy(lyrics = text) } },
         close = { showEmbedded = false })
-    val fabMenuItemCount = remember(editingTagData) {
-        var count = 3 // 固定项：添加自定义标签、播放、字段显示设置
-        if (editingTagData != null) count += 3 // 歌词操作、封面操作、艺术家图片操作
-        count
+    val fabMenuItemCount = when (section) {
+        0 -> if (editingTagData == null) 3 else 5
+        1 -> if (editingTagData == null) 2 else 4
+        else -> 2
     }
     val snackbarHost: @Composable () -> Unit = { SnackbarHost(snackbarHostState) }
     val fabStyle = ExpandableFabMenuStyle.default()
     val actionsFabBottomOffset = 48.dp
     val searchFabBottomOffset = actionsFabBottomOffset + fabStyle.mainFabSize + 12.dp
-    val searchMenuItemCount = remember(mainSearchSources, lyricsSearchSources, coverSearchSources) {
-        listOf(mainSearchSources, lyricsSearchSources, coverSearchSources).count { it.isNotEmpty() } +
-            listOf(mainSearchSources, lyricsSearchSources).count { it.isNotEmpty() }
+    val searchMenuItemCount = when (section) {
+        0 -> (if (mainSearchSources.isEmpty()) 0 else 2) + (if (coverSearchSources.isEmpty()) 0 else 1)
+        1 -> if (lyricsSearchSources.isEmpty()) 0 else 2
+        else -> 0
     }
     // Keep FAB clearance stable across IME changes so the list's scroll range does not jump.
     // System insets are added by each page scaffold.
@@ -977,7 +987,7 @@ fun EditMetadataScreen(
                 isSearchFabMenuExpanded = expanded
             }
         ) {
-            if (mainSearchSources.isNotEmpty()) {
+            if (section == 0 && mainSearchSources.isNotEmpty()) {
                 FabMenuItem(label = "合并搜索 · 标签", icon = LucideIcons.NotebookPen,
                     iconTint = FabIconColors.indigo, onClick = {
                         isSearchFabMenuExpanded = false
@@ -999,7 +1009,7 @@ fun EditMetadataScreen(
                     }
                 )
             }
-            if (lyricsSearchSources.isNotEmpty()) {
+            if (section == 1 && lyricsSearchSources.isNotEmpty()) {
                 FabMenuItem(label = "合并搜索 · 歌词", icon = LucideIcons.NotebookPen,
                     iconTint = FabIconColors.indigo, onClick = {
                         isSearchFabMenuExpanded = false
@@ -1022,7 +1032,7 @@ fun EditMetadataScreen(
                     }
                 )
             }
-            if (coverSearchSources.isNotEmpty()) {
+            if (section == 0 && coverSearchSources.isNotEmpty()) {
                 FabMenuItem(
                     label = stringResource(R.string.action_search_cover),
                     icon = LucideIcons.ImageSearch,
@@ -1057,7 +1067,7 @@ fun EditMetadataScreen(
             isFabMenuExpanded = expanded
         }
     ) {
-        FabMenuItem(
+        if (section == 0) FabMenuItem(
             label = stringResource(R.string.action_add_custom_tag),
             icon = LucideIcons.Plus,
             iconTint = FabIconColors.blue,
@@ -1067,7 +1077,12 @@ fun EditMetadataScreen(
             }
         )
 
-        if (editingTagData != null) {
+        if (section == 1 && editingTagData != null) {
+            FabMenuItem(label = "TTML 编辑", icon = LucideIcons.NotebookPen, iconTint = FabIconColors.indigo) {
+                isFabMenuExpanded = false
+                focusLyricKey = null
+                showTtmlStudio = true
+            }
             FabMenuItem(
                 label = stringResource(R.string.action_lyrics_options),
                 icon = LucideIcons.Captions,
@@ -1079,7 +1094,7 @@ fun EditMetadataScreen(
             )
         }
 
-        if (editingTagData != null) {
+        if (section == 0 && editingTagData != null) {
             FabMenuItem(
                 label = stringResource(R.string.label_cover_options),
                 icon = LucideIcons.Image,
@@ -1377,6 +1392,7 @@ fun EditMetadataScreen(
             showLyricsProcessingSheet = false
         }
     )
+    }
 }
 
 @Composable
@@ -1394,7 +1410,7 @@ private fun EditMetadataPage(
     onBack: () -> Unit = {},
     onSave: () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
-    fields: LazyListScope.(@Composable () -> Unit) -> Unit = {},
+    fields: EditorPages? = null,
     onCalculateReplayGain: () -> Unit = {},
     onCancelReplayGain: () -> Unit = {},
     searchFab: @Composable BoxScope.() -> Unit = {},

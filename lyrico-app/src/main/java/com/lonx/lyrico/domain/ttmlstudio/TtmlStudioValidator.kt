@@ -79,7 +79,8 @@ internal object TtmlStudioValidator {
             if (!base.isRuby("base") || !note.isRuby("text")) {
                 problems += "$locator：子节点顺序或角色不是 base → text"
             }
-            if (base.childElements().isNotEmpty()) problems += "$locator：base 不是原始叶文本"
+            val grouped = base.childElements().isNotEmpty() && base.childElements().all { it.localName == "span" && !it.hasAttributeNS(StudioNames.TTS, "ruby") }
+            if (!grouped && base.childElements().isNotEmpty()) problems += "$locator：base 不是原始叶文本"
             if (note.childElements().isNotEmpty()) problems += "$locator：ruby text 不应嵌套节点"
             if (note.getAttribute("style") != StudioNames.RUBY_STYLE_ID) problems += "$locator：缺少 amllFurigana 样式引用"
             if (note.getAttribute("begin").isNotBlank() || note.getAttribute("end").isNotBlank()) {
@@ -89,7 +90,7 @@ internal object TtmlStudioValidator {
             val inherited = clock != null && clock.localName == "span" && beginEnd(clock) != null &&
                 !base.hasAttribute("begin") && !base.hasAttribute("end") &&
                 !container.hasAttribute("begin") && !container.hasAttribute("end")
-            if (requireTimedBase && !inherited && beginEnd(base) == null) {
+            if (requireTimedBase && !inherited && beginEnd(base) == null && !(grouped && base.descendants().any { beginEnd(it) != null })) {
                 problems += "$locator：逐字原文 base 缺少原始 begin/end"
             }
             if (!JapaneseScript.isReading(note.textContent.orEmpty())) problems += "$locator：注音不是有效假名"
@@ -146,6 +147,7 @@ internal object TtmlStudioValidator {
                 if (child !is Element) continue
                 if (child.isRuby("container")) {
                     val base = child.descendants().firstOrNull { it.isRuby("base") } ?: continue
+                    if (base.childElements().isNotEmpty() && beginEnd(base) == null) { visit(base); continue }
                     val timing = beginEnd(base) ?: beginEnd(child) ?: annotationsTiming(child)
                     // Untimed ruby inherits the paragraph clock. Paragraph.surface still protects its text.
                     if (timing.first.isNotBlank() || timing.second.isNotBlank())

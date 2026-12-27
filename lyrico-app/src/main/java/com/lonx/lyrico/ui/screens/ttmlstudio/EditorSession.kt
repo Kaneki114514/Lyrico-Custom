@@ -46,12 +46,6 @@ internal class EditorSession(
         return result
     }
 
-    suspend fun edit(raw: String, row: TtmlPreviewLine, original: String, translation: String): String {
-        val baseline = initial(raw)
-        require(baseline.report.canExport) { "原文件检查未通过" }
-        return StudioWork.compute { StudioDraft.edit(baseline.outputTtml, row, original, translation) }
-    }
-
     suspend fun artwork() = StudioWork.compute { covers.artwork { runCatching { decodeCoverForTtmlStudio(bytes) }.getOrNull() } }
     suspend fun palette(cover: CoverImage?) = lock.withLock {
         StudioWork.compute { memo.palette(TtmlStudioRequest("", cover = cover)).first }
@@ -59,7 +53,7 @@ internal class EditorSession(
 
     suspend fun lookup(rows: List<TtmlPreviewLine>, name: String, singer: String,
                        refresh: Boolean, url: String? = null): UtaTenLookup {
-        val song = StudioSong(title, artist, rows)
+        val song = StudioWork.compute { StudioSong(title, artist, rows) }
         if (!song.needsReadings && url == null) return UtaTenLookup()
         val key = Query(name, singer, song.original, url)
         return try {
@@ -73,10 +67,12 @@ internal class EditorSession(
                 var found = primary
                 if (!found.successful && url != null) {
                     found = lookupUtaTenFromUrlWithWebView(context, url, name, singer) ?: primary
-                } else if (!found.successful && name.isNotBlank() && singer.isNotBlank()) {
+                } else if (!found.successful && found.matchedPercent == null && name.isNotBlank() && singer.isNotBlank()) {
                     found = lookupUtaTenWithWebView(context, name, singer, song.sung, song.original) ?: primary
                 }
-                if (url != null) UtaTenFurigana.verify(found, song.sung)
+                if (url != null && found.successful) StudioWork.compute {
+                    found.copy(matchedPercent = (found.entries as? UtaTenPageReadings)?.coverage(song.sung) ?: 0)
+                }
                 else found
             }
         } catch (e: CancellationException) {

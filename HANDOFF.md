@@ -1,16 +1,18 @@
-# Lyrico Custom V39
+# Lyrico Custom V40
 
-为约两千首本地歌曲保留逐字时间、双语与假名校对，并消除 V38 歌词右栏和搜索双层面板。分支 `custom/v1.8.0`，上游 Replica0110/Lyrico `v1.8.0` = `20aa4fdb9017b1f67105c09d0bcfacaec22d4c92`。个人仓库没有该提交对象，故以共祖重建同树快照 `2d3e37484a049443a08771581ad05221ec77cbad`，树 `a41062a599a13cf111a7685ba0f3f7bb863fdd26`。旧分支 `fix/ttml-utaten-auto-search-per-kanji` 的 V38 为 `4ea250dffd5474d1d38408608bed8ae7ef977ec0`，保持不动。
+个人分支 `custom/v1.8.0` 从 V39 `c940250f` 继续。上游 Replica0110/Lyrico v1.8.0 的 `20aa4fdb` 与本仓库 `2d3e3748` 同树，迁移已完成。旧分支未改。以下路径相对 `lyrico-app/src/main/java/com/lonx/lyrico/`。
 
-## 下一轮按反馈定位
+## 按真机反馈定位
 
-- 单曲编辑 → 歌词。查看 `ui/screens/edit/EditMetadata{Screen,Presentation,ViewModel}.kt`、`StudioPreview.kt` 和 `StyledDraftLine.kt`。原生列表全宽预览，点行校对，字段按钮切换源码、内嵌轨和 TTML。内嵌轨单独保存，批量备份可载回草稿。保留上游撤销、回放增益、长按封面、双主题和滚动栏。
-- 搜索菜单 → 合并搜索（标签或歌词）。`FusionSearch.kt` 复用 ActionBottomSheet、SourcePillTabRow，`domain/ttmlstudio/Fusion*` 负责原译独立选择、Apple 原轴、QQ 译文和署名、校对与输出。CatalogDetails 按缺项补查。设置 → 在线搜索可调顺序，插件管理新增订阅预填官方地址，仍须确认安装。插件沿用 Host API 5，日区配置仅作用于请求。
-- `ui/screens/ttmlstudio/{TtmlStudioDialog,EditorSession}.kt` 和 `domain/ttmlstudio/{TtmlDomEditor,UtaTenFurigana,JapaneseRubyPerKanjiResolver,AmllCoverColor}.kt` 管理读音、合拆、离线补全、封面色、手动色与导出。应用修改草稿，保存才写歌曲。
-- 多选 → 歌词转换，见 `ui/screens/batch/BatchLyricsFormat*`、`worker/processor/{LyricsFormatProcessor,BatchStudio,StudioCheckpoint}.kt`。逐首搜索合并、标注、配色、备份和回读，任务详情暂停、续作和按原因重试。普通批量与索引沿用上游。
+- 单曲编辑 → 数据 / 歌词 / 回放增益。看 `ui/screens/edit/EditMetadata{Screen,Presentation,Miuix,Salt}.kt`、`EditorPages.kt`、`AlbumEditorTheme.kt`。三栏独立滚动，封面取色和原生页框共用，搜索随当前栏目变化。嵌入轨管理沿用 V39。
+- 歌词 → 合并搜索。看同目录 `FusionSearch.kt`。原译选择在开关下方展开，来源条左右保留取消与应用。保留独立版本、源顺序、增量结果和对齐校对。
+- 歌词 → 点行或 TTML 编辑。看 `ui/screens/ttmlstudio/{TtmlStudioDialog,EditorSession}.kt`、`ui/screens/edit/StyledDraftLine.kt`。全宽预览，右下菜单打开一键编辑、配色、假名搜索、手工输入、导出。配色确认生效，应用回草稿，保存才写歌曲。
+- `domain/ttmlstudio/` 中，`UtaTenFurigana.kt`、`SongPageReadings.kt` 处理歌名异写、歌手和歌词覆盖率、行序。指定网页须确认，零匹配返回重选。自动搜索先在线，未命中才回退。`ReadingGroups.kt`、`TtmlDomEditor.kt`、`TtmlStudioValidator.kt` 保留合读 base 内各时间片，支持连续数字、同音斜线和手工合拆。`StudioDraft.kt` 按 Unicode 码点最长公共子序列定位增删，插入时细分相邻时间段，可查看估时。复杂声部跨层合读需分段校对。
 
-## 构建与验证
+## 性能与验证
 
-`com.lonx.lyrico`，`1.8.0-V39`，code 682（上游首父计数 681）。JDK 21、SDK 37.2、NDK r29、CMake 4.1.2，递归子模块。assembleDebug 成功，ARM64、ARM32 以原 V25 证书本地重签，已核对 v3、包名、版本、ABI 和 16 KB ZIP 对齐。15 个 JVM 定向测试及合成 SYLT/USLT、文本对齐检查通过。未跑全回归、实际歌曲或真机。小米 14 Pro 待确认覆盖安装、亮暗主题与双引擎键盘/返回/滑动、在线命中、播放器和大库续作。
+对照上游，V39 打开数据页就启动整首预览解析。V40 延迟到首次进入歌词栏，复用列表状态和颜色计算，逐行懒加载。搜索改为后台一次评分和校对筛选，跳过已明确不符页面的 WebView 重试，手工覆盖与网络结果合并为一次转换。封面复用后台采样缓存。未触发整库扫描。
 
-只在开发分支提交，消息含 `[skip ci]`。保持上游署名、第三方许可及对应源码。禁止提交证书、密码、附件和日志。优先沿用原生组件与插件，保护原始时间轴和用户改动。下一轮按真机反馈定位，避免重复全量构建。
+JDK 21、SDK 37.2、NDK r29、CMake 4.1.2，递归子模块，ARM64 assembleDebug，包名 `com.lonx.lyrico`，`1.8.0-V40` / 683。定向 JVM 16 项通过，见 `lyrico-app/src/test/java/com/lonx/lyrico/domain/ttmlstudio/{V40Test,FusionSessionTest,JapaneseRubyPerKanjiResolverTest,StudioRoundTripTest}.kt`。合成 500 行 5000 时间片单次只读预览 66 ms、完整转换含回读 532 ms，用于区分两条路径。未测实际帧率、真实作品或全套回归。
+
+小米 14 Pro 待测覆盖安装、双主题系统栏、键盘和返回、滑动与开关位置、线上命中、撤销与目标播放器的跨时间片 ruby 渲染。仅当前开发分支提交，带 `[skip ci]`，勿提交签名材料。

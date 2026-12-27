@@ -37,7 +37,20 @@ internal class UtaTenPageReadings(
         val keys = lines.filter(JapaneseScript::hasRubyBase).map(::songKey).filter { it.isNotEmpty() }.distinct()
         val samples = keys.flatMap { it.windowed(minOf(5, it.length)) }.distinct()
         if (samples.isEmpty()) return 0
-        return samples.count { if (it.length == 5) windows?.contains(it) ?: text.contains(it) else text.contains(it) } * 100 / samples.size
+        val partial = samples.count { if (it.length == 5) windows?.contains(it) ?: text.contains(it) else text.contains(it) } * 100 / samples.size
+        var cursor = 0
+        var hits = 0
+        val ordered = lines.map(::songKey).filter { it.length >= 4 }
+        if (ordered.size < 2) return partial
+        for (line in ordered) {
+            val anchor = line.take(minOf(6, line.length))
+            val index = text.indexOf(anchor, cursor)
+            if (index >= 0) {
+                cursor = index + anchor.length
+                hits++
+            }
+        }
+        return (partial * 2 + hits * 100 / ordered.size) / 3
     }
 
     /** Known alternate lyric spelling, accepted only at a uniquely anchored occurrence.

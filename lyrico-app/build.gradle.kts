@@ -58,8 +58,8 @@ android {
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Official v1.8.0 has 681 first-parent commits. Keep upgrades stable in shallow checkouts.
-        versionCode = 682
-        versionName = "1.8.0-V39"
+        versionCode = 683
+        versionName = "1.8.0-V40"
 
         externalNativeBuild {
             cmake {

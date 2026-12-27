@@ -60,9 +60,16 @@ internal class EditMetadataFieldsActions(
 internal fun LazyListScope.editMetadataFieldItems(
     state: EditMetadataFieldsState,
     actions: EditMetadataFieldsActions,
+    page: Int,
     replayGainHeader: @Composable () -> Unit,
 ) {
     state.fieldBlocks.forEach { block ->
+        val section = when {
+            block.kind == EditFieldKind.ReplayGain -> 2
+            block.fields.first().code == "lyrics" -> 1
+            else -> 0
+        }
+        if (section != page) return@forEach
         val preview = state.preview
         if (block.fields.first().code == "lyrics" && !state.showSource &&
             !state.editingTagData?.lyrics.isNullOrBlank() && "lyrics" !in state.collapsedFields &&
@@ -76,7 +83,7 @@ internal fun LazyListScope.editMetadataFieldItems(
                     LyricTools(state, actions)
                 }
             }
-            if (preview != null) items(preview.size, key = { "studio-line-$it" }) { index ->
+            if (preview != null) items(preview.size, contentType = { "lyric" }, key = { "studio-line-$it" }) { index ->
                 val line = preview[index]
                 Box(Modifier.clickable { actions.openStudio(line.lineKey) }) {
                     StyledDraftLine(line, StudioColors.ink, colored = true, number = index + 1)

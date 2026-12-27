@@ -58,19 +58,19 @@ internal fun EditMetadataPageMiuix(
     onBack: () -> Unit,
     onSave: () -> Unit,
     snackbarHost: @Composable () -> Unit,
-    fields: LazyListScope.(@Composable () -> Unit) -> Unit,
+    fields: EditorPages?,
     onCalculateReplayGain: () -> Unit,
     onCancelReplayGain: () -> Unit,
     searchFab: @Composable BoxScope.() -> Unit,
     fab: @Composable BoxScope.() -> Unit,
 ) {
-    if (uiState.editingTagData == null) {
+    if (uiState.editingTagData == null || fields == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             EditMetadataLoadingIndicatorMiuix()
         }
         return
     }
-    val topBarListState = rememberLazyListState()
+    val topBarListState = fields.lists[fields.pager.currentPage]
     val topAppBarScrollBehavior = rememberPageScrollBehavior { topBarListState.canScrollBackward }
     GlassFabBackdrop(
         background = {
@@ -98,17 +98,12 @@ internal fun EditMetadataPageMiuix(
                     )
                 },
             ) { paddingValues ->
-                LazyColumn(
-                    state = topBarListState,
-                    modifier = Modifier.imePadding().pageScroll(topAppBarScrollBehavior),
-                    contentPadding = scaffoldContentPadding(paddingValues, bottomExtra = fabBottomPadding),
-                ) {
-                    fields {
+                fields.Content(scaffoldContentPadding(paddingValues, bottomExtra = fabBottomPadding),
+                    Modifier.pageScroll(topAppBarScrollBehavior)) {
                         ReplayGainHeaderMiuix(
                             uiState, uiState.replayGainCalculateProgress,
                             onCalculateReplayGain, onCancelReplayGain,
                         )
-                    }
                 }
             }
         },

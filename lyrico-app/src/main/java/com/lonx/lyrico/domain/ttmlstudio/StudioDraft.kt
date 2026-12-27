@@ -1,6 +1,7 @@
 package com.lonx.lyrico.domain.ttmlstudio
 
 import com.lonx.lyrico.domain.lyrics.document.TtmlXml
+import com.lonx.lyrico.domain.lyrics.document.TtmlTime
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
@@ -105,12 +106,20 @@ internal object StudioDraft {
             .map { it.textContent.trim() }.filter { it.isNotEmpty() }
     }
 
-    fun edit(xml: String, line: TtmlPreviewLine, original: String, translation: String): String {
+    fun edit(xml: String, line: TtmlPreviewLine, original: String, translation: String,
+             inspect: ((String) -> Unit)? = null): String {
         val doc = TtmlXml.parse(xml)
         val index = paragraphs(doc).withIndex().single { key(it.value, it.index) == line.lineKey }
         val p = index.value
         require(TtmlDomEditor.surfaceText(p).trim() == line.original) { "原句已变化，请重新选择" }
         if (original != line.original) replaceText(p, original)
+        if (inspect != null) {
+            val times = p.elements("span").filter { it.hasAttribute("begin") && it.hasAttribute("end") &&
+                it.elements("span").none { child -> child.hasAttribute("begin") } }
+            inspect(times.joinToString("  ·  ") {
+                "${TtmlDomEditor.surfaceText(it)}  ${it.getAttribute("begin")}–${it.getAttribute("end")}"
+            }.ifBlank { "逐行时间保持不变" })
+        }
         if (translation != line.translation.orEmpty()) {
             val existing = doc.elements("text").filter {
                 (it.parentNode as? Element)?.localName == "translation" && it.getAttribute("for") == line.lineKey
@@ -194,53 +203,85 @@ internal object StudioDraft {
         walk(p)
         val before = nodes.joinToString("") { it.nodeValue }
         val after = before.takeWhile { it.isWhitespace() } + replacement + before.takeLastWhile { it.isWhitespace() }
-        val left = before.commonPrefixWith(after).length
-        val right = before.drop(left).commonSuffixWith(after.drop(left)).length
-        val end = before.length - right
-        var offset = 0
-        val touched = nodes.filter {
-            val start = offset
-            offset += it.nodeValue.length
-            start < end && offset > left || left == end && start <= left && offset >= left
-        }.let { if (left == end) it.take(1) else it }
-        require(touched.isNotEmpty())
-        val first = touched.first()
-        val parent = first.parentNode as Element
-        val startOffset = nodes.takeWhile { it !== first }.sumOf { it.nodeValue.length }
-        val stopOffset = startOffset + touched.sumOf { it.nodeValue.length }
-        val value = after.substring(startOffset, after.length - (before.length - stopOffset))
-        require(value.isNotEmpty()) { "不能清空独立时间段，请同时选取相邻文字" }
-        if (touched.size > 1) {
-            val spans = touched.map { it.parentNode as Element }
-            require(spans.all {
-                it.parentNode == parent.parentNode && it.localName == "span" && it.childNodes.length == 1 &&
-                    it.hasAttribute("begin") && it.hasAttribute("end") && !it.hasAttributeNS(StudioNames.TTS, "ruby")
-            } && spans.zipWithNext().all { (a, b) -> a.nextSibling == b }) { "跨层或带注音的时间段不能直接合并" }
-            if (value.codePointCount(0, value.length) == touched.sumOf {
-                    it.nodeValue.codePointCount(0, it.nodeValue.length)
-                }) {
-                var pos = 0
-                for (n in touched) {
-                    val next = value.offsetByCodePoints(pos, n.nodeValue.codePointCount(0, n.nodeValue.length))
-                    n.nodeValue = value.substring(pos, next)
-                    pos = next
-                }
-                require(TtmlDomEditor.surfaceText(p) == after)
-                return
+        // Align Unicode scalars, then assign each edit gap to its local source intervals.
+        val old = before.codePoints().toArray()
+        val next = after.codePoints().toArray()
+        require(old.isNotEmpty() && old.size.toLong() * next.size <= 4_000_000) { "单行过长，请分段校对" }
+        val owners = nodes.flatMap { n -> List(n.nodeValue.codePointCount(0, n.nodeValue.length)) { n } }
+        val table = Array(old.size + 1) { IntArray(next.size + 1) }
+        for (i in old.indices.reversed()) for (j in next.indices.reversed()) {
+            table[i][j] = if (old[i] == next[j]) table[i + 1][j + 1] + 1
+                else maxOf(table[i + 1][j], table[i][j + 1])
+        }
+        val output = nodes.associateWith { StringBuilder() }
+        var i = 0
+        var j = 0
+        var a = 0
+        var b = 0
+        fun gap() {
+            for (k in b until j) {
+                val slot = if (a == i) maxOf(0, a - 1) else a + (k - b) * (i - a) / (j - b)
+                output.getValue(owners[slot]).appendCodePoint(next[k])
             }
-            require(touched.size <= 4 && value.codePointCount(0, value.length) == 1 &&
-                left == startOffset && end == stopOffset) { "多时间段修改请按词分次操作，避免丢失逐字时间" }
-            parent.setAttribute("end", spans.last().getAttribute("end"))
-            spans.drop(1).forEach { it.parentNode.removeChild(it) }
         }
-        if (parent.getAttributeNS(StudioNames.TTS, "ruby") == "base") {
-            val container = parent.parentNode as Element
-            require(container.getAttributeNS(StudioNames.TTS, "ruby") == "container" &&
-                container.elements("span").size == 2 && parent.hasAttribute("begin")) { "复杂注音结构，已保留原句" }
-            parent.removeAttributeNS(StudioNames.TTS, "ruby")
-            container.parentNode.replaceChild(parent, container)
+        while (i < old.size && j < next.size) {
+            if (old[i] == next[j]) {
+                gap()
+                output.getValue(owners[i]).appendCodePoint(next[j])
+                a = ++i
+                b = ++j
+            } else if (table[i + 1][j] >= table[i][j + 1]) i++ else j++
         }
-        first.nodeValue = value
+        i = old.size
+        j = next.size
+        gap()
+        fun clock(e: Element, attr: String) = TtmlTime.parseMsOrNull(e.getAttribute(attr))
+        for ((node, builder) in output) {
+            val value = builder.toString()
+            if (node.nodeValue == value) continue
+            val span = node.parentNode as Element
+            // Invalidate only a note whose actual base changed.
+            generateSequence(span) { it.parentNode as? Element }.takeWhile { it != p }.toList()
+                .filter { it.getAttributeNS(StudioNames.TTS, "ruby") == "base" }.forEach { base ->
+                    val container = base.parentNode as Element
+                    base.removeAttributeNS(StudioNames.TTS, "ruby")
+                    container.parentNode.replaceChild(base, container)
+                }
+            val start = clock(span, "begin")
+            val end = clock(span, "end")
+            if (span == p || span.childNodes.length != 1 || start == null || end == null) {
+                node.nodeValue = value
+                continue
+            }
+            if (value.isEmpty()) {
+                val left = span.previousSibling as? Element
+                val right = span.nextSibling as? Element
+                if (left != null && clock(left, "end") == start) left.setAttribute("end", span.getAttribute("end"))
+                else if (right != null && clock(right, "begin") == end) right.setAttribute("begin", span.getAttribute("begin"))
+                span.parentNode.removeChild(span)
+                continue
+            }
+            val chars = value.codePoints().toArray()
+            if (chars.size <= node.nodeValue.codePointCount(0, node.nodeValue.length)) {
+                node.nodeValue = value
+                continue
+            }
+            require(start >= (clock(p, "begin") ?: 0L) && end >= start && end <= (clock(p, "end") ?: Long.MAX_VALUE)) {
+                "原时间超出句界，请先校对时间"
+            }
+            // Preserve the styled voice and any unique identifier on the original parent.
+            span.textContent = ""
+            span.removeAttribute("begin")
+            span.removeAttribute("end")
+            fun boundary(k: Int) = (start + (end - start) * k / chars.size).toString() + "ms"
+            chars.forEachIndexed { k, point ->
+                val child = p.ownerDocument.createElementNS(StudioNames.TTML, "span")
+                child.setAttribute("begin", boundary(k))
+                child.setAttribute("end", boundary(k + 1))
+                child.textContent = String(Character.toChars(point))
+                span.appendChild(child)
+            }
+        }
         require(TtmlDomEditor.surfaceText(p) == after) { "文本核对失败，已保留原句" }
     }
 }

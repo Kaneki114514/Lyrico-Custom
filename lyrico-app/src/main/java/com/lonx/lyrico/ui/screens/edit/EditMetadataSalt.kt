@@ -45,13 +45,13 @@ internal fun EditMetadataPageSalt(
     onBack: () -> Unit,
     onSave: () -> Unit,
     snackbarHost: @Composable () -> Unit,
-    fields: LazyListScope.(@Composable () -> Unit) -> Unit,
+    fields: EditorPages?,
     onCalculateReplayGain: () -> Unit,
     onCancelReplayGain: () -> Unit,
     searchFab: @Composable BoxScope.() -> Unit,
     fab: @Composable BoxScope.() -> Unit,
 ) {
-    if (uiState.editingTagData == null) {
+    if (uiState.editingTagData == null || fields == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             EditMetadataLoadingIndicatorSalt()
         }
@@ -69,16 +69,12 @@ internal fun EditMetadataPageSalt(
                 },
                 snackbarHost = snackbarHost,
             ) { paddingValues ->
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = scaffoldContentPadding(paddingValues, bottomExtra = fabBottomPadding),
-                ) {
-                    fields {
+                fields.Content(scaffoldContentPadding(paddingValues, bottomExtra = fabBottomPadding),
+                    Modifier) {
                         ReplayGainHeaderSalt(
                             uiState, uiState.replayGainCalculateProgress,
                             onCalculateReplayGain, onCancelReplayGain,
                         )
-                    }
                 }
             }
         },

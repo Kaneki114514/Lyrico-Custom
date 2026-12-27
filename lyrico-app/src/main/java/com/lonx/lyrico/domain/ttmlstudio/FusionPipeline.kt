@@ -38,7 +38,7 @@ internal object FusionPipeline {
         lookup?.let(checkLookup)
         val result = StudioWork.compute {
             TtmlStudioEngine.convert(TtmlStudioRequest(xml, title, artist, cover,
-                onlineReadings = lookup?.entries.orEmpty(), applyColors = cover != null))
+                onlineReadings = lookup?.entries.orEmpty(), offlineReadingsEnabled = lookup?.successful == false, applyColors = cover != null))
         }
         return result to lookup
     }

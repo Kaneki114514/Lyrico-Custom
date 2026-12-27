@@ -1,7 +1,14 @@
 package com.lonx.lyrico.ui.screens.ttmlstudio
 
 import com.lonx.lyrico.ui.components.StudioColors
-import com.lonx.lyrico.ui.components.StudioNavigation
+import com.lonx.lyrico.ui.components.fab.ExpandableFabMenu
+import com.lonx.lyrico.ui.components.fab.FabMenuItem
+import com.lonx.lyrico.ui.components.dialog.YesNoDialog
+import com.lonx.lyrico.domain.ttmlstudio.UtaTenFurigana
+import com.lonx.lyrico.domain.ttmlstudio.ReadingGroups
+import com.lonx.lyrico.domain.ttmlstudio.StudioWork
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.lonx.lyrico.ui.components.StudioAction
 import com.lonx.lyrico.ui.components.icons.LucideIcons
 import com.lonx.lyrico.ui.components.sheet.ActionBottomSheet
@@ -16,7 +23,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.CompositionLocalProvider
-import com.lonx.lyrico.ui.components.StudioLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -91,8 +97,6 @@ import com.lonx.lyrico.domain.ttmlstudio.TtmlTimePrecision
 import com.lonx.lyrico.domain.ttmlstudio.UtaTenLookup
 import com.lonx.lyrico.domain.ttmlstudio.normalizeHex
 import com.lonx.lyrico.ui.components.button.PillButton
-import com.lonx.lyrico.ui.components.button.PillButtonDefaults
-import com.lonx.lyrico.ui.components.button.PillButtonSize
 import com.lonx.lyrico.ui.theme.LocalUiEngine
 import kotlinx.coroutines.Job
 import com.moriafly.salt.ui.SaltTheme
@@ -203,11 +207,10 @@ internal fun TtmlStudioDialog(
     var onlineLookup by remember { mutableStateOf<UtaTenLookup?>(null) }
     var manualUtaTenUrl by remember { mutableStateOf("") }
     var selectedLine by remember { mutableStateOf<String?>(null) }
-    val studioPager = androidx.compose.foundation.pager.rememberPagerState { 2 }
-    val tab = studioPager.currentPage + 1
-    fun showTab(number: Int) {
-        scope.launch { studioPager.animateScrollToPage(number - 1) }
-    }
+    var paletteOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<UtaTenLookup?>(null) }
+    var approved by remember { mutableStateOf<UtaTenLookup?>(null) }
     var oneTap by remember { mutableStateOf(false) }
     var networkAttempt by remember(rawLyrics, title, artist) { mutableStateOf(0) }
 
@@ -288,50 +291,57 @@ internal fun TtmlStudioDialog(
             val manualColors = coverRequested && coverPalette?.let {
                 it.foregroundHex != foregroundDraft || it.glowHex != glowDraft
             } == true
-            val cachedCover = decodedCover
+            val cachedCover = decodedCover.takeIf { auto || coverRequested }
             val artwork = async { cachedCover ?: if (auto) session.artwork() else null }
             val rows = result?.previewLines.orEmpty().filterNot {
                 it.lineKey + TtmlDomEditor.SKIP_RUBY in readingDrafts
             }
-            val needKana = com.lonx.lyrico.domain.ttmlstudio.StudioSong(title, artist, rows).needsReadings
+            val needKana = StudioWork.compute { com.lonx.lyrico.domain.ttmlstudio.StudioSong(title, artist, rows).needsReadings }
             searching = when {
                 url != null -> "正在读取指定网页 · $name / $singer"
                 needKana -> "正在搜索假名 · ${name.ifBlank { "未填歌名" }} / ${singer.ifBlank { "未填歌手" }}"
                 else -> "正在处理封面"
             }
-            val fresh = session.lookup(rows, name, singer, refresh = !auto, url = url)
+            val accepted = approved
+            approved = null
+            val fresh = accepted ?: session.lookup(rows, name, singer, refresh = !auto, url = url)
             val cover = artwork.await()
             job.ensureActive()
             if (url != null && !fresh.successful) {
                 message = fresh.error ?: "网页未匹配，保留现有读音"
                 return@LaunchedEffect
             }
+            if (url != null && accepted == null) {
+                pending = fresh
+                return@LaunchedEffect
+            }
+            if (fresh.successful || auto) offline = needKana && !fresh.successful && onlineLookup?.successful != true
             busy = true
             searching = null
             searchJob = null
             decodedCover = cover
-            if (cover != null) coverRequested = true
+            if (auto && cover != null) coverRequested = true
             val lookup = if (fresh.successful) fresh else onlineLookup?.takeIf { it.successful } ?: fresh
-            if (needKana && !fresh.successful) message = if (lookup.successful) "刷新失败，已保留上次读音" else "未取得可靠读音，已保留原注和手动修改"
+            if (needKana && !fresh.successful) message = if (lookup.successful) "刷新失败，已保留上次读音" else listOfNotNull(fresh.error, if (offline) "已转离线补全，请复核" else "保留原注和手动修改").joinToString(" · ")
             if (auto && !coverRequested) message = listOfNotNull(message, if (coverBytes == null || coverBytes.isEmpty()) "没有可用封面，保留原配色" else "封面解码失败，保留原配色").joinToString(" · ")
-            val retained = session.fillRepeats(result, session.overrides(readingDrafts, automaticReadings))
+            val retained = StudioWork.compute {
+                session.fillRepeats(result, session.overrides(readingDrafts, automaticReadings))
+            }
             val request = TtmlStudioRequest(working, title, artist, cover, applyColors = coverRequested,
-                readingOverrides = retained.filterKeys { it.endsWith(TtmlDomEditor.SKIP_RUBY) },
-                onlineReadings = lookup.entries, offlineReadingsEnabled = offline)
+                readingOverrides = retained, onlineReadings = lookup.entries, offlineReadingsEnabled = offline,
+                manualForegroundHex = if (manualColors) normalizeHex(foregroundDraft) else null,
+                manualGlowHex = if (manualColors) normalizeHex(glowDraft) else null)
             val converted = session.convert(request)
-            coverPalette = converted.palette
-            if (!manualColors) {
+            if (!manualColors && coverRequested) {
+                coverPalette = converted.palette
                 foregroundDraft = converted.palette.foregroundHex
                 glowDraft = converted.palette.glowHex
             }
-            automaticReadings = converted.readings.associate { it.id to it.reading.orEmpty() }
+            automaticReadings = StudioWork.compute {
+                converted.readings.filterNot { it.manual }.associate { it.id to it.reading.orEmpty() }
+            }
             readingDrafts = automaticReadings + retained
-            val changedColors = foregroundDraft != converted.palette.foregroundHex || glowDraft != converted.palette.glowHex
-            result = if (retained.isNotEmpty() || changedColors) {
-                session.convert(request.copy(readingOverrides = retained,
-                    manualForegroundHex = if (changedColors) normalizeHex(foregroundDraft) else null,
-                    manualGlowHex = if (changedColors) normalizeHex(glowDraft) else null))
-            } else converted
+            result = if (coverRequested) converted else converted.copy(palette = coverPalette ?: converted.palette)
             onlineLookup = lookup
         } finally {
             if (searchJob === job) { searchJob = null; searching = null }
@@ -348,20 +358,19 @@ internal fun TtmlStudioDialog(
     ) {
         cancelLookup()
         val submitted = currentOverrides()
-        val overrides = session.fillRepeats(result, submitted)
-        val filled = overrides.size - submitted.size
-        val invalid = overrides.keys.firstOrNull {
-            !it.endsWith(TtmlDomEditor.SKIP_RUBY) && !readingFlag(it) && !JapaneseScript.isReading(overrides.getValue(it))
+        val invalid = submitted.keys.firstOrNull {
+            !it.endsWith(TtmlDomEditor.SKIP_RUBY) && !readingFlag(it) && submitted[it] != "Join" && !JapaneseScript.isReading(submitted.getValue(it))
         }
         if (invalid != null) {
             val item = result?.readings?.firstOrNull { it.id == invalid }
             message = "${item?.lineKey.orEmpty()}「${item?.base.orEmpty()}」请只填写假名，清空可恢复自动读音"
-            showTab(1)
             return
         }
         busy = true
         message = null
         scope.launch {
+            val overrides = StudioWork.compute { session.fillRepeats(result, submitted) }
+            val filled = overrides.size - submitted.size
             val converted = session.convert(TtmlStudioRequest(working, title, artist, decodedCover,
                 applyColors = coverRequested || foreground != null, readingOverrides = overrides,
                 manualForegroundHex = foreground, manualGlowHex = glow,
@@ -376,9 +385,7 @@ internal fun TtmlStudioDialog(
             automaticReadings = converted.readings.filterNot { it.manual }.associate { it.id to it.reading.orEmpty() }
             readingDrafts = converted.readings.associate { item ->
                 item.id to (if (item.manual) overrides[item.id].orEmpty().trim() else item.reading.orEmpty())
-            } + overrides.filterKeys {
-                it.endsWith(TtmlDomEditor.SKIP_RUBY) || readingFlag(it)
-            }
+            } + overrides.mapValues { (id, note) -> if (note == "Join") converted.readings.firstOrNull { it.id == id }?.reading.orEmpty() else note }
             if (onDone != null && converted.report.canExport && tracks != null) {
                 val output = runCatching { session.output(converted, tracks) }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -395,7 +402,7 @@ internal fun TtmlStudioDialog(
         val typedForeground = normalizeHex(foregroundDraft)
         val typedGlow = normalizeHex(glowDraft)
         if (!resetToCover && (typedForeground == null || typedGlow == null)) {
-            showTab(2)
+            paletteOpen = true
             message = "颜色必须填写为 #RRGGBB，例如 #FFBDC1；本次未替换现有结果。"
             return
         }
@@ -433,7 +440,7 @@ internal fun TtmlStudioDialog(
         val typedForeground = normalizeHex(foregroundDraft)
         val typedGlow = normalizeHex(glowDraft)
         if (typedForeground == null || typedGlow == null) {
-            showTab(2)
+            paletteOpen = true
             message = "颜色必须填写为 #RRGGBB，例如 #FFBDC1；本次未替换现有结果。"
             return
         }
@@ -450,9 +457,7 @@ internal fun TtmlStudioDialog(
     val linesByKey = remember(current) { current?.previewLines.orEmpty().associateBy { it.lineKey } }
     val active = selectedLine?.let { linesByKey[it] }
     val dirty = active != null && (draftOriginal != active.original || draftTranslation != active.translation.orEmpty())
-    val japanese = remember(current, title, artist) {
-        TtmlDomEditor.hasJapaneseVocals(current?.previewLines.orEmpty().map { it.original }, title, artist)
-    }
+    val japanese = current?.readings?.isNotEmpty() == true
     val look = studioLook()
     val materialScheme = (if (look.background.luminance() < .3f) darkColorScheme()
         else androidx.compose.material3.lightColorScheme()).copy(
@@ -488,11 +493,18 @@ internal fun TtmlStudioDialog(
             val paper = look.background
             val entrance = remember { Animatable(0f) }
             LaunchedEffect(Unit) { entrance.animateTo(1f, tween(235)) }
-            val lyrics = tab == 1
+            val view = androidx.compose.ui.platform.LocalView.current
+            androidx.compose.runtime.SideEffect {
+                (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { window ->
+                    val bars = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                    bars.isAppearanceLightStatusBars = paper.luminance() > .3f
+                    bars.isAppearanceLightNavigationBars = paper.luminance() > .3f
+                }
+            }
             val ink = look.text
             val secondary = look.muted
             val warning = look.caution
-            val lists = mapOf(1 to rememberLazyListState(), 2 to rememberLazyListState())
+            val allList = rememberLazyListState()
             val issuesList = rememberLazyListState()
             val focusInset = with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.roundToPx() }
             var focusPending by remember(initialLineKey) { mutableStateOf(initialLineKey) }
@@ -502,20 +514,22 @@ internal fun TtmlStudioDialog(
                 val rows = shown.previewLines
                 val index = rows.indexOfFirst { it.lineKey == key }
                 if (index >= 0) {
-                    showTab(1)
                     onlyIssues = false
                     editingText = false
                     selectedLine = key
                     draftOriginal = rows[index].original
                     draftTranslation = rows[index].translation.orEmpty()
-                    lists.getValue(1).scrollToItem(index + 1 + (if (shown.report.canExport) 0 else 1), -focusInset)
+                    allList.scrollToItem(index + 1 + (if (shown.report.canExport) 0 else 1), -focusInset)
                 }
                 focusPending = null
             }
             val ready = current != null && !busy && coverReady && !dirty && searching == null
             val navigation: @Composable () -> Unit = {
-                StudioNavigation(title.orEmpty().ifBlank { "歌词编辑" },
-                    listOf("预览", "配色"), tab - 1, ::closeEditor, confirm = {
+                Row(Modifier.fillMaxWidth().padding(12.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StudioAction(LucideIcons.ArrowLeft, "返回", onClick = ::closeEditor)
+                    Text(title.orEmpty().ifBlank { "歌词编辑" }, Modifier.weight(1f).padding(horizontal = 8.dp),
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = ink)
+                    StudioAction(LucideIcons.Check, "应用到歌词草稿", enabled = ready) {
                         withLatestEdits { converted ->
                             if (converted.report.canExport) {
                                 rememberDraft(converted.outputTtml, true)
@@ -525,9 +539,8 @@ internal fun TtmlStudioDialog(
                                 message = "生成后仍有阻止导出的检查项，请查看上方提示修改后再应用。"
                             }
                         }
-                    }, canConfirm = ready, confirmLabel = "应用到歌词草稿",
-                    tabsEnabled = current != null && !dirty,
-                    onSelect = { showTab(it + 1) })
+                    }
+                }
                 if (busy || searching != null) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             Column(Modifier.fillMaxSize().background(paper).graphicsLayer {
@@ -573,99 +586,31 @@ internal fun TtmlStudioDialog(
                     val displayPalette = current.palette.copy(
                         foregroundHex = normalizeHex(foregroundDraft) ?: current.palette.foregroundHex,
                         glowHex = normalizeHex(glowDraft) ?: current.palette.glowHex)
-                    StudioLayout(Modifier.weight(1f).fillMaxWidth(), header = {
-                        navigation()
-                        Row(Modifier.fillMaxWidth().clickable(enabled = japanese && !dirty) {
-                            showTab(1)
-                            settingsOpen = !settingsOpen || !lyrics
-                            if (settingsOpen) scope.launch { (if (onlyIssues) issuesList else lists.getValue(1)).animateScrollToItem(0) }
+                    navigation()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(status, Modifier.weight(1f).clickable { settingsOpen = true },
+                            color = if (missing + review > 0) warning else secondary, fontSize = 13.sp)
+                        if (onlyIssues || issues.isNotEmpty()) TextButton({ onlyIssues = !onlyIssues }, enabled = ready) {
+                            Text(if (onlyIssues) "显示全部" else "校对 ${issues.size} 行")
                         }
-                            .padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(status, Modifier.weight(1f), color = if (missing + review > 0) warning else secondary, fontSize = 13.sp)
-                            if (japanese) Text(if (settingsOpen && lyrics) "收起详情" else "假名搜索详情 ›", color = ink, fontSize = 13.sp)
-                        }
+                    }
                         searching?.let { query ->
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(query, modifier = Modifier.weight(1f), color = ink, fontSize = 13.sp)
                                 TextButton(onClick = { cancelLookup() }) { Text("取消搜索", color = ink) }
                             }
                         }
-                        if (lyrics && (onlyIssues || issues.isNotEmpty())) {
-                            com.lonx.lyrico.ui.components.StudioTabs(
-                                listOf("全部 ${current.previewLines.size}", "待校对 ${issues.size} 行"),
-                                if (onlyIssues) 1 else 0, Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                enabled = !busy && !dirty) { index ->
-                                settingsOpen = false
-                                onlyIssues = index == 1
-                            }
-                        }
                         message?.let { InfoBanner(it, if (it.startsWith("已同步补全")) Positive else warning) }
                         exportMessage?.let { InfoBanner(it, ink) }
-                    }, floating = {
-                        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            StudioAction(LucideIcons.FileUp, "导出 .ttml", enabled = ready) {
-                                withLatestEdits { converted ->
-                                    if (converted.report.canExport) {
-                                        pendingExportTtml = converted.outputTtml
-                                        exportLauncher.launch(exportName)
-                                    } else {
-                                        message = "生成后仍有阻止导出的检查项，请查看上方提示修改后再导出。"
-                                    }
-                                }
-                            }
-                            PillButton(if (busy || searching != null) "正在处理…" else if (lyrics) "一键编辑 TTML" else "更新配色",
-                                onClick = {
-                                    if (lyrics) {
-                                        oneTap = true
-                                        networkAttempt++
-                                    } else recompute(false)
-                                }, enabled = ready)
-                        }
-                    }) {
-                        androidx.compose.foundation.pager.HorizontalPager(
-                            state = studioPager, modifier = Modifier.fillMaxSize(),
-                            userScrollEnabled = !dirty
-                        ) { page ->
-                            val filtered = page == 0 && onlyIssues
-                            val previewState = if (filtered) issuesList else lists.getValue(page + 1)
-                            val pane = Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp,
-                                top = 6.dp, bottom = 10.dp)
-                            LazyColumn(if (page == 0) pane.lyricViewport(previewState) else pane, state = previewState,
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(if (page == 0) 0.dp else 10.dp)) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        val filtered = onlyIssues
+                        val previewState = if (filtered) issuesList else allList
+                        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).lyricViewport(previewState),
+                            state = previewState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
                                 if (!current.report.canExport) item("issues") {
                                     Column { current.report.blockers.forEach { CheckRow(it) } }
                                 }
-                                if (page == 0) {
                                     item("tip") {
-                                        if (japanese && settingsOpen) StudioCard {
-                                            Text("按歌名和歌手查找带假名的歌词。没找到的字可以用离线词典补全，点歌词即可修改。", color = secondary, fontSize = 13.sp)
-                                            OutlinedTextField(searchTitle, { searchTitle = it }, Modifier.fillMaxWidth(), label = { Text("歌名") })
-                                            OutlinedTextField(searchArtist, { searchArtist = it }, Modifier.fillMaxWidth(), label = { Text("歌手") })
-                                            Row {
-                                                TextButton(onClick = { networkAttempt++ }, enabled = !busy && !dirty && searching == null) { Text("在线搜假名") }
-                                                TextButton(onClick = {
-                                                    offline = !offline
-                                                    recompute(false)
-                                                }, enabled = !busy && !dirty && searching == null) {
-                                                    Text(if (offline) "停用离线词典" else "离线补全")
-                                                }
-                                            }
-                                            onlineLookup?.sourceUrl?.let { link ->
-                                                TextButton(onClick = { runCatching { uriHandler.openUri(link) }.onFailure { message = "没有可用的浏览器" } }) {
-                                                    Text("查看来源 · 匹配 ${onlineLookup?.matchedPercent}%")
-                                                }
-                                            }
-                                            OutlinedTextField(manualUtaTenUrl, { manualUtaTenUrl = it }, Modifier.fillMaxWidth(),
-                                                label = { Text("粘贴带假名的歌词网址（可选）") }, singleLine = true)
-                                            if (manualUtaTenUrl.isNotBlank()) TextButton(onClick = {
-                                                lookupUrl = manualUtaTenUrl.trim()
-                                                networkAttempt++
-                                            }, enabled = !busy && !dirty && searching == null) { Text("使用此页") }
-                                        }
-
                                         if (filtered && issues.isEmpty()) Text("待校对已清空，可切回全部歌词", color = secondary,
                                             modifier = Modifier.padding(12.dp))
                                     }
@@ -682,7 +627,7 @@ internal fun TtmlStudioDialog(
                                         }
                                     }
                                     val shown = if (filtered) issues else current.previewLines
-                                    items(shown, key = { "line-${it.lineKey}" }) { line ->
+                                    items(shown, key = { "line-${it.lineKey}" }, contentType = { "lyric" }) { line ->
                                         val row = byLine[line.lineKey].orEmpty()
                                         Box(Modifier.fillMaxWidth().lyricEdge(line == shown.first(), line == shown.last())
                                             .clickable(enabled = !busy && !dirty, onClickLabel = "校对本行") {
@@ -695,34 +640,135 @@ internal fun TtmlStudioDialog(
                                             RubyLine(line, row, readingDrafts, displayPalette, numbers.getValue(line.lineKey))
                                         }
                                     }
-                                } else {
-                                    item("palette") {
-                                        ColorEditor(current, foregroundDraft, glowDraft, { cancelLookup(); foregroundDraft = it; coverRequested = true }, { cancelLookup(); glowDraft = it; coverRequested = true })
-                                    }
-                                    item("sample") {
-                                        val sample = current.previewLines.firstOrNull { byLine[it.lineKey]?.isNotEmpty() == true }
-                                        if (sample != null) Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(paper)) {
-                                            RubyLine(sample, byLine[sample.lineKey].orEmpty(), readingDrafts,
-                                                current.palette.copy(foregroundHex = foregroundDraft, glowHex = glowDraft))
-                                        }
-                                    }
-                                    item("reset") { PillButton("提取封面配色", {
-                                        cancelLookup()
-                                        coverRequested = true
-                                        scope.launch {
-                                            busy = true
-                                            decodedCover = session.artwork()
-                                            val palette = session.palette(decodedCover)
-                                            coverPalette = palette
-                                            foregroundDraft = palette.foregroundHex
-                                            glowDraft = palette.glowHex
-                                            busy = false
-                                            recompute(true)
-                                        }
-                                    }, enabled = !busy,
-                                        style = PillButtonDefaults.style(PillButtonSize.Large)) }
+                        }
+                        ExpandableFabMenu(visible = true, expanded = menuOpen, enabled = ready, itemCount = 5,
+                            onExpandedChange = { menuOpen = it }) {
+                            FabMenuItem(label = "一键编辑 TTML", icon = LucideIcons.NotebookPen) {
+                                menuOpen = false
+                                oneTap = true
+                                networkAttempt++
+                            }
+                            FabMenuItem(label = "配色", icon = LucideIcons.Palette) {
+                                menuOpen = false
+                                paletteOpen = true
+                            }
+                            FabMenuItem(label = "假名搜索", icon = LucideIcons.Search) {
+                                menuOpen = false
+                                settingsOpen = true
+                            }
+                            FabMenuItem(label = "手工输入", icon = LucideIcons.Pencil) {
+                                menuOpen = false
+                                val shown = if (filtered) issues else current.previewLines
+                                val offset = previewState.firstVisibleItemIndex - 1 -
+                                    (if (undo.isNotEmpty() || redo.isNotEmpty()) 1 else 0) -
+                                    (if (current.report.canExport) 0 else 1)
+                                shown.getOrNull(offset.coerceAtLeast(0))?.let {
+                                    selectedLine = it.lineKey
+                                    draftOriginal = it.original
+                                    draftTranslation = it.translation.orEmpty()
+                                    editingText = false
                                 }
                             }
+                            FabMenuItem(label = "导出 .ttml", icon = LucideIcons.FileUp) {
+                                menuOpen = false
+                                withLatestEdits { converted ->
+                                    if (converted.report.canExport) {
+                                        pendingExportTtml = converted.outputTtml
+                                        exportLauncher.launch(exportName)
+                                    } else {
+                                        message = "生成后仍有阻止导出的检查项，请查看上方提示修改后再导出。"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    CompositionLocalProvider(LocalMiuixBackdrop provides null) {
+                        if (settingsOpen) ActionBottomSheet(show = true, title = "假名搜索",
+                            onDismissRequest = { settingsOpen = false }) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                Text(status, color = secondary)
+                                TextButton({
+                                    val url = UtaTenFurigana.advancedSearchUrl(searchTitle, searchArtist)
+                                    runCatching { uriHandler.openUri(url) }.onFailure { message = "没有可用的浏览器" }
+                                }) { Text("在浏览器搜索 UtaTen ↗") }
+                                            OutlinedTextField(searchTitle, { searchTitle = it }, Modifier.fillMaxWidth(), label = { Text("歌名") })
+                                            OutlinedTextField(searchArtist, { searchArtist = it }, Modifier.fillMaxWidth(), label = { Text("歌手") })
+                                            Row {
+                                                TextButton(onClick = { settingsOpen = false; networkAttempt++ }, enabled = !busy && !dirty && searching == null) { Text("在线搜假名") }
+                                                TextButton(onClick = {
+                                                    settingsOpen = false
+                                                    offline = !offline
+                                                    recompute(false)
+                                                }, enabled = !busy && !dirty && searching == null) {
+                                                    Text(if (offline) "停用离线词典" else "离线补全")
+                                                }
+                                            }
+                                            onlineLookup?.sourceUrl?.let { link ->
+                                                TextButton(onClick = { runCatching { uriHandler.openUri(link) }.onFailure { message = "没有可用的浏览器" } }) {
+                                                    Text("查看来源 · 匹配 ${onlineLookup?.matchedPercent}%")
+                                                }
+                                            }
+                                            OutlinedTextField(manualUtaTenUrl, { manualUtaTenUrl = it }, Modifier.fillMaxWidth(),
+                                                label = { Text("粘贴带假名的歌词网址（可选）") }, singleLine = true)
+                                            if (manualUtaTenUrl.isNotBlank()) TextButton(onClick = {
+                                                lookupUrl = manualUtaTenUrl.trim()
+                                                settingsOpen = false
+                                                networkAttempt++
+                                            }, enabled = !busy && !dirty && searching == null) { Text("预览此页") }
+                            }
+                        }
+                        pending?.let { candidate ->
+                            val percent = candidate.matchedPercent ?: 0
+                            YesNoDialog(show = true, title = "确认网页注音",
+                                summary = listOf(candidate.identity, "当前歌词匹配 $percent%",
+                                    if (percent == 0) "未找到相符文本，请改用其他网页或手工输入"
+                                    else if (percent < 60 || !candidate.artistMatches) "匹配较弱，请核对来源，仅按原文定位"
+                                    else "仅使用能定位的读音，保留手工修改",
+                                    candidate.entries.take(4).joinToString("  ") { "${it.surface}（${it.reading}）" }
+                                ).joinToString("\n"),
+                                onDismissRequest = { pending = null; settingsOpen = true }, confirmEnabled = percent > 0,
+                                cancelText = "返回搜索", confirmText = "采用此页", dismissOnConfirm = false,
+                                onConfirm = { approved = candidate; pending = null; networkAttempt++ })
+                        }
+                        if (paletteOpen) {
+                            var fg by remember { mutableStateOf(foregroundDraft) }
+                            var glow by remember { mutableStateOf(glowDraft) }
+                            var autoPalette by remember { mutableStateOf(coverPalette) }
+                            var chosenArtwork by remember { mutableStateOf(decodedCover) }
+                            var extracting by remember { mutableStateOf(false) }
+                            val dialogScope = rememberCoroutineScope()
+                            val samplePalette = (autoPalette ?: current.palette).copy(
+                                foregroundHex = normalizeHex(fg) ?: current.palette.foregroundHex,
+                                glowHex = normalizeHex(glow) ?: current.palette.glowHex)
+                            YesNoDialog(show = true, title = "歌词配色", onDismissRequest = { paletteOpen = false },
+                                confirmEnabled = !extracting && normalizeHex(fg) != null && normalizeHex(glow) != null,
+                                onConfirm = {
+                                    coverRequested = true
+                                    decodedCover = chosenArtwork
+                                    coverPalette = autoPalette
+                                    foregroundDraft = fg
+                                    glowDraft = glow
+                                    recompute(false)
+                                }, content = {
+                                    Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                                        val sample = remember(current) { current.previewLines.firstOrNull { byLine[it.lineKey]?.isNotEmpty() == true }
+                                            ?: current.previewLines.firstOrNull() }
+                                        if (sample != null) RubyLine(sample, byLine[sample.lineKey].orEmpty(), readingDrafts, samplePalette)
+                                        ColorEditor(samplePalette, fg, glow, { fg = it }, { glow = it })
+                                        PillButton(if (extracting) "取色中…" else "提取封面配色", {
+                                            extracting = true
+                                            dialogScope.launch {
+                                                val artwork = session.artwork()
+                                                val next = session.palette(artwork)
+                                                chosenArtwork = artwork
+                                                autoPalette = next
+                                                fg = next.foregroundHex
+                                                glow = next.glowHex
+                                                extracting = false
+                                            }
+                                        }, enabled = !extracting && coverBytes != null && coverBytes.isNotEmpty())
+                                    }
+                                })
                         }
                     }
                     if (active != null) {
@@ -732,7 +778,13 @@ internal fun TtmlStudioDialog(
                         val number = numbers.getValue(line.lineKey)
                         var sheetVisible by remember(line.lineKey) { mutableStateOf(true) }
                         var saveText by remember(line.lineKey) { mutableStateOf(false) }
+                        var timing by remember(line.lineKey, draftOriginal, draftTranslation) { mutableStateOf("") }
+                        var inspected by remember(line.lineKey, draftOriginal, draftTranslation) { mutableStateOf<String?>(null) }
                         val notesAtOpen = remember(line.lineKey) { readingDrafts }
+                        val automaticAtOpen = remember(line.lineKey) { automaticReadings }
+                        val initialResult = remember(line.lineKey) { current }
+                        val previousUndo = remember(line.lineKey) { undo.toList() }
+                        val previousRedo = remember(line.lineKey) { redo.toList() }
                         val invalidNote = row.firstOrNull { candidate ->
                             val note = readingDrafts[candidate.id].orEmpty().trim()
                             note.isNotEmpty() && note != candidate.reading && (!JapaneseScript.isReading(note) ||
@@ -748,7 +800,10 @@ internal fun TtmlStudioDialog(
                                 val edits = currentOverrides()
                                 scope.launch {
                                     val saved = runCatching {
-                                        session.edit(working, line, draftOriginal, draftTranslation)
+                                        require(current.report.canExport) { "请先处理导出检查项" }
+                                        inspected ?: StudioWork.compute {
+                                            com.lonx.lyrico.domain.ttmlstudio.StudioDraft.edit(current.outputTtml, line, draftOriginal, draftTranslation)
+                                        }
                                     }
                                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                     busy = false
@@ -756,8 +811,7 @@ internal fun TtmlStudioDialog(
                                         if (undo.size >= 12) undo.removeAt(0)
                                         undo.add(working to edits)
                                         redo.clear()
-                                        restoreDraft(xml to if (line.original == draftOriginal) edits
-                                            else edits.filterKeys { it == skip || !it.startsWith(line.lineKey + ":") })
+                                        restoreDraft(xml to edits.filterKeys { it.endsWith(TtmlDomEditor.SKIP_RUBY) })
                                     }.onFailure {
                                         sheetVisible = true
                                         saveText = false
@@ -774,7 +828,16 @@ internal fun TtmlStudioDialog(
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         StudioAction(LucideIcons.Close, "关闭校对", enabled = !busy) {
-                                            if (readingDrafts != notesAtOpen) { readingDrafts = notesAtOpen; historyField = "cancel" }
+                                            if (readingDrafts != notesAtOpen || current !== initialResult || historyField != null) {
+                                                readingDrafts = notesAtOpen
+                                                automaticReadings = automaticAtOpen
+                                                result = initialResult
+                                                historyField = null
+                                                undo.clear()
+                                                undo.addAll(previousUndo)
+                                                redo.clear()
+                                                redo.addAll(previousRedo)
+                                            }
                                             draftOriginal = line.original
                                             draftTranslation = line.translation.orEmpty()
                                             sheetVisible = false
@@ -797,7 +860,8 @@ internal fun TtmlStudioDialog(
                                     if (dirty && saveText.not() && message != null) Text(message.orEmpty(), color = warning)
                                     val hasReadings = row.isNotEmpty() || skip in readingDrafts
                                     if (hasReadings) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        TextButton(onClick = { editingText = !editingText }, enabled = !busy && !dirty && invalidNote == null) {
+                                        TextButton(onClick = { if (historyField != null) recompute(false)
+                                            editingText = !editingText }, enabled = !busy && !dirty && invalidNote == null) {
                                             Text(if (editingText) "返回注音" else "编辑原文和翻译", color = ink)
                                         }
                                         TextButton(onClick = {
@@ -812,8 +876,30 @@ internal fun TtmlStudioDialog(
                                         }
                                     }
                                     if (editingText || dirty || !hasReadings) {
+                                        if (draftOriginal != line.original) Text(
+                                            "保留匹配字的时间。增删处将自动估时，受影响的注音需重新校对。可撤销。", color = warning)
                                         OutlinedTextField(draftOriginal, { cancelLookup(); draftOriginal = it }, Modifier.fillMaxWidth(),
                                             label = { Text("歌词原文") }, enabled = !busy)
+                                        if (draftOriginal != line.original) {
+                                            if (timing.isNotEmpty()) Text(timing, color = secondary, fontSize = 12.sp)
+                                            else TextButton(enabled = !busy, onClick = {
+                                                busy = true
+                                                scope.launch {
+                                                    var clocks = ""
+                                                    val preview = runCatching {
+                                                        StudioWork.compute {
+                                                            com.lonx.lyrico.domain.ttmlstudio.StudioDraft.edit(
+                                                                current.outputTtml, line, draftOriginal, draftTranslation
+                                                            ) { clocks = it }
+                                                        }
+                                                    }
+                                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                                    busy = false
+                                                    inspected = preview.getOrNull()
+                                                    timing = preview.exceptionOrNull()?.message ?: clocks
+                                                }
+                                            }) { Text("校对估算时间") }
+                                        }
                                         OutlinedTextField(draftTranslation, { cancelLookup(); draftTranslation = it }, Modifier.fillMaxWidth(),
                                             label = { Text("翻译") }, enabled = !busy)
                                     } else if (row.isNotEmpty()) {
@@ -826,10 +912,16 @@ internal fun TtmlStudioDialog(
                                             val key = item.id.removeSuffix("Pair")
                                             val flag = leaf + JapaneseRubyPerKanjiResolver.SPLIT_LEAF
                                             val rest = readingDrafts - item.id
-                                            readingDrafts = when (action) {
-                                                "join" -> (rest - flag) + ((key + "Join") to "1")
-                                                "off" -> rest + ((key + "Off") to "1")
-                                                "reset" -> rest - (key + "Off")
+                                            readingDrafts = when {
+                                                action.startsWith("group:") -> {
+                                                    val end = action.substringAfter(":").toInt()
+                                                    val id = ReadingGroups.id(item.lineKey, item.position, end)
+                                                    (readingDrafts - (id + "Off")) + (id to "Join")
+                                                }
+                                                action == "split" && item.id.startsWith("${item.lineKey}:g") ->
+                                                    rest + ((item.id + "Off") to "1") + (flag to "1")
+                                                action == "off" -> rest + ((key + "Off") to "1")
+                                                action == "reset" -> rest - (key + "Off")
                                                 else -> (rest - (key + "Join")) + (flag to "1")
                                             }
                                             recompute(false)
@@ -847,13 +939,12 @@ internal fun TtmlStudioDialog(
 
 @Composable
 private fun ColorEditor(
-    result: TtmlStudioResult,
+    palette: LyricColorPalette,
     foregroundDraft: String,
     glowDraft: String,
     onForeground: (String) -> Unit,
     onGlow: (String) -> Unit,
 ) {
-    val palette = result.palette
     StudioCard {
         SectionTitle("封面主题色")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -897,13 +988,7 @@ private fun ColorEditor(
             )
         }
         Spacer(Modifier.height(5.dp))
-        Text(
-            "静态估算背景 ${palette.previewBackgroundHex}：前景对比度 ${formatContrast(palette.foregroundContrast)}，注音 ${formatContrast(palette.glowContrast)}。真实播放器背景未采样。",
-            color = MutedInk,
-            fontSize = 12.sp,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text("可在预览中查看颜色，应用时会自动更新。", color = MutedInk, fontSize = 12.sp)
+        Text("实时预览 · 确认后应用到全部歌词", color = MutedInk, fontSize = 12.sp)
     }
 }
 
@@ -919,9 +1004,12 @@ private fun KanjiPicker(
     busy: Boolean,
     change: (TtmlReadingCandidate, String) -> Unit,
 ) {
-    val initial = row.indexOfFirst { !it.resolved }.takeIf { it >= 0 }
+    val initial = row.indexOfFirst { it.id.startsWith("${it.lineKey}:g") && !it.resolved }.takeIf { it >= 0 }
+        ?: row.indexOfFirst { !it.resolved }.takeIf { it >= 0 }
         ?: row.indexOfFirst { it.review }.coerceAtLeast(0)
     var index by remember(row) { mutableStateOf(initial) }
+    var selecting by remember(row) { mutableStateOf(false) }
+    var stop by remember(row) { mutableStateOf(index) }
     val chosen = row[index]
     val look = studioLook()
     val state = rememberLazyListState(initialFirstVisibleItemIndex = initial)
@@ -929,17 +1017,31 @@ private fun KanjiPicker(
         modifier = Modifier.fillMaxWidth()) {
         items(row.size) { i ->
             val item = row[i]
-            val active = i == index
+            val active = i == index || selecting && i in index..stop
             val color = if (!item.resolved || item.review) look.caution else look.text
             val swatch by androidx.compose.animation.animateColorAsState(
                 if (active) look.accent else look.text.copy(alpha = .08f), label = "reading")
             Box(Modifier.clip(RoundedCornerShape(12.dp)).background(swatch)
-                .clickable(enabled = enabled) { index = i }
+                .clickable(enabled = enabled) {
+                    if (!selecting || i < index) index = i
+                    stop = i
+                }
                 .sizeIn(minWidth = 46.dp, minHeight = 44.dp).padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center) {
                 Text(item.base, fontSize = 18.sp, color = if (active) look.onAccent else color)
             }
         }
+    }
+    if (selecting) {
+        Text("点选末字，合并所选范围内的全部文字和分隔符", color = look.muted, fontSize = 13.sp)
+        Row {
+            TextButton({ selecting = false }) { Text("取消") }
+            TextButton({
+                selecting = false
+                change(chosen, "group:" + (row[stop].position + row[stop].base.length))
+            }, enabled = enabled && stop > index) { Text("合并 ${stop - index + 1} 项") }
+        }
+        return
     }
     androidx.compose.runtime.key(chosen.id) {
         OutlinedTextField(drafts[chosen.id] ?: chosen.reading.orEmpty(), { edit(chosen, it) }, Modifier.fillMaxWidth(),
@@ -957,12 +1059,11 @@ private fun KanjiPicker(
         else -> "未找到读音，请填写假名"
     }, color = look.text.copy(alpha = .72f), fontSize = 12.sp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        if (chosen.id.endsWith("Pair") || chosen.id.endsWith(":word") && chosen.base.length > 1 && chosen.base.all(JapaneseScript::isRubyBase)) {
+        if (chosen.id.startsWith("${chosen.lineKey}:g") || chosen.id.endsWith("Pair") || chosen.id.endsWith(":word") && chosen.base.length > 1 && chosen.base.all(JapaneseScript::isRubyBase)) {
             TextButton({ change(chosen, "split") }, enabled = enabled) { Text("拆开逐字改", color = look.text) }
-        } else if (single && next != null && next.base.length == 1 && next.position == chosen.position + 1 &&
-            next.id.contains(":k") && !chosen.manual && !next.manual && chosen.coversWholeLeaf && next.coversWholeLeaf &&
-            row.count { it.sourceLeafId == chosen.sourceLeafId || it.sourceLeafId == next.sourceLeafId } == 2) {
-            TextButton({ change(chosen, "join") }, enabled = enabled) { Text("合读「${chosen.base}${next.base}」", color = look.text) }
+        }
+        if (next != null) TextButton({ stop = index + 1; selecting = true }, enabled = enabled) {
+            Text("连续合读", color = look.text)
         }
         if (off || chosen.manual || drafts[chosen.id] != chosen.reading.orEmpty()) {
             TextButton({ change(chosen, "reset") }, enabled = enabled) { Text("恢复自动", color = look.text) }
