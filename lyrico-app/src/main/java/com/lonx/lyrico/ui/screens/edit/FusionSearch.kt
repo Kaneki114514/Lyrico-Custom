@@ -4,6 +4,7 @@ import com.lonx.lyrico.ui.components.tabs.SourcePillTab
 import com.lonx.lyrico.ui.components.tabs.SourcePillTabRow
 import com.lonx.lyrico.data.song.search.SearchSourceTabStyle
 
+import com.lonx.lyrico.ui.components.input.QueryField
 import com.lonx.lyrico.ui.components.StudioAction
 import com.lonx.lyrico.ui.components.StudioColors
 import com.lonx.lyrico.ui.components.icons.LucideIcons
@@ -19,15 +20,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import com.lonx.lyrico.ui.components.image.PreviewableImage
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.draw.clip
 import com.lonx.lyrico.ui.components.StudioLayout
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.AnimatedVisibility
@@ -71,6 +67,10 @@ import com.lonx.lyrico.ui.components.button.PillButton
 import com.lonx.lyrico.ui.screens.search.usesSongSearchForLyricsCandidates
 import com.lonx.lyrico.ui.theme.isDarkTheme
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import com.lonx.lyrico.domain.ttmlstudio.NoLyrics
+import com.lonx.lyrico.domain.ttmlstudio.timingLabel
 import org.koin.compose.koinInject
 
 private enum class Part(val label: String, val preferred: String) {
@@ -213,16 +213,11 @@ internal fun FusionSearch(
                             withTimeout(if (source.id == APPLE) 30000L else 26000L) {
                                 FusionCandidates.search(source, keyword, queryTitle, queryArtist, region, page,
                                     tagsOnly || source.id == APPLE || source.capabilities.usesSongSearchForLyricsCandidates(),
-                                    translation = false)
+                                    translation = false, interactive = true)
                             }
                         }
                         StudioWork.compute {
-                            response.filter { queryAlbum.isBlank() || queryAlbum == album.trim() ||
-                            it.song.album.contains(queryAlbum, ignoreCase = true) }
-                                .map { it to FusionCandidates.rank(it.song, queryTitle, queryArtist) }
-                                .sortedWith(compareByDescending<Pair<Hit, Int>> { it.second }
-                                    .thenByDescending { queryAlbum.isNotBlank() && it.first.song.album.equals(queryAlbum, true) })
-                                .map { it.first }
+                            FusionCandidates.ranked(response, queryTitle, queryArtist, queryAlbum)
                         }
                     }
                 }
@@ -235,7 +230,7 @@ internal fun FusionSearch(
                                 ensureActive()
                                 if (response.isFailure) issues += source.name
                                 groups[source.id] = response.getOrNull().orEmpty()
-                                slot.hits = chain.flatMap { groups[it.id].orEmpty() }
+                                slot.hits = chain.flatMap { groups[it.id].orEmpty() }.sortedByDescending { it.relevance }
                             }
                         }
                     }
@@ -267,16 +262,16 @@ internal fun FusionSearch(
                         slot.status = issues.joinToString(" · ")
                         continue
                     }
-                    if (automatic && slot.part == Part.Translation && hits.none {
+                    if (automatic && queryTitle.isNotBlank() && queryArtist.isNotBlank() && hits.none {
                             FusionCandidates.sameSong(it.song, queryTitle, queryArtist)
                         }) {
-                        if (fallback == null) fallback = source.id to hits
+                        if ((fallback?.second?.firstOrNull()?.relevance ?: -1) < hits.first().relevance) fallback = source.id to hits
                         continue
                     }
                     slot.hits = hits
                     slot.status = ""
                     if (queryTitle.isNotBlank() && queryArtist.isNotBlank()) {
-                        if (tagsOnly) slot.selected = FusionCandidates.select(hits, queryTitle, queryArtist)
+                        if (tagsOnly) slot.selected = FusionCandidates.select(hits, queryTitle, queryArtist, queryAlbum)
                     }
                     if (tagsOnly && slot.selected == null) slot.status = "请选择对应版本"
                     break
@@ -345,26 +340,42 @@ internal fun FusionSearch(
     val credits = canAddCredits && keepCredits
     val session = remember(lyrics, title, artist) { FusionSession(lyrics) }
     val types = remember(session) { mutableStateMapOf<SongSearchResult, String>() }
-    val appleHits = remember(active.hits) { active.hits.filter { it.song.pluginId == APPLE }.take(3) }
-    LaunchedEffect(session, appleHits, tagsOnly) {
-        if (!tagsOnly) for (hit in appleHits) {
-            if (hit.song in types) continue
-            delay(180)
-            val payload = runCatching { session.load(hit, false) }.getOrNull()
-            ensureActive()
-            if (payload != null) types[hit.song] = payload.timingLabel()
+    val probes = remember(session) { Semaphore(2) }
+    suspend fun inspect(hit: Hit) {
+        val song = hit.song
+        if (tagsOnly || (song.pluginId != APPLE && hit.payload == null)) return
+        delay(240) // Skip cards scrolled past before they settle.
+        probes.withPermit {
+            if (song in types) return@withPermit
+            types[song] = "检查中…"
+            try {
+                val payload = hit.payload ?: session.load(hit, false)
+                types[song] = StudioWork.compute {
+                    val label = payload.timingLabel()
+                    if (label == "未确认") label
+                    else if (FusionCandidates.hasTranslation(payload)) "$label · 含译文" else "$label · 仅原文"
+                }
+            } catch (_: NoLyrics) {
+                types[song] = "无歌词"
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                types[song] = "未确认"
+            } finally {
+                if (types[song] == "检查中…") types.remove(song)
+            }
         }
     }
     val mainHit = if (same && original?.payload == null && translation?.payload != null) translation else original
-    LaunchedEffect(session, mainHit) {
-        if (mainHit != null && mainHit.song.pluginId == APPLE && mainHit.song !in types) {
-            val payload = runCatching { session.load(mainHit, false) }.getOrNull()
-            ensureActive()
-            if (payload != null) types[mainHit.song] = payload.timingLabel()
-        }
-    }
     val left = rememberVersion(session, mainHit, if (useLocal) local else "", title, artist, tracks.roman)
     val other = rememberVersion(session, translation.takeUnless { same }, "", title, artist, tracks.roman)
+    LaunchedEffect(session, mainHit, translation, left.version, other.version) {
+        for (hit in listOfNotNull(mainHit, translation).distinct()) {
+            if (hit.song.pluginId != APPLE) continue
+            if (types[hit.song] == "未确认" && (left.version?.song == hit.song || other.version?.song == hit.song))
+                types.remove(hit.song)
+            inspect(hit)
+        }
+    }
     val rightVersion = if (same) left.version else other.version
     val onlyTranslation = !hasOriginal && translation != null
     val primaryName = original?.song?.pluginName ?: if (useLocal) "本地" else "未选择"
@@ -536,7 +547,7 @@ internal fun FusionSearch(
                     }
                     val versionsFor = versions
                     if (versionsFor != null) {
-                        VersionsPane(versionsFor, types, !tagsOnly, { versions = null }) { next -> search(versionsFor, page = next) }
+                        VersionsPane(versionsFor, types, !tagsOnly, ::inspect, { versions = null }) { next -> search(versionsFor, page = next) }
                     } else {
                         StudioLayout(Modifier.weight(1f).fillMaxWidth(), header = {
                             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -628,6 +639,7 @@ internal fun FusionSearch(
                                 }
                                 LazyRow(Modifier.fillMaxWidth(), state = state, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(slot.hits) { hit ->
+                                        LaunchedEffect(session, hit) { inspect(hit) }
                                         VersionCard(hit, types[hit.song] ?: if (!tagsOnly) "未确认" else null, slot.selected == hit, Modifier.fillParentMaxWidth(.91f)) {
                                             focusManager.clearFocus()
                                             slot.toggle(hit)
@@ -701,7 +713,7 @@ internal fun FusionSearch(
                                 item("preview-title") {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(if (onlyTranslation) "仅译文" else if (original?.song?.pluginId == APPLE && translation == null)
-                                            "仅原文 · ${types[original.song] ?: "未确认"}"
+                                            "原文 · ${types[original.song]?.substringBefore(" · ") ?: "未确认"}"
                                         else if (translation == null) "仅原文" else "歌词预览",
                                             Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                                         if (showReview && missing.isNotEmpty()) {
@@ -745,18 +757,6 @@ internal fun FusionSearch(
     }
 }
 
-private fun com.lonx.lyrico.data.lyrics.LyricsResult.timingLabel(): String {
-    val timed = original.any { it.start > 0 || it.end > it.start }
-    return when {
-        original.any { line -> line.isWordByWord && line.words.any { it.end > it.start } } -> "逐字"
-        timed -> "逐行"
-        original.any { it.words.any { word -> word.text.isNotBlank() } } -> "纯文本"
-        rawTtml.contains(Regex("""<span\b[^>]*\bbegin\s*=""")) -> "逐字"
-        rawTtml.contains(Regex("""<p\b[^>]*\bbegin\s*=""")) -> "逐行"
-        else -> "未确认"
-    }
-}
-
 private val fieldTitles = mapOf("title" to "歌名", "artist" to "歌手", "album" to "专辑",
     "album_artist" to "专辑歌手", "track_number" to "音轨序号", "disc_number" to "碟片序号",
     "date" to "发行日期", "year" to "年份", "genre" to "流派", "composer" to "作曲",
@@ -787,12 +787,13 @@ private fun VersionCard(hit: Hit, timing: String?, selected: Boolean, modifier: 
                         fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(duration, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
+                if (hit.checkArtist) Text("歌手不符，请核对版本", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 Text(song.artist.ifBlank { "未知歌手" }, color = ink, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(song.album.ifBlank { "未知专辑" }, color = ink.copy(alpha = .76f), fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text((if (selected) "✓  " else "") + listOf(song.pluginName, song.internal[REGION_KEY]?.uppercase().orEmpty(),
-                    if (song.pluginId == APPLE && timing != null) "仅原文 · $timing" else "", song.date).filter { it.isNotBlank() }.joinToString(" · "),
-                    color = if (selected) tint else ink.copy(alpha = .68f), fontSize = 12.sp, maxLines = 1,
+                    timing.orEmpty(), song.date).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = if (selected) tint else ink.copy(alpha = .68f), fontSize = 12.sp, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
         }
@@ -920,7 +921,7 @@ private fun TagRow(field: String, value: String, checked: Boolean, toggle: () ->
 }
 
 @Composable
-private fun VersionsPane(side: Slot, types: Map<SongSearchResult, String>, lyrics: Boolean, done: () -> Unit, go: (Int) -> Unit) {
+private fun VersionsPane(side: Slot, types: Map<SongSearchResult, String>, lyrics: Boolean, inspect: suspend (Hit) -> Unit, done: () -> Unit, go: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         StudioAction(LucideIcons.ArrowLeft, "返回", onClick = done)
         Text("全部版本 · ${side.hits.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -935,6 +936,7 @@ private fun VersionsPane(side: Slot, types: Map<SongSearchResult, String>, lyric
     }
     LazyColumn(Modifier.fillMaxSize(), state = state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(side.hits) { hit ->
+            LaunchedEffect(hit) { inspect(hit) }
             VersionCard(hit, types[hit.song] ?: if (lyrics) "未确认" else null, side.selected == hit, Modifier.fillMaxWidth()) {
                 side.toggle(hit)
                 done()
@@ -964,30 +966,6 @@ private fun QueryBlock(slot: Slot, search: () -> Unit) {
         }
         StudioAction(LucideIcons.Search, "搜索", Modifier.padding(start = 6.dp), enabled = enabled,
             onClick = search)
-    }
-}
-
-@Composable
-private fun QueryField(value: String, initial: String, label: String, action: ImeAction, onAction: () -> Unit, change: (String) -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = if (focused) MaterialTheme.colorScheme.primary else StudioColors.ink.copy(alpha = .66f),
-            style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp))
-        var edit by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(value)) }
-        val current = if (edit.text == value) edit else androidx.compose.ui.text.input.TextFieldValue(value)
-        BasicTextField(current, {
-            edit = it
-            if (it.text != value) change(it.text)
-        }, Modifier.weight(1f).onFocusChanged { focused = it.isFocused }
-            .semantics { contentDescription = label }.padding(vertical = 10.dp),
-            maxLines = 3, textStyle = MaterialTheme.typography.bodyLarge.copy(color = StudioColors.ink),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            keyboardOptions = KeyboardOptions(imeAction = action),
-            keyboardActions = KeyboardActions(onNext = { onAction() }, onSearch = { onAction() }))
-        if (value != initial) TextButton({ change(initial) }) { Text("恢复") }
-        if (focused && value.isNotEmpty()) IconButton(onClick = { change("") }) {
-            Icon(LucideIcons.Close, "清空$label", Modifier.size(16.dp))
-        }
     }
 }
 

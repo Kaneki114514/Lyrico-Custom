@@ -70,7 +70,7 @@ internal class EditorSession(
                 } else if (!found.successful && found.matchedPercent == null && name.isNotBlank() && singer.isNotBlank()) {
                     found = lookupUtaTenWithWebView(context, name, singer, song.sung, song.original) ?: primary
                 }
-                if (url != null && found.successful) StudioWork.compute {
+                if (found.successful && (url != null || found.matchedPercent == null)) StudioWork.compute {
                     found.copy(matchedPercent = (found.entries as? UtaTenPageReadings)?.coverage(song.sung) ?: 0)
                 }
                 else found

@@ -97,6 +97,9 @@ import com.lonx.lyrico.domain.ttmlstudio.TtmlTimePrecision
 import com.lonx.lyrico.domain.ttmlstudio.UtaTenLookup
 import com.lonx.lyrico.domain.ttmlstudio.normalizeHex
 import com.lonx.lyrico.ui.components.button.PillButton
+import com.lonx.lyrico.ui.components.input.QueryField
+import com.lonx.lyrico.ui.components.StudioTabs
+import androidx.compose.ui.text.input.ImeAction
 import com.lonx.lyrico.ui.theme.LocalUiEngine
 import kotlinx.coroutines.Job
 import com.moriafly.salt.ui.SaltTheme
@@ -191,6 +194,7 @@ internal fun TtmlStudioDialog(
     var coverPalette by remember { mutableStateOf<LyricColorPalette?>(null) }
     var readingDrafts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var automaticReadings by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var onlyMissing by remember(rawLyrics) { mutableStateOf(false) }
     var onlyIssues by remember(rawLyrics) { mutableStateOf(false) }
     var editingText by remember(rawLyrics) { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -307,11 +311,11 @@ internal fun TtmlStudioDialog(
             val fresh = accepted ?: session.lookup(rows, name, singer, refresh = !auto, url = url)
             val cover = artwork.await()
             job.ensureActive()
-            if (url != null && !fresh.successful) {
-                message = fresh.error ?: "网页未匹配，保留现有读音"
+            if (!auto && !fresh.successful) {
+                message = fresh.error ?: "未找到可注音的歌词，请检查原文或尝试其他网页"
                 return@LaunchedEffect
             }
-            if (url != null && accepted == null) {
+            if (!auto && accepted == null) {
                 pending = fresh
                 return@LaunchedEffect
             }
@@ -557,9 +561,9 @@ internal fun TtmlStudioDialog(
                     val numbers = remember(current) {
                         current.previewLines.mapIndexed { index, line -> line.lineKey to index + 1 }.toMap()
                     }
-                    val issues = remember(current) {
+                    val issues = remember(current, onlyMissing) {
                         current.previewLines.filter { line ->
-                            byLine[line.lineKey].orEmpty().any { !it.resolved || it.review }
+                            byLine[line.lineKey].orEmpty().any { !it.resolved || (!onlyMissing && it.review) }
                         }
                     }
                     val review = remember(current) { current.readings.count { it.review && it.resolved } }
@@ -569,7 +573,7 @@ internal fun TtmlStudioDialog(
                         !current.report.canExport -> "请先处理下方导出问题"
                         !japanese -> "无需假名 · " + if (coverRequested) "已配色" else "保留原色"
                         current.readings.isEmpty() -> if (current.timePrecision == TtmlTimePrecision.LINE_LEVEL) "仅有逐行时间" else "无可编辑汉字"
-                        else -> "已填 ${current.readings.size - missing} / ${current.readings.size} 项    待补 $missing    复核 $review"
+                        else -> "待补 $missing 项 · 待复核 $review 项"
                     }
                     val edit: (TtmlReadingCandidate, String) -> Unit = { item, value ->
                         if (!busy && readingDrafts[item.id] != value) {
@@ -588,9 +592,10 @@ internal fun TtmlStudioDialog(
                         glowHex = normalizeHex(glowDraft) ?: current.palette.glowHex)
                     navigation()
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(status, Modifier.weight(1f).clickable { settingsOpen = true },
+                        PillButton("假名搜索", { menuOpen = false; settingsOpen = true }, enabled = ready)
+                        Text(status, Modifier.weight(1f).padding(start = 8.dp),
                             color = if (missing + review > 0) warning else secondary, fontSize = 13.sp)
-                        if (onlyIssues || issues.isNotEmpty()) TextButton({ onlyIssues = !onlyIssues }, enabled = ready) {
+                        if (onlyIssues || issues.isNotEmpty()) TextButton({ onlyMissing = false; onlyIssues = !onlyIssues }, enabled = ready) {
                             Text(if (onlyIssues) "显示全部" else "校对 ${issues.size} 行")
                         }
                     }
@@ -641,7 +646,7 @@ internal fun TtmlStudioDialog(
                                         }
                                     }
                         }
-                        ExpandableFabMenu(visible = true, expanded = menuOpen, enabled = ready, itemCount = 5,
+                        ExpandableFabMenu(visible = true, expanded = menuOpen, enabled = ready, itemCount = 4,
                             onExpandedChange = { menuOpen = it }) {
                             FabMenuItem(label = "一键编辑 TTML", icon = LucideIcons.NotebookPen) {
                                 menuOpen = false
@@ -651,10 +656,6 @@ internal fun TtmlStudioDialog(
                             FabMenuItem(label = "配色", icon = LucideIcons.Palette) {
                                 menuOpen = false
                                 paletteOpen = true
-                            }
-                            FabMenuItem(label = "假名搜索", icon = LucideIcons.Search) {
-                                menuOpen = false
-                                settingsOpen = true
                             }
                             FabMenuItem(label = "手工输入", icon = LucideIcons.Pencil) {
                                 menuOpen = false
@@ -683,53 +684,140 @@ internal fun TtmlStudioDialog(
                         }
                     }
                     CompositionLocalProvider(LocalMiuixBackdrop provides null) {
-                        if (settingsOpen) ActionBottomSheet(show = true, title = "假名搜索",
-                            onDismissRequest = { settingsOpen = false }) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                                Text(status, color = secondary)
-                                TextButton({
-                                    val url = UtaTenFurigana.advancedSearchUrl(searchTitle, searchArtist)
-                                    runCatching { uriHandler.openUri(url) }.onFailure { message = "没有可用的浏览器" }
-                                }) { Text("在浏览器搜索 UtaTen ↗") }
-                                            OutlinedTextField(searchTitle, { searchTitle = it }, Modifier.fillMaxWidth(), label = { Text("歌名") })
-                                            OutlinedTextField(searchArtist, { searchArtist = it }, Modifier.fillMaxWidth(), label = { Text("歌手") })
-                                            Row {
-                                                TextButton(onClick = { settingsOpen = false; networkAttempt++ }, enabled = !busy && !dirty && searching == null) { Text("在线搜假名") }
-                                                TextButton(onClick = {
-                                                    settingsOpen = false
-                                                    offline = !offline
-                                                    recompute(false)
-                                                }, enabled = !busy && !dirty && searching == null) {
-                                                    Text(if (offline) "停用离线词典" else "离线补全")
+                        @Composable
+                        fun KanaSearchSheet() {
+                            var mode by remember { mutableStateOf(0) }
+                            val candidate = pending
+                            val percent = candidate?.matchedPercent ?: 0
+                            val canSearch = ready && when (mode) {
+                                0 -> searchTitle.isNotBlank() || searchArtist.isNotBlank()
+                                1 -> manualUtaTenUrl.isNotBlank()
+                                else -> true
+                            }
+                            fun closeSearch() {
+                                cancelLookup()
+                                pending = null
+                                settingsOpen = false
+                                message = null
+                            }
+                            fun openLink(url: String) {
+                                runCatching { uriHandler.openUri(url) }.onFailure { message = "没有可用的浏览器" }
+                            }
+                            fun submit() {
+                                if (!canSearch) return
+                                when {
+                                    candidate != null -> {
+                                        if (percent <= 0) return
+                                        approved = candidate
+                                        pending = null
+                                        settingsOpen = false
+                                        networkAttempt++
+                                    }
+                                    mode == 2 -> {
+                                        closeSearch()
+                                        offline = !offline
+                                        recompute(false)
+                                    }
+                                    else -> {
+                                        lookupUrl = manualUtaTenUrl.trim().takeIf { mode == 1 }
+                                        networkAttempt++
+                                    }
+                                }
+                            }
+                            val action = when {
+                                searching != null -> "匹配中…"
+                                candidate != null -> "应用注音"
+                                mode == 1 -> "解析网页"
+                                mode == 2 -> if (offline) "停用词典" else "离线补全"
+                                else -> "在线匹配"
+                            }
+                            ActionBottomSheet(show = true, title = "假名搜索", onDismissRequest = ::closeSearch,
+                                footer = {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).imePadding(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        TextButton({
+                                            if (candidate == null) closeSearch() else pending = null
+                                        }) { Text(if (candidate == null) "取消" else "返回修改") }
+                                        androidx.compose.material3.Button(
+                                            onClick = ::submit, modifier = Modifier.weight(1f),
+                                            enabled = canSearch && (candidate == null || percent > 0)
+                                        ) { Text(action) }
+                                    }
+                                }) {
+                                val focus = androidx.compose.ui.platform.LocalFocusManager.current
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(status, color = secondary, style = MaterialTheme.typography.bodySmall)
+                                    if (candidate != null) {
+                                        Text(candidate.identity.ifBlank { "网页注音" },
+                                            style = MaterialTheme.typography.titleMedium)
+                                        Text("与当前歌词匹配 $percent%", color = ink)
+                                        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                                        Text(when {
+                                            percent == 0 -> "没有匹配的歌词，请返回修改或尝试其他网页。"
+                                            percent < 60 || !candidate.artistMatches -> "匹配较弱，请核对歌手和网页。仅补全能定位的读音。"
+                                            else -> "仅补全匹配的歌词，保留手工修改和逐字时间。"
+                                        }, color = if (percent < 60 || !candidate.artistMatches) warning else secondary)
+                                        Text(candidate.entries.take(4).joinToString("  ") { "${it.surface}（${it.reading}）" })
+                                        candidate.sourceUrl?.let { link ->
+                                            TextButton({ openLink(link) }) { Text("查看候选网页 ↗") }
+                                        }
+                                    } else {
+                                        StudioTabs(listOf("在线", "网址", "离线"), mode, Modifier.fillMaxWidth(), ready) {
+                                            focus.clearFocus()
+                                            mode = it
+                                            message = null
+                                        }
+                                        when (mode) {
+                                            0 -> {
+                                                Text("在 UtaTen 查找，核对匹配度后再应用。", color = secondary)
+                                                Column(Modifier.background(look.surface, RoundedCornerShape(16.dp))
+                                                    .padding(horizontal = 14.dp)) {
+                                                    QueryField(searchTitle, null, "歌名", ImeAction.Next, {
+                                                        focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
+                                                    }) { cancelLookup(); searchTitle = it }
+                                                    HorizontalDivider(color = secondary.copy(alpha = .15f))
+                                                    QueryField(searchArtist, null, "歌手", ImeAction.Search, {
+                                                        focus.clearFocus()
+                                                        submit()
+                                                    }) { cancelLookup(); searchArtist = it }
+                                                }
+                                                onlineLookup?.sourceUrl?.let { link ->
+                                                    TextButton({ openLink(link) }) {
+                                                        Text("上次来源 · 匹配 ${onlineLookup?.matchedPercent ?: 0}% ↗")
+                                                    }
                                                 }
                                             }
-                                            onlineLookup?.sourceUrl?.let { link ->
-                                                TextButton(onClick = { runCatching { uriHandler.openUri(link) }.onFailure { message = "没有可用的浏览器" } }) {
-                                                    Text("查看来源 · 匹配 ${onlineLookup?.matchedPercent}%")
+                                            1 -> {
+                                                Text("在浏览器复制带假名的歌词页链接，粘贴后预览。支持 UtaTen、歌ロイド 和 marumaru。", color = secondary)
+                                                TextButton({ openLink(UtaTenFurigana.advancedSearchUrl(searchTitle, searchArtist)) }) {
+                                                    Text("浏览器搜索 UtaTen ↗")
+                                                }
+                                                Column(Modifier.background(look.surface, RoundedCornerShape(16.dp))
+                                                    .padding(horizontal = 14.dp)) {
+                                                    QueryField(manualUtaTenUrl, null, "网址", ImeAction.Search, {
+                                                        focus.clearFocus()
+                                                        submit()
+                                                    }) { cancelLookup(); manualUtaTenUrl = it }
                                                 }
                                             }
-                                            OutlinedTextField(manualUtaTenUrl, { manualUtaTenUrl = it }, Modifier.fillMaxWidth(),
-                                                label = { Text("粘贴带假名的歌词网址（可选）") }, singleLine = true)
-                                            if (manualUtaTenUrl.isNotBlank()) TextButton(onClick = {
-                                                lookupUrl = manualUtaTenUrl.trim()
-                                                settingsOpen = false
-                                                networkAttempt++
-                                            }, enabled = !busy && !dirty && searching == null) { Text("预览此页") }
+                                            else -> Text("使用本机词典补全读音。多音字可能需要校对，返回歌词后点「校对」逐行检查。", color = secondary)
+                                        }
+                                    }
+                                    if (candidate == null && missing > 0) {
+                                        TextButton({
+                                            closeSearch()
+                                            onlyMissing = true
+                                            onlyIssues = true
+                                        }, enabled = ready) { Text("只校对未匹配的 $missing 项") }
+                                    }
+                                    searching?.let { Text(it, color = ink) }
+                                    message?.let { Text(it, color = warning) }
+                                }
                             }
                         }
-                        pending?.let { candidate ->
-                            val percent = candidate.matchedPercent ?: 0
-                            YesNoDialog(show = true, title = "确认网页注音",
-                                summary = listOf(candidate.identity, "当前歌词匹配 $percent%",
-                                    if (percent == 0) "未找到相符文本，请改用其他网页或手工输入"
-                                    else if (percent < 60 || !candidate.artistMatches) "匹配较弱，请核对来源，仅按原文定位"
-                                    else "仅使用能定位的读音，保留手工修改",
-                                    candidate.entries.take(4).joinToString("  ") { "${it.surface}（${it.reading}）" }
-                                ).joinToString("\n"),
-                                onDismissRequest = { pending = null; settingsOpen = true }, confirmEnabled = percent > 0,
-                                cancelText = "返回搜索", confirmText = "采用此页", dismissOnConfirm = false,
-                                onConfirm = { approved = candidate; pending = null; networkAttempt++ })
-                        }
+                        if (settingsOpen) KanaSearchSheet()
                         if (paletteOpen) {
                             var fg by remember { mutableStateOf(foregroundDraft) }
                             var glow by remember { mutableStateOf(glowDraft) }

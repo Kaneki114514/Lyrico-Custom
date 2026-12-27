@@ -8,6 +8,8 @@ import com.lonx.lyrico.data.lyrics.LyricsCandidateResult
 import com.lonx.lyrico.domain.ttmlstudio.StudioAssembly.Track
 
 /** Per-song cache. A successful original lookup does not prove this version includes a translation. */
+internal class NoLyrics : IllegalStateException("该版本无歌词")
+
 internal class FusionSession(sources: List<SearchSource>) {
     private val plugins = sources.associateBy { it.id }
     private val candidates = StudioCache<SongSearchResult, List<LyricsCandidateResult>>(16)
@@ -18,18 +20,19 @@ internal class FusionSession(sources: List<SearchSource>) {
         val supplied = hit.payload
         if (supplied != null && (!donor || StudioWork.compute { FusionCandidates.hasTranslation(supplied) }))
             return supplied
-        val raw = candidates.get(song, { it.isNotEmpty() }) {
+        val raw = candidates.get(song, { it.isNotEmpty() || song.pluginId == com.lonx.lyrico.plugin.source.APPLE }) {
             StudioWork.request {
                 withTimeout(18000L) { source.getLyricsCandidates(song).toList() }
             }
         }
+        if (raw.isEmpty() && song.pluginId == com.lonx.lyrico.plugin.source.APPLE) throw NoLyrics()
         // Cache full source responses. Track policy and uniqueness are per caller.
         return StudioWork.compute {
             val choices = raw.filter { option ->
                 val other = option.song
                 // A JP catalog ID can come back with localized Latin metadata.
                 if ((song.pluginId == com.lonx.lyrico.plugin.source.APPLE || song.pluginId == FusionCandidates.QQ) && song.id.isNotBlank() &&
-                    other.id.isNotBlank()) return@filter other.id == song.id &&
+                    other.id.isNotBlank()) return@filter (other.id == song.id || other.id.startsWith("${song.id}:lyrics:")) &&
                     (!donor || FusionCandidates.hasTranslation(option.lyrics))
                 (song.artist.isBlank() || other.artist.isBlank() || UtaTenFurigana.sameArtist(song.artist, other.artist)) &&
                     (song.title.isBlank() || other.title.isBlank() || songKey(song.title) == songKey(other.title)) &&

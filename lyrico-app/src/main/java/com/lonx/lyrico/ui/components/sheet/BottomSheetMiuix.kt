@@ -24,6 +24,10 @@ import top.yukonga.miuix.kmp.layout.BottomSheetOverlayLayout
 import top.yukonga.miuix.kmp.layout.SheetMotion
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
+// Dense editor sheets and their dialogs need a modal window independent of the
+// page backdrop. Leave page blur and the global glass preference intact.
+internal val LocalEditorWindow = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 /** Optional title, tools and footer; callers supply only what the task needs. */
 @Composable
 internal fun MiuixBottomSheet(
@@ -56,7 +60,7 @@ internal fun MiuixBottomSheet(
         }
     }
     val backdrop = LocalMiuixBackdrop.current
-    if (backdrop != null) {
+    if (backdrop != null && !LocalEditorWindow.current) {
         val panelBackdrop = rememberLayerBackdrop()
         val containerColor = GlassBottomSheetDefaults.containerColor()
         val material = GlassBottomSheetDefaults.material()
@@ -82,6 +86,8 @@ internal fun MiuixBottomSheet(
         }
     } else {
         WindowBottomSheet(
+            backgroundColor = top.yukonga.miuix.kmp.layout.BottomSheetDefaults.backgroundColor().copy(alpha = 1f),
+            enableWindowDim = true,
             show = show,
             title = title?.takeIf { it.isNotBlank() },
             enableNestedScroll = enableNestedScroll,
@@ -89,7 +95,7 @@ internal fun MiuixBottomSheet(
             onDismissRequest = onDismissRequest,
             onDismissFinished = onDismissFinished,
             content = {
-                CompositionLocalProvider(LocalMiuixMenuWindowHost provides true, content = body)
+                CompositionLocalProvider(LocalMiuixBackdrop provides null, LocalMiuixMenuWindowHost provides true, content = body)
             },
         )
     }

@@ -33,6 +33,11 @@ internal fun AlbumEditorTheme(bytes: ByteArray?, content: @Composable () -> Unit
         val color = readableInk(seed, if (dark) Color.Black else Color.White)
         LyricoSaltTheme(mode, color, true, LocalIndication.current, content)
     } else {
-        LyricoMiuixTheme(mode, tint ?: MiuixTheme.colorScheme.primary, true, content)
+        LyricoMiuixTheme(mode, tint ?: MiuixTheme.colorScheme.primary, true) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.lonx.lyrico.ui.components.sheet.LocalEditorWindow provides true,
+                content = content,
+            )
+        }
     }
 }

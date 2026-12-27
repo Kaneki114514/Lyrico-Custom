@@ -172,6 +172,11 @@ class ScriptSearchSource(
                 fallbackSong = song,
                 enforceApi4Contract = apiVersion >= 4
             )
+            // API 4–5: [] is an explicit negative. Invalid tags and malformed
+            // payloads can also be discarded by the parser and are inconclusive.
+            if (id == APPLE && apiVersion >= 4 && candidates.isEmpty()) {
+                check(raw.trim().matches(Regex("""\[\s*]"""))) { "未能确认歌词响应，请重试" }
+            }
             logPluginCall(
                 level = if (candidates.isEmpty()) AppLogLevel.WARNING else AppLogLevel.DEBUG,
                 message = if (candidates.isEmpty()) {

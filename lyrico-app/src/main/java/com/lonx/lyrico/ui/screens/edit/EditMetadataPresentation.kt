@@ -72,8 +72,7 @@ internal fun LazyListScope.editMetadataFieldItems(
         if (section != page) return@forEach
         val preview = state.preview
         if (block.fields.first().code == "lyrics" && !state.showSource &&
-            !state.editingTagData?.lyrics.isNullOrBlank() && "lyrics" !in state.collapsedFields &&
-            (preview == null || preview.isNotEmpty())) {
+            !state.editingTagData?.lyrics.isNullOrBlank() && "lyrics" !in state.collapsedFields) {
             item(key = block.key) {
                 EditorFieldHeader(stringResource(R.string.label_lyrics),
                     headerModifier = Modifier.clickable { actions.onFieldExpandedChange("lyrics", false) }) {
@@ -82,6 +81,9 @@ internal fun LazyListScope.editMetadataFieldItems(
                     state.fieldUndo.restoreAction("lyrics")?.let { EditorIconAction(LucideIcons.Redo, "重做", it) }
                     LyricTools(state, actions)
                 }
+            }
+            if (preview != null && preview.isEmpty()) item {
+                androidx.compose.material3.Text("无法预览，可点代码图标查看源文本", color = StudioColors.ink)
             }
             if (preview != null) items(preview.size, contentType = { "lyric" }, key = { "studio-line-$it" }) { index ->
                 val line = preview[index]

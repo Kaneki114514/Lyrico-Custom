@@ -7,7 +7,8 @@ import com.lonx.lyrico.plugin.source.findVersions
 import kotlinx.coroutines.*
 import java.text.Normalizer
 
-internal data class FusionHit(val song: SongSearchResult, val payload: LyricsResult? = null)
+internal data class FusionHit(val song: SongSearchResult, val payload: LyricsResult? = null,
+    val relevance: Int = 0, val checkArtist: Boolean = false)
 
 /** Stateless query planner. Keep explicit edits, retry title-only and shorter forms, never
  * automatically adopt a fuzzy match. Plugin selection remains the user's choice. */
@@ -59,6 +60,38 @@ internal object FusionCandidates {
         return points + if (singer) 30 else 0
     }
 
+    // Scores are for interactive display only. Never use fuzzy matches for adoption.
+    fun ranked(hits: List<FusionHit>, title: String, artist: String, album: String): List<FusionHit> {
+        fun key(value: String) = songKey(Normalizer.normalize(value, Normalizer.Form.NFKC))
+            .map { if (it in 'ァ'..'ヶ') it - 96 else it }.joinToString("")
+        fun quality(expected: String, actual: String): Int = when {
+            expected.isEmpty() || actual.isEmpty() -> 0
+            expected == actual -> 3
+            expected in actual || actual in expected && actual.length >= 2 -> 1
+            else -> 0
+        }
+        val name = key(title)
+        val singer = key(artist)
+        val record = key(album)
+        return hits.map { hit ->
+            val song = hit.song
+            val n = quality(name, key(song.title)).let {
+                if (it < 3 && name.isNotEmpty() && UtaTenFurigana.sameTitle(title, song.title)) 2 else it
+            }
+            val a = if (singer.isNotEmpty() && UtaTenFurigana.sameArtist(artist, song.artist)) 3
+                else quality(singer, key(song.artist))
+            val b = quality(record, key(song.album))
+            val tier = when {
+                n > 0 && a > 0 && b > 0 -> 3
+                n > 0 && (a > 0 || b > 0) -> 2
+                n + a + b > 0 -> 1
+                else -> 0
+            }
+            hit.copy(relevance = tier * 100 + n * 12 + a * 5 + b,
+                checkArtist = n > 0 && singer.isNotEmpty() && a < 2)
+        }.sortedByDescending { it.relevance }
+    }
+
     fun select(hits: List<FusionHit>, title: String, artist: String, album: String? = null): FusionHit? {
         val matching = hits.filter { sameSong(it.song, title, artist) }
         return matching.singleOrNull() ?: matching.singleOrNull {
@@ -67,13 +100,15 @@ internal object FusionCandidates {
     }
 
     suspend fun search(source: SearchSource, keyword: String, title: String, artist: String,
-        region: String?, page: Int, bySong: Boolean, translation: Boolean, verifyTranslations: Boolean = false): List<FusionHit> =
+        region: String?, page: Int, bySong: Boolean, translation: Boolean, verifyTranslations: Boolean = false,
+        interactive: Boolean = false): List<FusionHit> =
         source.withSession {
-            searchVersions(this, keyword, title, artist, region, page, bySong, translation, verifyTranslations)
+            searchVersions(this, keyword, title, artist, region, page, bySong, translation, verifyTranslations, interactive)
         }
 
     private suspend fun searchVersions(source: SearchSource, keyword: String, title: String, artist: String,
-        region: String?, page: Int, bySong: Boolean, translation: Boolean, verifyTranslations: Boolean): List<FusionHit> {
+        region: String?, page: Int, bySong: Boolean, translation: Boolean, verifyTranslations: Boolean,
+        interactive: Boolean): List<FusionHit> {
         // Search QQ exactly as for originals. Fetch full lyrics only after version selection.
         val probe = translation && source.id != QQ
         val variants = if (page == 1) queries(keyword, title, artist) else listOf(keyword)
@@ -88,6 +123,15 @@ internal object FusionCandidates {
                 .replace(Regex("""[、。，。！？!?]+$"""), "").trim())
                 .map { Normalizer.normalize(it, Normalizer.Form.NFKC).trim().replace(Regex("""\s+"""), " ") }
                 .filter(String::isNotBlank).distinct()
+            interactive -> {
+                // Bound manual lookups. Retain the batch planner and the dedicated
+                // Apple storefront/QQ fallback paths.
+                val alias = Normalizer.normalize(title, Normalizer.Form.NFKC)
+                    .substringBefore('(').substringBefore('【').trim()
+                if (page == 1) listOf(keyword, title, alias, artist)
+                    .map(String::trim).filter(String::isNotBlank).distinct().take(3)
+                else listOf(keyword)
+            }
             else -> variants
         }
         val found = linkedMapOf<List<String>, FusionHit>()
@@ -107,7 +151,7 @@ internal object FusionCandidates {
                             val combined = "$title $artist".trim()
                             val seed = SongSearchResult("", source.id, source.name,
                                 if (query == combined && title.isNotBlank()) title else query,
-                                if (query == title && query != combined) "" else artist)
+                                if (query == title && query != combined || interactive && query == artist) "" else artist)
                             source.getLyricsCandidates(seed, page = page).map { FusionHit(it.song, it.lyrics) }
                         }
                     }
@@ -138,7 +182,8 @@ internal object FusionCandidates {
                     else listOf(song.id, song.title, song.artist, song.album, song.duration.toString())
                 found.putIfAbsent(key, candidate)
             }
-            if (qq && (found.values.any { rank(it.song,title,artist) >= 78 } ||
+            if (interactive && found.values.any { sameSong(it.song, title, artist) }) break
+            if (!interactive && qq && (found.values.any { rank(it.song,title,artist) >= 78 } ||
                     hits.isEmpty() && failed != null)) break
             if (found.values.any { sameSong(it.song, title, artist) } ||
                 (title.isBlank() || artist.isBlank()) && found.isNotEmpty()) break

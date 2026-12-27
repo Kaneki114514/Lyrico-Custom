@@ -95,7 +95,7 @@ internal fun SaltBottomSheet(
                         isHideable = allowDismiss,
                     ),
                 navigationBarProperties =
-                    NavigationBarProperties(color = SaltTheme.colors.background),
+                    NavigationBarProperties(color = SaltTheme.colors.background.copy(alpha = 1f)),
             ),
     ) {
         SaltPopupMenuBackdrop {
@@ -103,7 +103,7 @@ internal fun SaltBottomSheet(
                 Modifier.fillMaxWidth()
                     .heightIn(max = maxHeight)
                     .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                    .background(SaltTheme.colors.background)
+                    .background(SaltTheme.colors.background.copy(alpha = 1f))
                     // 内容和固定操作区共同消费安全区；IME 与底部系统栏取并集。
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing

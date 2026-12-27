@@ -83,8 +83,6 @@ import com.ramcosta.composedestinations.annotation.Destination
 import com.ramcosta.composedestinations.annotation.RootGraph
 import com.ramcosta.composedestinations.generated.destinations.EditFieldSettingsDestination
 import com.ramcosta.composedestinations.generated.destinations.SearchCoverDestination
-import com.ramcosta.composedestinations.generated.destinations.SearchLyricsDestination
-import com.ramcosta.composedestinations.generated.destinations.SearchResultsDestination
 import com.ramcosta.composedestinations.navigation.DestinationsNavigator
 import com.ramcosta.composedestinations.result.ResultRecipient
 import com.ramcosta.composedestinations.result.onResult
@@ -105,8 +103,6 @@ fun EditMetadataScreen(
     navigator: DestinationsNavigator,
     songFileUri: String,
     onCoverSearchResult: ResultRecipient<SearchCoverDestination, String>,
-    onLyricsResult: ResultRecipient<SearchResultsDestination, LyricsSearchResult>,
-    onLyricsSearchResult: ResultRecipient<SearchLyricsDestination, LyricsSearchResult>,
     externalEditRequestId: Long? = null,
 ) {
     val viewModel: EditMetadataViewModel = koinViewModel()
@@ -488,8 +484,6 @@ fun EditMetadataScreen(
     )
 
     // 事件监听
-    onLyricsResult.onResult { result -> viewModel.updateMetadataFromSearchResult(result) }
-    onLyricsSearchResult.onResult { result -> viewModel.updateMetadataFromSearchResult(result) }
 
     onCoverSearchResult.onResult { result ->
         val ticket = pictureRequests.coverSearch
@@ -816,7 +810,7 @@ fun EditMetadataScreen(
     val section = pager.currentPage
     var opened by remember(songFileUri, raw) { mutableStateOf(false) }
     LaunchedEffect(section, raw) {
-        if (section == 1) opened = true
+        if (section == 1) opened = true else showSource = false
         isSearchFabMenuExpanded = false
         isFabMenuExpanded = false
     }
@@ -956,7 +950,7 @@ fun EditMetadataScreen(
         close = { showEmbedded = false })
     val fabMenuItemCount = when (section) {
         0 -> if (editingTagData == null) 3 else 5
-        1 -> if (editingTagData == null) 2 else 4
+        1 -> if (editingTagData == null) 2 else 3
         else -> 2
     }
     val snackbarHost: @Composable () -> Unit = { SnackbarHost(snackbarHostState) }
@@ -964,8 +958,8 @@ fun EditMetadataScreen(
     val actionsFabBottomOffset = 48.dp
     val searchFabBottomOffset = actionsFabBottomOffset + fabStyle.mainFabSize + 12.dp
     val searchMenuItemCount = when (section) {
-        0 -> (if (mainSearchSources.isEmpty()) 0 else 2) + (if (coverSearchSources.isEmpty()) 0 else 1)
-        1 -> if (lyricsSearchSources.isEmpty()) 0 else 2
+        0 -> (if (mainSearchSources.isEmpty()) 0 else 1) + (if (coverSearchSources.isEmpty()) 0 else 1)
+        1 -> if (lyricsSearchSources.isEmpty()) 0 else 1
         else -> 0
     }
     // Keep FAB clearance stable across IME changes so the list's scroll range does not jump.
@@ -988,49 +982,18 @@ fun EditMetadataScreen(
             }
         ) {
             if (section == 0 && mainSearchSources.isNotEmpty()) {
-                FabMenuItem(label = "合并搜索 · 标签", icon = LucideIcons.NotebookPen,
+                FabMenuItem(label = stringResource(R.string.editor_search_tags), icon = LucideIcons.Search,
                     iconTint = FabIconColors.indigo, onClick = {
                         isSearchFabMenuExpanded = false
                         searchSection = 0
                     })
-                FabMenuItem(
-                    label = stringResource(R.string.action_main_search),
-                    icon = LucideIcons.Search,
-                    iconTint = FabIconColors.indigo,
-                    onClick = {
-                        isSearchFabMenuExpanded = false
-                        val keyword = if (!editingTagData?.title.isNullOrEmpty()) {
-                            if (editingTagData.artist.isNullOrEmpty()) editingTagData.title!!
-                            else "${editingTagData.title} ${editingTagData.artist}"
-                        } else {
-                            uiState.songInfo?.tagData?.fileName?.substringBeforeLast(".") ?: ""
-                        }
-                        navigator.navigate(SearchResultsDestination(keyword))
-                    }
-                )
             }
             if (section == 1 && lyricsSearchSources.isNotEmpty()) {
-                FabMenuItem(label = "合并搜索 · 歌词", icon = LucideIcons.NotebookPen,
-                    iconTint = FabIconColors.indigo, onClick = {
+                FabMenuItem(label = stringResource(R.string.action_search_lyrics), icon = LucideIcons.Captions,
+                    iconTint = FabIconColors.cyan, onClick = {
                         isSearchFabMenuExpanded = false
                         searchSection = 1
                     })
-                FabMenuItem(
-                    label = stringResource(R.string.action_search_lyrics),
-                    icon = LucideIcons.Captions,
-                    iconTint = FabIconColors.cyan,
-                    onClick = {
-                        isSearchFabMenuExpanded = false
-                        navigator.navigate(
-                            SearchLyricsDestination(
-                                title = editingTagData?.title.orEmpty(),
-                                artist = editingTagData?.artist.orEmpty(),
-                                album = editingTagData?.album.orEmpty(),
-                                date = editingTagData?.date.orEmpty()
-                            )
-                        )
-                    }
-                )
             }
             if (section == 0 && coverSearchSources.isNotEmpty()) {
                 FabMenuItem(
@@ -1083,15 +1046,6 @@ fun EditMetadataScreen(
                 focusLyricKey = null
                 showTtmlStudio = true
             }
-            FabMenuItem(
-                label = stringResource(R.string.action_lyrics_options),
-                icon = LucideIcons.Captions,
-                iconTint = FabIconColors.violet,
-                onClick = {
-                    isFabMenuExpanded = false
-                    showLyricsActionBottomSheet = true
-                }
-            )
         }
 
         if (section == 0 && editingTagData != null) {
@@ -1157,14 +1111,7 @@ fun EditMetadataScreen(
         hasLyricsSearchSources = lyricsSearchSources.isNotEmpty(),
         onSearchLyrics = {
             showLyricsActionBottomSheet = false
-            navigator.navigate(
-                SearchLyricsDestination(
-                    title = editingTagData?.title.orEmpty(),
-                    artist = editingTagData?.artist.orEmpty(),
-                    album = editingTagData?.album.orEmpty(),
-                    date = editingTagData?.date.orEmpty()
-                )
-            )
+            searchSection = 1
         },
         onImportLyrics = {
             showLyricsActionBottomSheet = false

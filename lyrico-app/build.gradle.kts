@@ -48,7 +48,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
+            include("arm64-v8a")
             isUniversalApk = false
         }
     }
@@ -58,8 +58,8 @@ android {
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Official v1.8.0 has 681 first-parent commits. Keep upgrades stable in shallow checkouts.
-        versionCode = 683
-        versionName = "1.8.0-V40"
+        versionCode = 684
+        versionName = "1.8.0-V41"
 
         externalNativeBuild {
             cmake {

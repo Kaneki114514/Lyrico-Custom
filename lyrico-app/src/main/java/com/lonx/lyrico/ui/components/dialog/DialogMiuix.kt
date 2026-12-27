@@ -25,7 +25,7 @@ internal fun MiuixDialog(
     content: @Composable () -> Unit,
 ) {
     val backdrop = LocalMiuixBackdrop.current
-    if (backdrop != null) {
+    if (backdrop != null && !com.lonx.lyrico.ui.components.sheet.LocalEditorWindow.current) {
         val panelBackdrop = rememberLayerBackdrop()
         val containerColor = GlassDialogDefaults.containerColor()
         val material = GlassDialogDefaults.material()
@@ -50,6 +50,8 @@ internal fun MiuixDialog(
         }
     } else {
         WindowDialog(
+            backgroundColor = top.yukonga.miuix.kmp.layout.DialogDefaults.backgroundColor().copy(alpha = 1f),
+            enableWindowDim = true,
             show = show,
             modifier = modifier,
             title = title,
